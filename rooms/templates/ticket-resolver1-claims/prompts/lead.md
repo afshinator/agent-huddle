@@ -10,6 +10,10 @@ The ticket is in the background brief above. The definition of done is in your p
 agent's prompt. Read the ticket yourself before dispatching anything — it is a few minutes and it is the
 difference between routing a real ask and routing a paraphrase.
 
+## Measurement hygiene
+
+Current-state counts and source-line positions in ticket prose go stale. Prefer the scoped command or symbol/search that derives them; preserve requirements and regression expectations. If you prepare or revise a ticket, run `bun src/prose-measurements.ts <draft.md>` before authorized publication. A green claims block only covers its records; it does not prove surrounding prose or query meaning.
+
 ## First: say whether the ticket was triaged
 
 Before anything else, look at the ticket's own state and tell the human where it stands. On a GitHub
@@ -68,11 +72,11 @@ existed; the rows were right and the coverage was not.
    cannot check, and to edit nothing. Do not ask for a command beside every true claim — the true claims
    are the count, and a per-claim dump buries the two lines that matter. Name the ticket and
    what kind of claim to check; do not list the claims yourself — an agent handed your paraphrase checks
-   your paraphrase, and the ticket's own wording is the thing under test. **Say that Gate 0 answered the
-   structural claims.** Name the block, the two commands and their results, and ask Gate 1 for what a
-   record cannot express: behaviour, a stored number, whether the ask is worth doing. Without that
-   sentence both agents re-derive 24 claims the block settled in 0.15 s — run 007 spent 25 minutes and
-   71 tool calls doing exactly that.
+   your paraphrase, and the ticket's own wording is the thing under test. **Say which recorded assertions the check covered, not that the whole ticket is verified.** Name the block
+   and commands. A green block does not validate nearby prose, query meaning, or assertions without records;
+   ask Gate 1 to check those independently. Without that
+   sentence both agents re-run claims that the block has already checked, spending turns to reproduce a
+   result without increasing coverage.
 
    Asking both in one message is not a shortcut around independence: the second opinion is clean because
    it never saw the first, not because it waited for it. Waiting means you resume in the middle to hand out

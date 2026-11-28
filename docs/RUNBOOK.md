@@ -14,7 +14,19 @@ room's agents write real files, so every run happens in a linked worktree, and n
 - The target repo is a git working tree. Its uncommitted changes are not in the worktree; commit or
   accept that the room will not see them.
 
-## 2. Start a ticket run
+## 2. Check ticket wording and start a ticket run
+
+Before publishing a ticket draft, check its Markdown:
+
+```sh
+bun src/prose-measurements.ts <draft.md>
+```
+
+Exit `1` reports known copied-inventory values or source line locators; replace them with a scoped command or symbol/search. Numeric requirements, IDs, dates, commands and regression expectations are allowed. To preserve captured results as historical evidence, use a fenced `evidence` block with `revision`, `observed` (`YYYY-MM-DD`), `command`, and `output:` fields. Historical values in inline prose are not exempt; keep full outputs in an `evidence` fence. This records an observation; it does not prove the result or query is true now. The check covers documented patterns only.
+
+Ticket preflight runs the same check before claim-check. A prose violation stops the launch without entering the prep room; fix the ticket wording and rerun. `--no-claims` skips both ticket checks. `--check` stops before ticket preflight; a run without `--issue` has no ticket body to check. Direct GitHub edits and prose inside exempt code fences are not intercepted.
+
+## 2.1 Start a ticket run
 
 ```sh
 cd ~/Documents/dev/agent-huddle

@@ -15,7 +15,7 @@ Do this, in order, and stop:
    a dispatch: a reply to a peer, or the report itself, does not open with it.
 1. `git ls-files '*.md'` — count the files. Compare with the number of rows in `docs/DOCS-AUDIT.md` and
    with the count its last line claims. Name any file that has no row.
-2. Open two rows at random and check both cells against the file: `wc -l <path>` and `head -3 <path>`.
+2. Sample rows at random and check their cells against the file: `wc -l <path>` and `head -3 <path>`.
    Say "matches" or name the mismatch.
 3. Send **one** message, to @lead alone. It carries its evidence, in this shape:
    `<n> rows, denominator <n>; <path>: <lines> lines, heading "<heading>"; <path>: …; go`

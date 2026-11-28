@@ -1,5 +1,6 @@
 import { test, expect, describe } from "bun:test";
 import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -11,6 +12,7 @@ import {
   criteriaOf,
   dependencyReferences,
   eligibility,
+  formatMeasurementRefusal,
   lockfileFor,
   pickTemplate,
   prepFirst,
@@ -451,6 +453,59 @@ describe("the template follows the ticket", () => {
 });
 
 describe("the claims preflight report", () => {
+  test("cmdClaims checks prose before the external claims tool", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "ah-prose-preflight-"));
+    try {
+      const bin = join(dir, "bin");
+      await mkdir(bin);
+      const marker = join(dir, "claim-check-ran");
+      const gh = join(bin, "gh");
+      await writeFile(gh, `#!/bin/sh\nprintf '%s\\n' "$ISSUE_BODY"\n`, "utf8");
+      await chmod(join(bin, "gh"), 0o755);
+      const checker = join(bin, "claim-check");
+      const installChecker = async (runStatus: number): Promise<void> => {
+        await writeFile(checker, `#!/bin/sh\nprintf called >> '${marker}'\nif [ "$1" = run ]; then exit ${runStatus}; fi\nprintf '{"unverified":0}'\n`, "utf8");
+        await chmod(checker, 0o755);
+      };
+      const bun = Bun.which("bun") ?? "bun";
+      const run = (issueBody: string) => spawnSync(bun, [join(import.meta.dir, "..", "src", "launch.ts"), "claims", "--repo", dir, "--issue", "92", "--worktree", dir], {
+        cwd: join(import.meta.dir, ".."),
+        env: { ...process.env, PATH: `${bin}:${process.env.PATH ?? ""}`, GH: gh, ISSUE_BODY: issueBody },
+        encoding: "utf8",
+      });
+      const violationBody = "## Problem\nThe repo contains 123 files.\n```claims\n[]\n```\n";
+
+      await rm(checker, { force: true }); // absent external tool
+      const withoutChecker = run(violationBody);
+      expect(withoutChecker.status).toBe(3);
+      expect(withoutChecker.stderr).toContain("The repo contains 123 files.");
+      expect(withoutChecker.stderr).not.toContain("claims binary");
+      expect(existsSync(marker)).toBe(false);
+
+      for (const runStatus of [0, 1]) { // even green records and record disagreement cannot mask a prose violation
+        await installChecker(runStatus);
+        await rm(marker, { force: true });
+        const proseViolation = run(violationBody);
+        expect(proseViolation.status).toBe(3);
+        expect(proseViolation.stderr).toContain("The repo contains 123 files.");
+        expect(existsSync(marker)).toBe(false);
+      }
+
+      await installChecker(0); // prose-clean ticket reaches the record checks
+      await rm(marker, { force: true });
+      const clean = run("## Problem\nThe timeout must be 123 ms.\n```claims\n[]\n```\n");
+      expect(clean.status).toBe(0);
+      expect(clean.stderr).not.toContain("prose measurement");
+      expect(existsSync(marker)).toBe(true);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+  test("a blocking prose diagnostic has a distinct actionable result", () => {
+    expect(formatMeasurementRefusal([{ line: 4, text: "There are 123 tests.", message: "use a scoped command" }])).toEqual([
+      "launch: prose measurement 4: There are 123 tests. — use a scoped command",
+    ]);
+  });
   test("no block is fatal and says what to do", () => {
     const rows = claimsRows({ hasBlock: false, beforeExit: null, unverified: null });
     expect(rows[0]).toMatchObject({ ok: false, fatal: true, label: "claims block" });
@@ -562,16 +617,38 @@ describe("the launch as a value (#78)", () => {
     ...over,
   });
 
+  test("a prose refusal wins over claim disagreement and does not enter prep", () => {
+    const steps = planLaunch(launch(), facts({ claimsStatus: 3 }));
+    expect(steps.map((step) => step.kind)).toEqual(["cleanup", "proseStop"]);
+    expect(steps.some((step) => step.kind === "prep" || step.kind === "reAsk" || step.kind === "boot")).toBe(false);
+  });
+
+  test("check-only exits before claims; template does not bypass them; dry-run still checks", async () => {
+    const checkOnly = launch({ checkOnly: true });
+    const checkDeps = fakeDeps({ worktree: "reuse", claims: 0, config: checkOnly.runDir });
+    expect(performLaunch(checkOnly, checkDeps.deps)).toBe(0);
+    expect(checkDeps.calls.some((call) => call.includes("claims --repo"))).toBe(false);
+
+    expect(planLaunch(launch({ template: "ticket-resolver1" }), null).map((step) => step.kind)).toContain("claims");
+    expect(planLaunch(launch({ dryRun: true }), null).map((step) => step.kind)).toContain("claims");
+    expect(planLaunch(launch({ issue: null }), null).map((step) => step.kind)).not.toContain("claims");
+  });
+
+  test("a missing claims tool on prose-clean input keeps the existing hard stop", () => {
+    expect(planLaunch(launch(), facts({ claimsStatus: 2 })).map((step) => step.kind)).toEqual(["cleanup", "hardStop"]);
+  });
+
   /** Rows copied from a real refusal: `_run/chain.out` lines 15, 17 and 22 of the #75 dispatch. */
   const REFUSAL_ROWS =
     "launch: FAIL claims before phase — run --phase before exited 1\n" +
-    "launch: claims preflight refused — removing /repo-004-ticket-75 and /repo/_run/004-ticket-75\n" +
+    "launch: preflight refused — removing /repo-004-ticket-75 and /repo/_run/004-ticket-75\n" +
     "launch: ok   branch run/004-ticket-75-prep\n";
 
   function fakeDeps(answer: { worktree: string; worktreeStatus?: number; claims: number; config: string }) {
     const calls: string[] = [];
     const writes: string[] = [];
     let boots = 0;
+    let issueEdits = 0;
     const deps: LaunchDeps = {
       exec: (cmd, args) => {
         calls.push(`${cmd} ${args.join(" ")}`);
@@ -581,6 +658,7 @@ describe("the launch as a value (#78)", () => {
         if (cmd === "bun" && args[0].endsWith("launch.ts") && args[1] === "claims") {
           return { status: answer.claims, stdout: "", stderr: REFUSAL_ROWS };
         }
+        if (cmd === "gh" && args[0] === "issue" && args[1] === "edit") issueEdits += 1;
         if (cmd === "bun" && args[0].endsWith("room-run.ts")) {
           return { status: 0, stdout: `${answer.config}\n`, stderr: "" };
         }
@@ -592,7 +670,7 @@ describe("the launch as a value (#78)", () => {
       },
       write: (line) => void writes.push(line),
     };
-    return { deps, calls, writes, boots: () => boots };
+    return { deps, calls, writes, boots: () => boots, issueEdits: () => issueEdits };
   }
 
   test("a refusal is cleanup, then the prep pass, then the re-ask, and nothing is booted", async () => {
@@ -617,7 +695,7 @@ describe("the launch as a value (#78)", () => {
       // The chain, in the order the room printed it: the preflight's row, then the cleanup.
       const at = (needle: string) => f.writes.findIndex((w) => w.includes(needle));
       expect(at("FAIL claims before phase")).toBeGreaterThan(-1);
-      expect(at("claims preflight refused")).toBeGreaterThan(at("FAIL claims before phase"));
+      expect(at("preflight refused")).toBeGreaterThan(at("FAIL claims before phase"));
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
@@ -629,6 +707,26 @@ describe("the launch as a value (#78)", () => {
       branch: "run/004-ticket-75",
     });
     expect(planLaunch(launch(), facts({ created: false, branch: true }))[0]).toEqual({ kind: "cleanup", branch: null });
+  });
+
+  test("launch execution cleans up and stops when the claims preflight reports a prose violation", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "ah-prose-stop-"));
+    try {
+      await writeFile(join(dir, "run.yaml"), "template: ticket-resolver1-claims\\n");
+      const config = join(dir, "run.resolved.yaml");
+      await writeFile(config, "name: room\\n");
+      const l = launch({ runFile: join(dir, "run.yaml") });
+      const f = fakeDeps({ worktree: "create", claims: 3, config });
+
+      expect(performLaunch(l, f.deps)).toBe(1);
+      expect(f.boots()).toBe(0);
+      expect(f.issueEdits()).toBe(0);
+      expect(f.calls.some((call) => call.includes("launch-plan.ts") && call.includes("ticket-prep"))).toBe(false);
+      expect(f.writes).toContain("launch: stopping — revise the reported measurement prose, then rerun the draft check; no issue was edited");
+      expect(existsSync(l.runDir)).toBe(false);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 
   test("the cleanup's branch deletion reaches git only for the created case", async () => {

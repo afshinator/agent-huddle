@@ -63,7 +63,7 @@ export interface Launch {
 
 export interface LaunchFacts {
   worktreeAction: WorktreeAction;
-  /** The claims preflight's own answer: `0` green, `1` a record disagrees, `2` it could not run. */
+  /** `0` green, `1` records disagree, `2` claim-check could not run, `3` ticket prose has a blocking measurement. */
   claimsStatus: number;
   /** This launch created the worktree, so `run/<slug>` is its own to delete. */
   created: boolean;
@@ -88,6 +88,7 @@ export type Step =
   | { kind: "boot" }
   | { kind: "cleanup"; branch: string | null }
   | { kind: "hardStop" }
+  | { kind: "proseStop" }
   | { kind: "stop" }
   | { kind: "dryRunPrep"; template: string }
   | { kind: "prep"; args: string[] }
@@ -134,6 +135,8 @@ export function planLaunch(launch: Launch, facts: LaunchFacts | null): Step[] {
   // A refused launch must not leave what it just created. The branch is this launch's to delete only
   // when it created the worktree on it: a reused worktree's branch belongs to the run that made it.
   const chain: Step[] = [{ kind: "cleanup", branch: facts.created && facts.branch ? `run/${launch.slug}` : null }];
+  // The prose policy is checked before claim-check; never send a prose violation through the repair room.
+  if (facts.claimsStatus === 3) return [...chain, { kind: "proseStop" }];
   // 2 is the preflight's own exit for a missing tool: no room repairs that, so the launch stops here.
   if (facts.claimsStatus !== 1) return [...chain, { kind: "hardStop" }];
 
@@ -356,7 +359,7 @@ export function performLaunch(launch: Launch, deps: LaunchDeps): number {
         return null;
       }
       case "cleanup": {
-        deps.write(`launch: claims preflight refused — removing ${launch.worktree} and ${launch.runDir}`);
+        deps.write(`launch: preflight refused — removing ${launch.worktree} and ${launch.runDir}`);
         deps.exec("git", ["-C", launch.flags.repo, "worktree", "remove", "--force", launch.worktree], launch.flags.repo);
         deps.exec("git", ["-C", launch.flags.repo, "worktree", "prune"], launch.flags.repo);
         rmSync(launch.runDir, { recursive: true, force: true });
@@ -370,6 +373,10 @@ export function performLaunch(launch: Launch, deps: LaunchDeps): number {
       }
       case "hardStop": {
         deps.write("launch: stopping — the claims preflight could not run; install claim-check or pass --no-claims");
+        return 1;
+      }
+      case "proseStop": {
+        deps.write("launch: stopping — revise the reported measurement prose, then rerun the draft check; no issue was edited");
         return 1;
       }
       case "stop": {

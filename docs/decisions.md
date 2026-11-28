@@ -987,6 +987,14 @@ the same comparison with more syntax, and no place to see all six names at once.
 table the place two thoughts meet; and the dead-key test reads `src/coordinator.ts` as text, so it fails loudly
 when the file is restructured even when the code is right.
 
+## D45 — The room checks bounded measurement prose before spending a ticket run
+
+**Context:** `test/doc-pointers.test.ts` checked selected measurement phrases only in room prompts. It did not read ticket bodies. The ticket preflight ran claim-check's `before` records and advisory `lint`, neither of which examines arbitrary problem prose; both can be green while a copied measurement or locator is stale. A misdiagnosed prose violation would otherwise enter the existing `claimsStatus === 1` prep path, spending a room intended to repair record disagreements.
+
+**Decision:** `src/prose-measurements.ts` owns one bounded Markdown check, shared by maintained-doc tests, the local draft command and ticket preflight. A definite matching prose violation has its own preflight result and stops before claim-check and before either room boots; it is not repaired by prep. Record disagreement and missing-checker results keep their existing routing. `--no-claims` remains an explicit bypass. The help text documents covered inputs and bypasses; direct issue edits and free-form prose remain outside automated coverage.
+
+**Rejected:** treating a green claims block or an empty lint report as proof of the ticket body; neither reads all prose or validates a query's intended meaning. Banning every number would also reject requirements, identifiers and regression expectations. This matcher intentionally recognizes known forms only; an unmatched false statement still requires review.
+
 ## D44 — Agent fields are named once, and each consumer must consume it (#89)
 
 **Context:** an agent field was named in three places — the accepted-key set, the parser's assignments, and the

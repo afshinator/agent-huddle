@@ -9,6 +9,7 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { checkMeasurements, type MeasurementDiagnostic } from "./prose-measurements";
 
 // ---------------------------------------------------------------- lockfiles
 
@@ -260,6 +261,12 @@ export function resolveClaimCheck(env: NodeJS.ProcessEnv): string | null {
  * The preflight stops a launch when a fatal row is not ok — and only then. A warning is printed and the room
  * still starts, because coverage is advisory here for the same reason it is advisory in the tool itself.
  */
+export function formatMeasurementRefusal(diagnostics: readonly MeasurementDiagnostic[]): string[] {
+  return diagnostics.map(
+    ({ line, text, message }) => `launch: prose measurement ${line}: ${text} — ${message}`,
+  );
+}
+
 export function claimsRefused(rows: readonly Row[]): boolean {
   return rows.some((row) => !row.ok && row.fatal);
 }
@@ -690,6 +697,12 @@ function cmdClaims(argv: string[]): number {  const args = argsOf(argv);
   const skipped = args.get("no-claims") !== undefined;
 
   if (!skipped) {
+    const body = sh("gh", ["issue", "view", issue, "--json", "body", "--jq", ".body"], repo);
+    const proseDiagnostics = checkMeasurements(body);
+    if (proseDiagnostics.length > 0) {
+      for (const line of formatMeasurementRefusal(proseDiagnostics)) process.stderr.write(`${line}\n`);
+      return 3;
+    }
     const cc = resolveClaimCheck(process.env);
     if (cc === null) {
       // 2, not 1: a missing tool is not a ticket a room can repair, and the launcher must not spend a prep
@@ -697,7 +710,6 @@ function cmdClaims(argv: string[]): number {  const args = argsOf(argv);
       process.stderr.write("launch: FAIL claims binary — claim-check is not on PATH and $AH_CLAIM_CHECK is unset\n");
       return 2;
     }
-    const body = sh("gh", ["issue", "view", issue, "--json", "body", "--jq", ".body"], repo);
     const hasBlock = /```claims\n/.test(body);
     let beforeExit: number | null = null;
     let unverified: number | null = null;

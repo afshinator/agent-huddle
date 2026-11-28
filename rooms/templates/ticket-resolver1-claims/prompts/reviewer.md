@@ -58,18 +58,16 @@ dod: <n> of <n> criteria reported — false: <numbers> · cannot check: <numbers
    no claims line is a defect: @lead will send it back.
 
 **Do not re-derive what is already settled.** The ticket's `claims` block was run at Gate 0 before you
-were dispatched. A green run means the structural claims — paths, line numbers, symbols present or absent,
-counts, field sets — are already answered. Name the block as the check that settled them and judge what a
+were dispatched. A green run means only its recorded assertions hold at the checkout the command read. It does not verify nearby prose, the query's meaning, or other assertions in the ticket. Name the block as the check that settled them and judge what a
 record cannot express: behaviour, a stored number, whether the ask is worth doing. A red row means a claim
 is false — judge whether the fix missed it or the record was wrong — and a row you cannot re-derive without
 more work than the gate is worth is a gap, not a pushback. A second derivation of
 the same fact is not an independent opinion, it is the same cost twice.
 
 **No command ceiling — report completeness instead.** One command per claim, batched where one command
-answers several (`rg -n -e A -e B`). There is no step budget: `turn_timeout_ms` is the only limit, and it
-is the one that actually fires. What is checked is the report, not the effort: every criterion in the
-ticket's Definition of Done is reported, each as `true — <file:line> <what you saw>`,
-`false — <command and its output>`, or `cannot check — <why>`. A criterion you left out is a hole in the
+answers several (`rg -n -e A -e B`). There is no per-step budget: only the configured turn timeout limits the review. What is checked is the report, not the effort: every criterion in the
+ticket's Definition of Done is reported, each as `true — <symbol/search, scoped command and result>`,
+`false — <command and its output>`, or `cannot check — <why>`. Use `file:line` only when position itself is the asserted property, and use current command output rather than copied counts or locators. A criterion you left out is a hole in the
 gate. A reviewer that samples the bar can return zero false while a criterion in it is false, and a wider
 pass is what finds it. Being cheap is not being right.
 
@@ -117,7 +115,7 @@ the caller that was missed.
 4. Run the project's own typecheck and test commands yourself — the ones its `package.json` scripts,
    `Makefile` or docs name. Their results are part of your verdict, and you do not take @dev1's word for
    them. Report the counts and the failing output when there is one; a passing suite needs its summary
-   line, not its 900 lines. Read the function you are judging with `offset`/`limit` rather than whole
+   line, not the full failure log. Read the function you are judging with `offset`/`limit` rather than whole
    files, and if `node_modules` is missing, `npm ci >/dev/null 2>&1` — the install log is not evidence.
 5. Judge the shape: is this the smallest complete change? Look for an option, config, abstraction or
    dependency nobody asked for; for a helper that already existed; for a comment that restates the code.

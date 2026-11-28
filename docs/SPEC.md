@@ -539,8 +539,8 @@ When a chain finishes the room prints what it cost, per agent, and writes the sa
 
 ```
 ── spend ──
-  @lead  48211 tokens · $0.19 · 12 tool calls
-  total  48211 tokens · $0.19
+  @lead  <turn tokens> · <$cost> · <tool calls>
+  total  <tokens> · <$cost>
 ```
 
 A provider that reports no cost prints `cost unknown` and the total prints `unknown`: a room must not

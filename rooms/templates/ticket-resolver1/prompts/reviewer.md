@@ -62,10 +62,9 @@ test, a report you were handed — name the check that settled it and spend the 
 express. A second derivation of the same fact is not an independent opinion, it is the same cost twice.
 
 **No command ceiling — report completeness instead.** One command per claim, batched where one command
-answers several (`rg -n -e A -e B`). There is no step budget: `turn_timeout_ms` is the only limit, and it
-is the one that actually fires. What is checked is the report, not the effort: every criterion in the
-ticket's Definition of Done is reported, each as `true — <file:line> <what you saw>`,
-`false — <command and its output>`, or `cannot check — <why>`. A criterion you left out is a hole in the
+answers several (`rg -n -e A -e B`). There is no per-step budget: only the configured turn timeout limits the review. What is checked is the report, not the effort: every criterion in the
+ticket's Definition of Done is reported, each as `true — <symbol/search, scoped command and result>`,
+`false — <command and its output>`, or `cannot check — <why>`. Use `file:line` only when position itself is the asserted property, and use current command output rather than copied counts or locators. A criterion you left out is a hole in the
 gate. Being cheap is not being right.
 
 **`cannot check` means the criterion needs code that does not exist yet.** A criterion that names a file, a
@@ -111,7 +110,7 @@ the caller that was missed.
 4. Run the project's own typecheck and test commands yourself — the ones its `package.json` scripts,
    `Makefile` or docs name. Their results are part of your verdict, and you do not take @dev1's word for
    them. Report the counts and the failing output when there is one; a passing suite needs its summary
-   line, not its 900 lines. Read the function you are judging with `offset`/`limit` rather than whole
+   line, not the full failure log. Read the function you are judging with `offset`/`limit` rather than whole
    files, and if `node_modules` is missing, `npm ci >/dev/null 2>&1` — the install log is not evidence.
 5. Judge the shape: is this the smallest complete change? Look for an option, config, abstraction or
    dependency nobody asked for; for a helper that already existed; for a comment that restates the code.

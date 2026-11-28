@@ -106,12 +106,30 @@ describe("template prompts carry the gate-cost rules", () => {
   test("a gating lead names what was already settled before dispatching", async () => {
     for (const name of await gating()) {
       const text = await readFile(join(ROOT, name, "prompts", LEAD), "utf8");
-      expect(text).toMatch(/already\s+settled|answered the\s+structural claims/);
+      expect(text).toMatch(/already\s+settled|answered the\s+structural claims|recorded assertions/);
     }
   });
 
   // dev1's `cd` prefix was 116 of 135 bash calls in run 007: the lead has to name the worktree, and the
   // checkers have to know their cwd already is it, or every command proves the directory again.
+  test("a ticket lead asks for scoped measurements and the draft check", async () => {
+    for (const name of await gating()) {
+      const text = await readFile(join(ROOT, name, "prompts", LEAD), "utf8");
+      expect(text).toContain("bun src/prose-measurements.ts <draft.md>");
+      expect(text).toContain("A green claims block only covers its records");
+    }
+  });
+
+  test("ticket checkers use fresh derivations, not copied position claims", async () => {
+    for (const name of await gating()) {
+      for (const file of CHECKERS) {
+        const text = await readFile(join(ROOT, name, "prompts", file), "utf8");
+        expect(text).toContain(file === "dev1.md" ? "command output, never a copied count" : "current command output rather than copied counts");
+        expect(text).toContain("position itself");
+      }
+    }
+  });
+
   test("a gating lead tells dev1 where it is working", async () => {
     for (const name of await gating()) {
       const text = await readFile(join(ROOT, name, "prompts", LEAD), "utf8");

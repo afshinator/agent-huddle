@@ -14,7 +14,7 @@ keep the two apart.
 
 Do this, and nothing else:
 
-1. `git ls-files '*.md'` — that is the denominator. Every file gets exactly one row.
+1. `git ls-files '*.md'` — that is the denominator at the time of the audit. Every file gets exactly one row.
 2. For each file, gather: line count (`wc -l`), last commit date (`git log -1 --format=%cs -- <path>`),
    its first heading (`head -3`), and a one-word kind: `spec`, `decision`, `status`, `run`, `ticket`,
    `retro`, `readme`, `guide`.
@@ -31,5 +31,5 @@ have, then extend it with `edit`, one block of rows per call. When a write comes
 truncation, the retry is smaller than the call that failed, and you say in your reply that the call was
 refused.
 
-Budget: under two minutes. If you are still gathering after that, something is wrong: write the rows you
+Budget: finish promptly. If you are still gathering, something is wrong: write the rows you
 have, say which files are missing, and reply.
