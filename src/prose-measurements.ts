@@ -21,7 +21,6 @@ const INVENTORY = new RegExp(
 const LOCATOR = /\b(?:src|test|docs|rooms)\/[\w./-]+\.(?:ts|tsx|js|jsx|sh|md|json|yaml|yml):\d+(?:-\d+)?\b/i;
 const EVIDENCE_REVISION = /^[0-9a-f]{7,40}$/i;
 const EVIDENCE_DATE = /^\d{4}-\d{2}-\d{2}$/;
-const INLINE_HISTORY = /\b(?:historical|observed)\b[^\n]{0,80}\b(?:commit|revision|sha)\b[^\n]{0,40}[0-9a-f]{7,40}\b[^\n]{0,80}\b\d{4}-\d{2}-\d{2}\b/i;
 const CODE_FENCES = new Set(["sh", "bash", "ts", "tsx", "js", "jsx", "json", "yaml", "yml", "claims"]);
 const INLINE_COMMAND = /`\s*(?:bun|node|npm|pnpm|yarn|git|gh|rg|grep|fd|jq|awk|perl|python|tsc|ls|cat)\b[^`]*`/i;
 
@@ -90,7 +89,7 @@ export function checkMeasurements(markdown: string): MeasurementDiagnostic[] {
     if (exempt.has(index)) continue;
     const line = lines[index]!;
     const prose = proseWithoutCommand(line);
-    if (!INLINE_HISTORY.test(prose) && (LOCATOR.test(prose) || inventoryLine(lines, index))) {
+    if (LOCATOR.test(prose) || inventoryLine(lines, index)) {
       diagnostics.push({
         line: index + 1,
         text: line.trim(),

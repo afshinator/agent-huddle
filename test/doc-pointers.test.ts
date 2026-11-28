@@ -4,13 +4,30 @@
 // gitignored, so the docs could drift and CI would stay green. The tables below are the claims;
 // nothing here counts anything, so a doc edit that moves a line fails here rather than later.
 import { describe, expect, test } from "bun:test";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import type { Dirent } from "node:fs";
 import { execFileSync } from "node:child_process";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { checkMeasurements } from "../src/prose-measurements";
 
 const repo = new URL("..", import.meta.url).pathname;
 const read = (p: string) => readFileSync(repo + p, "utf8");
+
+// Template Markdown is discovered, so a new prompt joins the scan without an edit here.
+const maintainedDocs = (): string[] => {
+  const templates = (readdirSync(repo + "rooms/templates", { recursive: true, withFileTypes: true }) as Dirent[])
+    .filter((entry) => entry.isFile() && entry.name.endsWith(".md"))
+    .map((entry) => `${entry.parentPath}/${entry.name}`.replace(repo, ""));
+  return ["AGENTS.md", "README.md", "docs/SPEC.md", "docs/STATUS.md", "docs/RUNBOOK.md", ...templates].map((file) => repo + file);
+};
+
+const scanMaintainedDocs = (files: readonly string[]): string[] =>
+  files.flatMap((file) =>
+    checkMeasurements(readFileSync(file, "utf8")).map(
+      (diagnostic) => `${file}:${diagnostic.line} ${diagnostic.message}: ${diagnostic.text}`,
+    ),
+  );
 
 describe("docs point at things that exist", () => {
   test("every file:line reference in decisions.md and STATUS.md resolves", () => {
@@ -93,13 +110,20 @@ describe("docs point at things that exist", () => {
   });
 
   test("maintained prose has no copied measurements or mutable source-line citations", () => {
-    const templates = (readdirSync(repo + "rooms/templates", { recursive: true, withFileTypes: true }) as Dirent[])
-      .filter((entry) => entry.isFile() && entry.name.endsWith(".md"))
-      .map((entry) => `${entry.parentPath}/${entry.name}`.replace(repo, ""));
-    const files = ["AGENTS.md", "README.md", "docs/SPEC.md", "docs/STATUS.md", "docs/RUNBOOK.md", ...templates];
-    const bad = files.flatMap((file) =>
-      checkMeasurements(read(file)).map((diagnostic) => `${file}:${diagnostic.line} ${diagnostic.message}: ${diagnostic.text}`),
-    );
-    expect(bad).toEqual([]);
+    expect(scanMaintainedDocs(maintainedDocs())).toEqual([]);
+  });
+
+  test("a copied measurement added to a covered file fails this gate", () => {
+    // The scan is only worth running if it would reject a new violation, so feed it one.
+    const dir = mkdtempSync(join(tmpdir(), "maintained-prose-"));
+    try {
+      const file = join(dir, "draft.md");
+      writeFileSync(file, "## Problem\nThe repo contains 123 files.\n");
+      const [diagnostic] = scanMaintainedDocs([file]);
+      expect(diagnostic).toContain("The repo contains 123 files.");
+      expect(scanMaintainedDocs([join(repo, "docs/RUNBOOK.md")])).toEqual([]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

@@ -38,9 +38,8 @@ describe("copied measurements in Markdown", () => {
     clean(text);
   });
 
-  test("historical output requires commit and date provenance", () => {
-    const history = "Historical measurement from commit 910f142 on 2026-11-28: the repo contains 123 files.";
-    expect(checkMeasurements(history)).toEqual([]);
+  test("historical measurements outside an evidence fence are still live prose", () => {
+    flagged("Historical measurement from commit 910f142 on 2026-11-28: the repo contains 123 files.");
   });
 
   test("checks prose in plain and text fences, but skips supported command/code/data fences", () => {
