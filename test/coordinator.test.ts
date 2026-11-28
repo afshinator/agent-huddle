@@ -206,6 +206,19 @@ describe("Coordinator chat stream (#63)", () => {
     });
   }, 20_000);
 
+  test("a settle with no text at all prints nothing (#87)", async () => {
+    await harness({ task: "do the work" }, async ({ coordinator, pi, out }) => {
+      // The third shape: no deltas and no settled text. Nothing to show, and no line invented for it.
+      pi.script("lead", [{ lastText: null }]);
+
+      await coordinator.boot();
+
+      const text = out.join("");
+      expect(text).not.toContain("[lead]");
+      expect(text).not.toMatch(/\d\d:\d\d:\d\d \[lead\]/);
+    });
+  }, 20_000);
+
   test("a turn that dies mid-sentence closes the line and says why", async () => {
     await harness({ task: "do the work" }, async ({ coordinator, pi, out }) => {
       pi.script("lead", [{ deltas: ["Got it: start\n", "@dev1 check\n"], lastText: "Got it: start\n@dev1 check" }]);

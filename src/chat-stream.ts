@@ -54,8 +54,8 @@ function indentLines(text: string): string {
 }
 
 export class ChatStream {
-  /** Agents that have printed in the current turn, so the next text owes no prefix. Turn-scoped: a
-   * burst that resumes inside the turn is retagged by the `lastSpeaker`/`lastAt` rule below (#66). */
+  /** Agents that have printed in the current turn, so the next text owes no prefix. Cleared where a
+   * turn begins, not where one ends: the settled record arrives after the end and asks this (#87). */
   private readonly printed = new Set<string>();
   /** Who printed last, and when, per agent: a burst ends on a speaker change or on silence (#66). */
   private lastSpeaker: string | undefined;
@@ -121,8 +121,33 @@ export class ChatStream {
   }
 
   /**
-   * The turn is over. Returns false when nothing was ever printed for it, so the caller can fall
-   * back to the settled text (a provider may send only `text_end`, with no deltas at all).
+   * A new turn begins for this agent.
+   *
+   * What the previous turn printed must not make this one's first line an indented continuation, and
+   * anything still held belongs to a turn that has already ended.
+   */
+  beginTurn(agentId: string): void {
+    this.printed.delete(agentId);
+    this.partial.delete(agentId);
+  }
+
+  /**
+   * An agent's settled text, from the transcript record that follows every turn. Prints it when the
+   * turn showed nothing — a provider may send only `text_end`, with no deltas — and skips it when the
+   * text is already on screen. This is the one place that decides whether a reply was printed (#87).
+   */
+  record(agentId: string, text: string | null): boolean {
+    if (this.printed.has(agentId)) return false;
+    const body = text ?? "";
+    if (body.trim() === "") return false;
+    this.sink.write(roomLine(this.handleOf(agentId), this.stamp(), this.styleOf(body), this.colourOf));
+    this.printed.add(agentId);
+    return true;
+  }
+
+  /**
+   * The turn is over. Returns false when nothing was ever printed for it (kept as a fact; the room no
+   * longer acts on it — `record` decides what the transcript adds).
    */
   end(agentId: string, reason?: string): boolean {
     const rest = this.partial.get(agentId) ?? "";
@@ -131,7 +156,9 @@ export class ChatStream {
     const printedThisTurn = this.printed.has(agentId);
     if (reason !== undefined && printedThisTurn)
       this.sink.write(roomLine(this.handleOf(agentId), this.stamp(), `(${reason})\n`, this.colourOf));
-    this.printed.delete(agentId);
+    // The turn is over: its next line is a new burst, tagged, not an indented continuation. `printed`
+    // stays until the next turn begins, because the settled record arrives after this and asks it.
+    if (this.lastSpeaker === agentId) this.lastSpeaker = undefined;
     this.active.delete(agentId);
     return printedThisTurn;
   }
