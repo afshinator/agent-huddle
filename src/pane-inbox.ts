@@ -16,6 +16,7 @@ import { readFile } from "node:fs/promises";
 export class PaneInbox {
   private readonly tracked = new Map<string, { path: string; offset: number }>();
   private timer: ReturnType<typeof setInterval> | null = null;
+  private stopped = false;
 
   constructor(
     private readonly opts: {
@@ -67,13 +68,14 @@ export class PaneInbox {
   }
 
   start(): void {
-    if (this.timer !== null) return;
+    if (this.stopped || this.timer !== null) return;
     this.timer = setInterval(() => {
       void this.pollOnce();
     }, this.opts.pollMs ?? 250);
   }
 
   stop(): void {
+    this.stopped = true;
     if (this.timer === null) return;
     clearInterval(this.timer);
     this.timer = null;
