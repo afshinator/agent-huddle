@@ -12,7 +12,7 @@
 import { access, copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { stringify } from "yaml";
-import { loadConfig, type AgentSpec, type RoomConfig } from "./config";
+import { loadConfig, AGENT_FIELDS, type AgentSpec, type RoomConfig } from "./config";
 
 export interface PreparedRun {
   runDir: string;
@@ -23,9 +23,12 @@ export interface PreparedRun {
 /** One agent as the resolved file records it: prompt paths point at the snapshot. */
 function agentForSnapshot(agent: AgentSpec, snapshotName: string | null): Record<string, unknown> {
   const out: Record<string, unknown> = { id: agent.id, handle: agent.handle, role: agent.role };
-  if (snapshotName !== null) out.system_prompt_file = snapshotName;
+  // The two prompt fields are the exception a generic copy cannot make: the snapshot records the copied file
+  // it holds, never the template's absolute path.
   if (agent.system_prompt !== undefined) out.system_prompt = agent.system_prompt;
-  for (const key of ["provider", "model", "thinking", "tools", "pane_writable"] as const) {
+  if (snapshotName !== null) out.system_prompt_file = snapshotName;
+  for (const key of AGENT_FIELDS) {
+    if (key === "system_prompt" || key === "system_prompt_file") continue;
     if (agent[key] !== undefined) out[key] = agent[key];
   }
   return out;

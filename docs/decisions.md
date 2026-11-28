@@ -986,3 +986,27 @@ the same comparison with more syntax, and no place to see all six names at once.
 **Cost:** a name added to the union now fails the build until it has a level, which is the point but makes the
 table the place two thoughts meet; and the dead-key test reads `src/coordinator.ts` as text, so it fails loudly
 when the file is restructured even when the code is right.
+
+## D44 — Agent fields are named once, and each consumer must consume it (#89)
+
+**Context:** an agent field was named in three places — the accepted-key set, the parser's assignments, and the
+run snapshot's loop — and two of them lost a field silently when it was missed. Both were executed with a probe
+field on a throwaway checkout: in the key set but not the snapshot loop, the snapshot dropped it and a reload
+read `undefined`; in the key set but not the parser's assignments, the value was `undefined` with no error. The
+third way to be wrong is loud (`config.agents[0]: unknown key`), which is why a fixture-only test proves nothing
+here. #74 was a *room* setting, not an agent field, so it is not the precedent this change rests on.
+
+**Decision:** `AGENT_FIELDS` in `src/config.ts` is the one list; `AGENT_KEYS` is derived from it, and
+`agentForSnapshot` iterates it, keeping `system_prompt` and `system_prompt_file` explicit above the loop because
+the snapshot must record the copied prompt path rather than the template's absolute one. The parser runs a map
+whose values are the assignments (`AGENT_FIELD_ASSIGNED`), each entry carrying its own cast, so a field added to
+`AgentSpec` fails the build until it has one and there is no separate assignment step to forget.
+
+**Rejected:** a `Record<field, true>` as the parser guard — it compiles an entry that assigns nothing, which is
+exactly the silent path, and that was the first shape tried here before the assigner map replaced it; a generic
+assignment over the list with `(agent as Record<string, unknown>)[key] = obj[key]` — it folds the per-field casts
+(`thinking as ThinkingLevel`) into one cast and stops the field's type from being checked where it is written.
+
+**Cost:** the parser's assignments now read `obj` a second time, after the validation block that already
+extracted them into locals; and the snapshot loop carries a two-name skip that a reader has to notice is
+deliberate.

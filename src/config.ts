@@ -19,6 +19,23 @@ export interface AgentSpec {
   pane_writable?: boolean;       // pane accepts typed input (default true, D7)
 }
 
+/**
+ * The optional agent fields, in one place.
+ *
+ * Three readers need them and two of them used to keep their own copy: the accepted-key set (a field not
+ * listed here is rejected, which is loud) and the run snapshot (a field not listed here would be dropped
+ * silently, which is not) — `agentForSnapshot` in `src/room-run.ts` iterates this list (#89).
+ */
+export const AGENT_FIELDS = [
+  "system_prompt",
+  "system_prompt_file",
+  "provider",
+  "model",
+  "thinking",
+  "tools",
+  "pane_writable",
+] as const satisfies readonly AssignedAgentField[];
+
 /** The room defaults. `docs/SPEC.md` states these values, so change them here and the doc test says where. */
 export const DEFAULT_MAX_HOPS = 12;
 export const DEFAULT_TURN_TIMEOUT_MS = 300_000;
@@ -67,10 +84,44 @@ const ACK_SCOPES = new Set(["lead", "anyone"]);
 /** `anyone` keeps a peer's mention dispatchable; `lead` makes it context only (#68). */
 const DISPATCH_SCOPES = new Set(["anyone", "lead"]);
 
-const AGENT_KEYS = new Set<string>([
-  "id", "handle", "role", "system_prompt", "system_prompt_file",
-  "provider", "model", "thinking", "tools", "pane_writable",
-]);
+const AGENT_KEYS = new Set<string>(["id", "handle", "role", ...AGENT_FIELDS]);
+
+/**
+ * The parser's assignments: one entry per optional agent field, and the entry *is* the assignment.
+ *
+ * Each carries its own cast, so the per-field typing stays next to the field (`thinking as ThinkingLevel`),
+ * and adding a field to `AgentSpec` without an entry fails the build. A `Record<…, true>` would only demand a
+ * decision, and an entry without an assignment would parse the field to `undefined` with no complaint (#89).
+ */
+const AGENT_FIELD_ASSIGNED: Record<
+  Exclude<keyof AgentSpec, "id" | "handle" | "role">,
+  (agent: AgentSpec, obj: Record<string, unknown>) => void
+> = {
+  system_prompt: (agent, obj) => {
+    if (obj.system_prompt !== undefined) agent.system_prompt = obj.system_prompt as string;
+  },
+  system_prompt_file: (agent, obj) => {
+    if (obj.system_prompt_file !== undefined) agent.system_prompt_file = obj.system_prompt_file as string;
+  },
+  provider: (agent, obj) => {
+    if (obj.provider !== undefined) agent.provider = obj.provider as string;
+  },
+  model: (agent, obj) => {
+    if (obj.model !== undefined) agent.model = obj.model as string;
+  },
+  thinking: (agent, obj) => {
+    if (obj.thinking !== undefined) agent.thinking = obj.thinking as ThinkingLevel;
+  },
+  tools: (agent, obj) => {
+    if (obj.tools !== undefined) agent.tools = obj.tools as string[];
+  },
+  pane_writable: (agent, obj) => {
+    if (obj.pane_writable !== undefined) agent.pane_writable = obj.pane_writable as boolean;
+  },
+};
+
+/** The field names the parser assigns, derived from the record above so the two cannot disagree. */
+type AssignedAgentField = keyof typeof AGENT_FIELD_ASSIGNED;
 
 import { HANDLE_RE, LEAD_TOKEN, RESERVED_HANDLES } from "./router";
 
@@ -150,13 +201,7 @@ function parseAgent(v: unknown, what: string): AgentSpec {
   if (model !== undefined && typeof model !== "string") fail(`${what}.model must be a string`);
 
   const agent: AgentSpec = { id, handle, role };
-  if (systemPrompt !== undefined) agent.system_prompt = systemPrompt as string;
-  if (systemPromptFile !== undefined) agent.system_prompt_file = systemPromptFile as string;
-  if (provider !== undefined) agent.provider = provider as string;
-  if (model !== undefined) agent.model = model as string;
-  if (thinking !== undefined) agent.thinking = thinking as ThinkingLevel;
-  if (tools !== undefined) agent.tools = tools as string[];
-  if (paneWritable !== undefined) agent.pane_writable = paneWritable as boolean;
+  for (const assign of Object.values(AGENT_FIELD_ASSIGNED)) assign(agent, obj);
   return agent;
 }
 

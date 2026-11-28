@@ -2,7 +2,7 @@ import { test, expect, describe } from "bun:test";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { loadConfig } from "../src/config";
+import { loadConfig, AGENT_FIELDS } from "../src/config";
 import { prepareRun } from "../src/room-run";
 
 /**
@@ -103,6 +103,51 @@ describe("prepareRun", () => {
       expect(replay.max_hops).toBe(original.max_hops);
       expect(replay.turn_timeout_ms).toBe(original.turn_timeout_ms);
       expect(replay.launch_guard).toBe(original.launch_guard);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  /**
+   * One sample value per agent field the snapshot copies generically.
+   *
+   * The two prompt fields are excluded because the writer overrides `system_prompt_file` with the copied
+   * path, and inline `system_prompt` is written above the loop; a field added to `AGENT_FIELDS` without a
+   * sample fails the coverage assertion below, so the round-trip cannot become a partial one.
+   */
+  const AGENT_SAMPLES: Record<string, string> = {
+    provider: "commandcode",
+    model: "deepseek/deepseek-v4.1-flash",
+    thinking: "high",
+    tools: '["bash", "edit"]',
+    pane_writable: "false",
+  };
+
+  test("every agent field survives the snapshot: the writer reads the one list", async () => {
+    const { root, template, runDir, runPath } = await scaffold();
+    try {
+      const covered = AGENT_FIELDS.filter((f) => f !== "system_prompt" && f !== "system_prompt_file");
+      expect(Object.keys(AGENT_SAMPLES).sort()).toEqual([...covered].sort());
+
+      const fields = Object.entries(AGENT_SAMPLES)
+        .map(([key, value]) => `    ${key}: ${value}`)
+        .join("\n");
+      const withEveryField = (await readFile(template, "utf8")) +
+        `  - id: dev2\n    handle: "@dev2"\n    role: "Second"\n    system_prompt: "you are dev2"\n${fields}\n`;
+      await writeFile(template, withEveryField, "utf8");
+
+      const prepared = await prepareRun(runPath);
+      const original = (await loadConfig(template)).agentById.get("dev2")!;
+      const replay = (await loadConfig(prepared.configPath)).agentById.get("dev2")!;
+
+      // The whole record, not one field: a field the writer does not copy is the failure this guards.
+      expect(replay).toEqual(original);
+      expect(replay.system_prompt).toBe("you are dev2");
+      // …while the agent with a prompt file records the copied file, never the template's absolute path.
+      const lead = (await loadConfig(prepared.configPath)).agentById.get("lead")!;
+      expect(lead.system_prompt_file).toBe(join(runDir, "prompts", "lead.md"));
+      // On disk it is the relative path inside the run, which is what the snapshot promises.
+      expect(await readFile(prepared.configPath, "utf8")).toContain("system_prompt_file: prompts/lead.md");
     } finally {
       await rm(root, { recursive: true, force: true });
     }

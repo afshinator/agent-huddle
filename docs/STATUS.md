@@ -127,6 +127,7 @@ started.
 | The fake and the real `PiAgentClient` agree on what a stop does to a turn in flight | `test/client-parity.test.ts`, #52 |
 | The fake and the real client agree on what a turn means — steer, a settle timeout and its wording, a child exiting mid-turn, and the verdict an already-settled turn carries — because those rules live in `src/seams/turn.ts`, not in each client | `test/client-parity.test.ts`, #88, D42 |
 | A failed write's severity comes from a table keyed on a closed set of six op names, every name in it is the first argument of a call in `src/coordinator.ts`, and the harness funnel keeps its own de-duplication key | `test/coordinator.test.ts`, #85, D43 |
+| Every optional agent field is named once in `AGENT_FIELDS`; the accepted-key set and the run snapshot both read it, the snapshot still records the copied prompt path, and a field added to `AgentSpec` without an assignment entry fails the build | `test/room-run.test.ts`, `test/config.test.ts`, #89, D44 |
 | The test harness fails a test that ends with a chain still running, naming it | `test/coordinator.test.ts`, #53 |
 | `AH_DEBUG=1` traces boot, the signal, each stop and each child's exit with code and signal | `test/debug.test.ts`, `test/pi-protocol.test.ts`, `test/coordinator.test.ts`, #55 |
 | A startup task that names agents dispatches only the lead, and pushes the text to the named agents as context | `test/turn-loop.test.ts`, #57 |
