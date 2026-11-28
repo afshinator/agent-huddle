@@ -4,7 +4,7 @@ import { DEFAULT_LAUNCH_GUARD } from "./config";
 import type { AgentSpec, LoadedConfig } from "./config";
 import { RoomStore, reconcileState } from "./store";
 import { buildRolePrompt, buildSocialContract } from "./prompts";
-import { TurnLoop, type SubmitResult } from "./turn-loop";
+import { TurnLoop, type ChainOutcome, type SubmitResult } from "./turn-loop";
 import { startRoom } from "./startup";
 import type { PiAgentClient, SessionStats } from "./seams/pi-agent-client";
 import { AgentStream } from "./agent-stream";
@@ -16,7 +16,7 @@ import { errorMessage } from "./errors";
 import type { Debug } from "./debug";
 import { guardMessage, guardWarning, inspectLaunchDir, LaunchGuardError } from "./launch-guard";
 import type { RoomMessage } from "./messages";
-import type { RoomState, RoomStatus } from "./state";
+import type { ChainState, RoomState, RoomStatus } from "./state";
 import { ChatStream, roomLine } from "./chat-stream";
 import { colorOf, markMentions, markOf, plainName } from "./colors";
 import { stampNow } from "./stamp";
@@ -25,6 +25,16 @@ import { TurnTrace } from "./turn-trace";
 /** The banner shows the ask as a pointer, not a transcript: its first non-blank line. */
 function firstLine(text: string): string {
   return text.split("\n").map((line) => line.trim()).find((line) => line !== "") ?? "";
+}
+
+/**
+ * The room status a chain implies: no chain is `idle`, `completed` and `cancelled` are `idle`, `halted`
+ * is `halted`, and a chain still running is `active`.
+ */
+export function roomStatusOf(chain: ChainState | null, outcome: ChainOutcome | null): RoomStatus {
+  if (outcome === "halted" || chain?.status === "halted") return "halted";
+  if (outcome !== null) return "idle";
+  return chain === null ? "idle" : "active";
 }
 
 /**
@@ -365,7 +375,7 @@ export class Coordinator {
     this.printLayout();
     const result = await startRoom(this.config, this.loop);
     if (result !== null) await this.printSpend();
-    this.roomStatus = result?.status === "halted" ? "halted" : "idle";
+    // The status is already the one the chain's last notify set (updateChainState), including halted.
     this.inbox.start();
     await this.persistState();
     return result;
@@ -384,13 +394,13 @@ export class Coordinator {
       this.stdout.write(roomLine("room", stampNow(), `· queued behind ${waiting} run${waiting === 1 ? "" : "s"}${who}: ${head}${text.length > 60 ? "…" : ""}\n`, (h) => this.colourFor(h)));
     }
     const run = this.submitQueue.then(async () => {
-      this.roomStatus = "active";
+      this.roomStatus = "active"; // the submit's own turn starts now, before any chain event lands (not a mapping)
       for (const agent of Object.values(this.roomState?.agents ?? {})) agent.status = "busy";
       await this.persistState();
 
       const result = await this.loop.submit(text, "user", targets);
       await this.printSpend();
-      this.roomStatus = result.status === "halted" ? "halted" : "idle";
+      // No status write here: the chain's last notify already set it from the same outcome.
       for (const agent of Object.values(this.roomState?.agents ?? {})) {
         if (agent.status === "busy") agent.status = "idle";
       }
@@ -450,7 +460,7 @@ export class Coordinator {
     }
     // A stopped room is idle unless it halted; leaving `active` on disk advertises work
     // no process is doing.
-    if (this.roomStatus !== "halted") this.roomStatus = "idle";
+    if (this.roomStatus !== "halted") this.roomStatus = "idle"; // shutdown guard: a stopped room advertises nothing (not a mapping)
     await this.persistState();
     this.debug("room stop end");
   }
@@ -490,7 +500,7 @@ export class Coordinator {
   private async updateChainState(chain: RoomState["chain"]): Promise<void> {
     if (!this.roomState) return;
     this.roomState.chain = chain;
-    this.roomStatus = chain ? (chain.status === "halted" ? "halted" : "active") : "idle";
+    this.roomStatus = roomStatusOf(chain, null);
     await this.persistState();
   }
 
@@ -590,7 +600,7 @@ export class Coordinator {
         chainId: chain.chainId,
         hop: chain.hopCount,
       });
-      this.roomStatus = "halted";
+      this.roomStatus = "halted"; // an agent error kills the room mid-chain: no chain outcome exists yet (not a mapping)
       await this.persistState();
     }
   }
