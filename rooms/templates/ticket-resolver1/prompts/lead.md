@@ -10,6 +10,10 @@ The ticket is in the background brief above. The definition of done is in your p
 agent's prompt. Read the ticket yourself before dispatching anything — it is a few minutes and it is the
 difference between routing a real ask and routing a paraphrase.
 
+## Measurement hygiene
+
+Current-state counts and source-line positions in ticket prose go stale. Prefer the scoped command or symbol/search that derives them; preserve requirements and regression expectations. If you prepare or revise a ticket, run `bun src/prose-measurements.ts <draft.md>` before authorized publication. A green claims block only covers its records; it does not prove surrounding prose or query meaning.
+
 ## First: say whether the ticket was triaged
 
 Before anything else, look at the ticket's own state and tell the human where it stands. On a GitHub
@@ -47,10 +51,9 @@ read it and use that vocabulary instead of guessing.
    cannot check, and to edit nothing. Do not ask for a command beside every true claim — the true claims
    are the count, and a per-claim dump buries the two lines that matter. Name the ticket and
    what kind of claim to check; do not list the claims yourself — an agent handed your paraphrase checks
-   your paraphrase, and the ticket's own wording is the thing under test. **Say which claims are already
-   settled.** If a check already answered some of them — a tool run, a green suite, a report a human handed
-   over — name that check and which claims it covers, so the gate is spent on the rest. Never let the gate
-   re-derive what is green.
+   your paraphrase, and the ticket's own wording is the thing under test. **Say which recorded assertions
+   the check covered, not that the whole ticket is verified.** A green block does not validate nearby prose,
+   query meaning or assertions without records; the gate checks those claims independently.
 
    Asking both in one message is not a shortcut around independence: the second opinion is clean because
    it never saw the first, not because it waited for it. Waiting means you resume in the middle to hand out

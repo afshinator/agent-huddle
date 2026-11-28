@@ -34,7 +34,7 @@ specialists: id, handle,
 role, prompt (inline or file), provider, model, thinking level, tool allowlist, `pane_writable`. Room
 keys: `name`, `room_dir`, `task`, `definition_of_done`, `max_hops`, `turn_timeout_ms`, `launch_guard`,
 `lead`, `agents` — the defaults are `src/config.ts`, except `launch_guard`, which defaults where it is
-applied (`src/coordinator.ts:430`). Unknown keys are rejected; reserved handles (`@all`,
+applied where `DEFAULT_LAUNCH_GUARD` is consumed in `src/coordinator.ts` (search `DEFAULT_LAUNCH_GUARD`). Unknown keys are rejected; reserved handles (`@all`,
 `@everyone`, `@lead`) are rejected naming the offending field; the handle grammar lives once in
 `src/router.ts` and is derived from it, never restated.
 
@@ -219,7 +219,7 @@ started.
   contents or a token shows it in the pane.
 - **Telemetry during a write outage is lost** (no buffering, by design; reported once on stderr).
 - **Panes from a previous crashed run are yours to close.** Their ids are in that run's `state.json`
-  (`src/coordinator.ts:279`, written at `:281`), so a hard-killed run's panes can be found and closed by hand
+  (search `paneId` in `src/coordinator.ts` and `src/state.ts`), so a hard-killed run's panes can be found and closed by hand
   (`docs/RUNBOOK.md`); no later run reads them.
 - **A model that declines to use a tool produces no `tool` line**, and no test asserts otherwise: a
   model's choice is not a check.

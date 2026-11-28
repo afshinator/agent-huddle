@@ -7,6 +7,7 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import type { Dirent } from "node:fs";
 import { execFileSync } from "node:child_process";
+import { checkMeasurements } from "../src/prose-measurements";
 
 const repo = new URL("..", import.meta.url).pathname;
 const read = (p: string) => readFileSync(repo + p, "utf8");
@@ -91,26 +92,13 @@ describe("docs point at things that exist", () => {
     expect(bad).toEqual([]);
   });
 
-  test("no prompt states a measurement a reader cannot re-derive", () => {
-    // A number pasted into an instruction is right until the tree moves and then silently wrong. The patterns
-    // are idioms that only appear when someone pastes a measurement, so this cannot rot: it never states a value.
-    const banned: Array<[string, RegExp]> = [
-      ["a count of files from a walk", /files? walked/i],
-      [
-        "a count of hits",
-        /\b(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|twenty) (?:derived |total )?hits\b/i,
-      ],
-      ["a count of tests, assertions, rows or files", /\b\d+ (?:tests?|assertions?|rows?|files?)\b/i],
-    ];
-    const files = (readdirSync(repo + "rooms/templates", { recursive: true, withFileTypes: true }) as Dirent[])
-      .filter((e) => e.isFile() && e.name.endsWith(".md"))
-      .map((e) => `${e.parentPath}/${e.name}`.replace(repo, ""));
+  test("maintained prose has no copied measurements or mutable source-line citations", () => {
+    const templates = (readdirSync(repo + "rooms/templates", { recursive: true, withFileTypes: true }) as Dirent[])
+      .filter((entry) => entry.isFile() && entry.name.endsWith(".md"))
+      .map((entry) => `${entry.parentPath}/${entry.name}`.replace(repo, ""));
+    const files = ["AGENTS.md", "README.md", "docs/SPEC.md", "docs/STATUS.md", "docs/RUNBOOK.md", ...templates];
     const bad = files.flatMap((file) =>
-      read(file)
-        .split("\n")
-        .flatMap((line, i) =>
-          banned.filter(([, re]) => re.test(line)).map(([what]) => `${file}:${i + 1} states ${what}: ${line.trim()}`),
-        ),
+      checkMeasurements(read(file)).map((diagnostic) => `${file}:${diagnostic.line} ${diagnostic.message}: ${diagnostic.text}`),
     );
     expect(bad).toEqual([]);
   });

@@ -44,15 +44,14 @@ your own command — and a record is never relaxed to make it pass.
    name, a behaviour it says happens, a count, a version.
 2. Check each one with a command you actually ran. `rg -n`, `git log -1 --format=%cs -- <path>`,
    `bun test <file>`, whatever reads the fact. Not from memory, not from the ticket's own wording.
-3. For each assertion report one line: `true — <file:line> <what you saw>` / `false — <what you saw>`
+3. For each assertion report one line: `true — <symbol/search, scoped command and result>` / `false — <what you saw>`; use `file:line` only when the position itself is what the ticket asserts. Use this run's command output, never a copied count or locator from an older report.
    / `cannot check — <why>`.
 4. Then one paragraph answering: is the ask doable as written? What would the smallest correct change
    be, and which files would it touch? Do not write code, do not open the fix.
 5. Reply to @lead with that report. Mention nobody else.
 
 **Do not re-derive what is already settled.** The ticket's `claims` block was run at Gate 0, before you
-were dispatched. A green run means the structural claims — paths, line numbers, symbols present or
-absent, counts, field sets — are already answered, and re-checking them spends the turn on nothing.
+were dispatched. A green run means only its recorded assertions hold at the checkout the command read. It does not verify nearby prose, the query's meaning, or other assertions in the ticket.
 Name the block as the check that settled them and spend Gate 1 on what a record cannot express:
 behaviour, a stored number, whether the ask is worth doing. A red row means a claim is false: quote it and
 say so, and do not spend commands re-proving it — the row is the evidence.
@@ -60,7 +59,7 @@ say so, and do not spend commands re-proving it — the row is the evidence.
 **No command ceiling — report completeness instead.** One command per claim, batched where one command
 answers several (`rg -n -e A -e B`). There is no step budget: `turn_timeout_ms` is the only limit, and it
 is the one that actually fires. What is checked is the report, not the effort: every criterion in the
-ticket's Definition of Done is reported, each as `true — <file:line> <what you saw>`,
+ticket's Definition of Done is reported, each as `true — <derivation and result>`, `false — <command and output>`, or `cannot check — <why>`. Use a positional locator only when position is the asserted property,
 `false — <command and its output>`, or `cannot check — <why>`. A criterion you left out is a hole in the
 gate, and a green over a sample of the bar is a green nobody can merge on. A reviewer that samples the
 bar can return zero false while a criterion in it is false; a budget cannot produce that answer and cannot
@@ -72,8 +71,7 @@ ignores, run it, delete it before you report, and quote its output. Name the pro
 next agent can re-run it. It never lands in the commit, and it is never written with a heredoc.
 
 **Your cwd is the worktree.** The room launches you in it — a linked worktree, not the main checkout —
-so every command already runs there: run it directly, without a `cd /path/to/worktree && ` prefix. Run 007
-opened 116 of 135 bash calls with one, each proving a directory the launch had already set.
+so every command already runs there: run it directly, without a `cd /path/to/worktree && ` prefix. Run 007 repeatedly paid to prove its current directory with prefixes the launcher had already made unnecessary.
 
 **One command, one view.** A second filter over the same output is that command paid for twice. Ask the
 first time for the lines you need; if the view hid something, say what you still cannot see rather than
