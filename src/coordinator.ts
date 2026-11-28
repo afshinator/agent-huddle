@@ -20,6 +20,7 @@ import type { RoomState, RoomStatus } from "./state";
 import { ChatStream, roomLine } from "./chat-stream";
 import { colorOf, markMentions, markOf, plainName } from "./colors";
 import { stampNow } from "./stamp";
+import { TurnTrace } from "./turn-trace";
 
 /** The banner shows the ask as a pointer, not a transcript: its first non-blank line. */
 function firstLine(text: string): string {
@@ -99,8 +100,8 @@ export class Coordinator {
   private readonly roomLogPath?: string;
   /** Agent prose as it arrives, so the room reads like a chat rather than minutes (#63). */
   private readonly chat: ChatStream;
-  /** Agents that have shown activity this turn, so the "working" marker is written once. */
-  private readonly working = new Set<string>();
+  /** What each agent's turn looks like: the record the turn loop keeps, so one turn has one answer (#86). */
+  private readonly trace = new TurnTrace();
   /** Decided by the caller (#67): `AH_COLOR`, `NO_COLOR`, or "the output is a terminal". */
   private readonly color: boolean;
   private readonly stderr: { write(s: string): void };
@@ -165,6 +166,7 @@ export class Coordinator {
       store: deps.store,
       pi: deps.pi,
       telemetry: deps.telemetry,
+      trace: this.trace,
       turnTimeoutMs: deps.config.config.turn_timeout_ms,
       onChainState: (chain) => this.updateChainState(chain),
       // A turn's timing starts at its dispatch, not at boot (#76).
@@ -330,7 +332,7 @@ export class Coordinator {
             );
             // A provider may settle with text and no deltas; then the room still needs the words.
             if (!this.chat.end(agent.id)) this.printAgentText(agent.handle, r.lastText);
-            this.working.delete(agent.id);
+            this.trace.state(agent.id).workingWritten = false;
             return;
           }
           case "error": {
@@ -644,9 +646,10 @@ export class Coordinator {
    * agent's state.
    */
   private markWorking(agentId: string): void {
-    if (this.working.has(agentId)) return;
+    const state = this.trace.state(agentId);
+    if (state.workingWritten) return;
     const handle = this.config.agentById.get(agentId)?.handle ?? agentId;
-    this.working.add(agentId);
+    state.workingWritten = true;
     // A pane has no recipient: the sigil is mention syntax, so it never appears here.
     this.watchFailure("agent pane write", agentId, this.agentStream.line(agentId, `${plainName(handle)} — working`));
   }
