@@ -4,7 +4,7 @@ import { appendFile, mkdir, mkdtemp, readFile, realpath, rm } from "node:fs/prom
 import { execFile } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Coordinator, FAILURE_LEVEL, type FailureOp } from "../src/coordinator";
+import { Coordinator, FAILURE_LEVEL, roomStatusOf, type FailureOp } from "../src/coordinator";
 import { colorOf } from "../src/colors";
 import { RoomStore } from "../src/store";
 import { RecordingTelemetry } from "./recording-telemetry";
@@ -14,6 +14,7 @@ import { createShutdown } from "../src/shutdown";
 import { AgentStream } from "../src/agent-stream";
 import { gitRepo, waitForMessage, waitForText, waitUntil } from "./helpers";
 import type { AgentSpec, LoadedConfig } from "../src/config";
+import type { ChainState } from "../src/state";
 
 const lead: AgentSpec = { id: "lead", handle: "@lead", role: "lead" };
 const dev1: AgentSpec = { id: "dev1", handle: "@dev1", role: "dev" };
@@ -1336,6 +1337,23 @@ describe("a failure the harness reported reaches the room (#82)", () => {
       await boot.catch(() => undefined);
     });
   }, 20_000);
+});
+
+describe("Room status is one mapping, not six decisions (#84)", () => {
+  const running: ChainState = { chainId: "c", startedBy: "supervisor", hopCount: 1, nudgeIssued: false, status: "active", dispatchedAgentIds: [] };
+  const halted: ChainState = { ...running, status: "halted" };
+
+  test("no chain, completed, cancelled are idle; halted is halted", () => {
+    expect(roomStatusOf(null, null)).toBe("idle");
+    expect(roomStatusOf(null, "completed")).toBe("idle");
+    expect(roomStatusOf(null, "cancelled")).toBe("idle");
+    expect(roomStatusOf(null, "halted")).toBe("halted");
+  });
+
+  test("a chain still running is active, and a halted chain halts the room", () => {
+    expect(roomStatusOf(running, null)).toBe("active");
+    expect(roomStatusOf(halted, null)).toBe("halted");
+  });
 });
 
 describe("A failure's severity is a table, not a spelling (#85)", () => {
