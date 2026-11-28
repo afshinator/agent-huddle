@@ -1,8 +1,9 @@
 import { test, expect, describe } from "bun:test";
-import { mkdtemp, appendFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, appendFile, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PaneInbox } from "../src/pane-inbox";
+import { waitUntil } from "./helpers";
 
 async function harness(
   fn: (opts: {
@@ -12,7 +13,7 @@ async function harness(
     path: string;
     errors: Array<[string, unknown]>;
   }) => Promise<void>,
-  opts?: { read?: (path: string) => Promise<string> },
+  opts?: { read?: (path: string) => Promise<string>; pollMs?: number },
 ): Promise<void> {
   const dir = await mkdtemp(join(tmpdir(), "ah-inbox-"));
   const lines: Array<[string, string]> = [];
@@ -21,6 +22,7 @@ async function harness(
     onLine: (agentId, line) => lines.push([agentId, line]),
     onError: (agentId, error) => errors.push([agentId, error]),
     ...(opts?.read ? { read: opts.read } : {}),
+    ...(opts?.pollMs !== undefined ? { pollMs: opts.pollMs } : {}),
   });
   try {
     await fn({ dir, inbox, lines, path: join(dir, "inbox"), errors });
@@ -41,6 +43,43 @@ describe("PaneInbox", () => {
 
       expect(lines).toEqual([["dev1", "please fix the bug"]]);
     });
+  });
+
+  test("a new inbox still polls normally", async () => {
+    await harness(async ({ inbox, lines, path }) => {
+      await writeFile(path, "", "utf8");
+      await inbox.track("dev1", path);
+      inbox.start();
+
+      await appendFile(path, "delivered by the timer\n", "utf8");
+      await waitUntil(() => lines.length === 1);
+      expect(lines).toEqual([["dev1", "delivered by the timer"]]);
+    }, { pollMs: 5 });
+  });
+
+  test("stop before the first start prevents polling", async () => {
+    let polls = 0;
+    await harness(
+      async ({ inbox, lines, path }) => {
+        await writeFile(path, "", "utf8");
+        await inbox.track("dev1", path);
+        const readsAfterTrack = polls;
+        inbox.stop();
+        inbox.start();
+        await appendFile(path, "must not be delivered\n", "utf8");
+        await new Promise((resolve) => setTimeout(resolve, 30));
+
+        expect(lines).toEqual([]);
+        expect(polls).toBe(readsAfterTrack);
+      },
+      {
+        pollMs: 5,
+        read: async (file) => {
+          polls += 1;
+          return readFile(file, "utf8");
+        },
+      },
+    );
   });
 
   test("a half-typed line waits for its newline", async () => {

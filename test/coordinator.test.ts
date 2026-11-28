@@ -903,6 +903,28 @@ describe("Coordinator (fakes)", () => {
     });
   });
 
+  test("shutdown during boot prevents its later inbox start from polling (#91)", async () => {
+    let inboxReads = 0;
+    await harness(
+      { task: "do the work", inboxRead: async (path) => {
+        inboxReads += 1;
+        return readFile(path, "utf8");
+      } },
+      async ({ coordinator, pi }) => {
+        pi.script("lead", [{ hold: true }]);
+        void coordinator.boot();
+        await waitUntil(() => pi.calls.some((call) => call.op === "waitForSettled"));
+
+        await coordinator.shutdown();
+        const readsAfterShutdown = inboxReads;
+        await new Promise((resolve) => setTimeout(resolve, 30));
+
+        // The baseline does one read per poll here: boot calls inbox.start after stop ran.
+        expect(inboxReads).toBe(readsAfterShutdown);
+      },
+    );
+  });
+
   test("shutdown during a running turn leaves a terminal status", async () => {
     await harness({ task: "do the work" }, async ({ coordinator, pi, store }) => {
       pi.script("lead", [{ hold: true }]);
