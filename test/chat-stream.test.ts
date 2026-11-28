@@ -203,6 +203,40 @@ describe("ChatStream", () => {
     expect(talking.out).toEqual([`${AT} [dev1] starting the audit\n`, `${AT} [dev1] (interrupted)\n`]);
   });
 
+  test("a settled record prints only when the turn streamed nothing (#87)", () => {
+    // Shape 1: the text streamed, so the record that follows it adds nothing.
+    const streamed = make();
+    streamed.chat.delta("dev1", "worked\n");
+    streamed.chat.end("dev1");
+    expect(streamed.chat.record("dev1", "worked")).toBe(false);
+    expect(streamed.out).toEqual([`${AT} [dev1] worked\n`]);
+
+    // Shape 2: the provider sent only `text_end`, with no deltas at all — the record is the only copy.
+    const silent = make();
+    silent.chat.beginTurn("dev1");
+    silent.chat.end("dev1");
+    expect(silent.chat.record("dev1", "silent provider")).toBe(true);
+    expect(silent.out).toEqual([`${AT} [dev1] silent provider`]);
+
+    // Shape 3: a settle with no text prints nothing, and does not invent a line.
+    const empty = make();
+    empty.chat.beginTurn("dev1");
+    empty.chat.end("dev1");
+    expect(empty.chat.record("dev1", null)).toBe(false);
+    expect(empty.chat.record("dev1", "   ")).toBe(false);
+    expect(empty.out).toEqual([]);
+  });
+
+  test("a new turn starts clean, so what the last turn printed is not a continuation (#87)", () => {
+    const { chat, out } = make();
+    chat.delta("dev1", "one\n");
+    chat.end("dev1");
+    // Without a new turn, the next line would hang under the last one's tag as an indented continuation.
+    chat.beginTurn("dev1");
+    chat.delta("dev1", "two\n");
+    expect(out).toEqual([`${AT} [dev1] one\n`, `${AT} [dev1] two\n`]);
+  });
+
   test("two agents streaming at once keep their own prefixes and lines", () => {
     const { chat, out } = make();
     chat.delta("dev1", "checking the\n");

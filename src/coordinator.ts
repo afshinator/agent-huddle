@@ -171,6 +171,9 @@ export class Coordinator {
       onChainState: (chain) => this.updateChainState(chain),
       // A turn's timing starts at its dispatch, not at boot (#76).
       onDispatch: (agentId) => {
+        // A turn begins: what the last one printed is not this one's continuation, and its record
+        // is on screen already (#87).
+        this.chat.beginTurn(agentId);
         // The pane says "working" when the work is handed over, not when the model's first byte
         // arrives: a 43 s wait for the first token is the room working, not the agent idling.
         this.markWorking(agentId);
@@ -330,8 +333,9 @@ export class Coordinator {
                 await this.appendAgentLog(agent.id, "settled", r.lastText ?? "");
               })(),
             );
-            // A provider may settle with text and no deltas; then the room still needs the words.
-            if (!this.chat.end(agent.id)) this.printAgentText(agent.handle, r.lastText);
+            // One call closes the turn: the stream prints the settled text itself when the turn
+            // showed nothing, so the room has no fallback condition of its own (#87).
+            this.chat.end(agent.id);
             this.trace.state(agent.id).workingWritten = false;
             return;
           }
@@ -782,9 +786,12 @@ export class Coordinator {
   }
 
   private printMessage(msg: RoomMessage): void {
-    // An agent's text already reached the room as it streamed; printing the settled
-    // record again would show every reply twice (#63).
-    if (msg.kind === "agent") return;
+    // An agent's text belongs to the stream, which knows whether this turn already said it: the
+    // record prints only when the turn streamed nothing (#63, #87).
+    if (msg.kind === "agent") {
+      this.chat.record(msg.from, msg.text);
+      return;
+    }
     // The brief is background: what the room was launched to do, not an instruction issued
     // now by a participant. It prints as a block so nothing appears to be speaking it (#68).
     if (msg.kind === "startup_task") {
@@ -811,12 +818,7 @@ export class Coordinator {
     this.printLine("── end brief ──");
   }
 
-  /** A settled reply whose turn streamed nothing: print it the way the room always has. */
-  private printAgentText(handle: string, text: string | null): void {
-    if (text === null || text.trim() === "") return;
-    this.stdout.write(roomLine(handle, stampNow(), this.style(text), (h) => this.colourFor(h)));
-  }
-
+  /** A settled reply whose turn streamed nothing is printed by the stream itself (#87). */
   /** Mentions are inverted when styling is on; with it off the text is untouched (#77, 1715407). */
   private style(text: string): string {
     if (!this.color) return text;
