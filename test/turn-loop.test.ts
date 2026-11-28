@@ -892,6 +892,53 @@ describe("TurnLoop", () => {
     );
   }, 20_000);
 
+  test("a second dispatch counts its own tool calls, not the previous turn's (#86)", async () => {
+    await harness(
+      async ({ loop, pi, msgs }) => {
+        // A mention of the author is a note, not a dispatch (D18), so the same agent is dispatched twice
+        // through the lead: dev1 works, reports, and is handed a second turn.
+        pi.script("lead", [
+          { lastText: "Got it: start\n@dev1 first" },
+          { lastText: "next\n@dev1 second" },
+          { lastText: "verified\nDONE" },
+        ]);
+        pi.script("dev1", [{ hold: true }, { hold: true }]);
+        const running = loop.submit("@lead go");
+        const dev1Notices = async (): Promise<string[]> =>
+          (await msgs())
+            .filter((m) => m.kind === "notice" && m.text.startsWith("agent dev1: working —"))
+            .map((m) => m.text);
+        const waitForPrompts = (count: number): Promise<void> =>
+          waitUntil(() => pi.calls.filter((c) => c.op === "prompt").length >= count, 4000);
+        const waitForNotice = async (count: number): Promise<string[]> => {
+          const deadline = Date.now() + 4000;
+          while ((await dev1Notices()).length < count && Date.now() < deadline) {
+            await new Promise((r) => setTimeout(r, 10));
+          }
+          return dev1Notices();
+        };
+
+        await waitForPrompts(2);
+        pi.toolStarted("dev1", "bash");
+        pi.toolStarted("dev1", "bash");
+        const first = await waitForNotice(1);
+        expect(first[0]).toMatch(/agent dev1: working — \d+s, 2 tool calls, no text yet/);
+
+        // The second turn is handed over after the first settles; if the counters survived it, this
+        // notice would say four calls instead of the one this turn has made.
+        pi.release("dev1", "Got it: first\n@lead first done");
+        await waitForPrompts(4);
+        pi.toolStarted("dev1", "bash");
+        const second = await waitForNotice(2);
+        expect(second[1]).toMatch(/agent dev1: working — \d+s, 1 tool calls, no text yet/);
+
+        pi.release("dev1", "Got it: second\n@lead both done");
+        expect((await running).status).toBe("completed");
+      },
+      { workNoticeMs: 60, nudgeCheckMs: 10, idleNudgeMs: 100_000 },
+    );
+  }, 20_000);
+
   test("two agents named in one message are in flight at the same time (#T14)", async () => {
     await harness(async ({ loop, pi }) => {
       pi.script("dev1", [{ deltas: ["dev1 on it"], hold: true }]);
