@@ -43,6 +43,16 @@ describe("copied measurements in Markdown", () => {
   });
 
   test.each([
+    "It returns exactly line 42.",
+    "It says one thing exactly: the guard sits at line 42.",
+    "The assertions cover the guard at line 42.",
+  ])("does not let an ordinary word excuse a copied position: %s", (text) => {
+    // `exactly` and `assertions` appear in plain prose beside a position, so either one as an
+    // escape would pass the defect this check exists to catch.
+    flagged(text);
+  });
+
+  test.each([
     "The timeout must be 123 ms.",
     "Ticket #123 is blocked by issue #45.",
     "The run starts at 12:34 UTC on 2026-11-28.",

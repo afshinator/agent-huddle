@@ -20,9 +20,10 @@ const INVENTORY = new RegExp(
 
 const LOCATOR = /\b(?:src|test|docs|rooms)\/[\w./-]+\.(?:ts|tsx|js|jsx|sh|md|json|yaml|yml):\d+(?:-\d+)?\b/i;
 const POSITION = /\blines? +\d+(?:\s*(?:-|\u2013|to)\s*\d+)?\b/i;
-// A position the line states as the assertion, not as a locator. `exactly` also excuses a
-// copied position: shortcut, accepted because the escape list is fixed and no line needs it yet.
-const ASSERTED_POSITION = /\b(?:line-is|expects?|expected|asserts?|assertions?|exactly)\b/i;
+// A position the line states as the assertion, not a locator. `exactly` and `assertions` are
+// deliberately absent: both appear in ordinary prose beside a copied position, so either would
+// excuse the defect this check exists to catch.
+const ASSERTED_POSITION = /\b(?:line-is|expects?|expected|asserts?)\b/i;
 const EVIDENCE_REVISION = /^[0-9a-f]{7,40}$/i;
 const EVIDENCE_DATE = /^\d{4}-\d{2}-\d{2}$/;
 const CODE_FENCES = new Set(["sh", "bash", "ts", "tsx", "js", "jsx", "json", "yaml", "yml", "claims"]);
