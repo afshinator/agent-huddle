@@ -2,7 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    # Every branch. A branch's first automated test used to be the merge commit on main.
+    # `**` rather than no filter, so a tag push does not start a check run.
+    branches: ["**"]
 
 jobs:
   check:
