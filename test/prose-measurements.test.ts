@@ -25,6 +25,23 @@ describe("copied measurements in Markdown", () => {
     flagged("See `src/example.ts:123` for the implementation.");
   });
 
+  test("flags a prose line position with no derivation command", () => {
+    flagged("The guard sits at line 364.");
+    flagged("`routeReply` starts at line 357.");
+    flagged("The guard spans lines 12-20.");
+    flagged("The guard spans lines 12 to 20.");
+    flagged("```text\nThe guard sits at line 364.\n```");
+    flagged("```\nThe guard sits at line 364.\n```");
+  });
+
+  test.each([
+    "A line-is row: the guard sits at line 92.",
+    "The fixture's expect pins the guard at line 92.",
+    "The check asserts the guard sits at line 92.",
+  ])("keeps a position stated as the assertion: %s", (text) => {
+    clean(text);
+  });
+
   test.each([
     "The timeout must be 123 ms.",
     "Ticket #123 is blocked by issue #45.",
