@@ -175,7 +175,7 @@ fake), and the pane prints arguments verbatim — which can be large or sensitiv
 
 **Rejected:**
 
-- *Escape the handles in the typed text.* `MENTION_RE` (`src/router.ts:12`) has no word-boundary guard,
+- *Escape the handles in the typed text.* `MENTION_RE` in `src/router.ts` has no word-boundary guard,
   so `\@dev2` still parses as `@dev2` — measured. Stripping the `@` works but changes what the room
   records, against #40's own criterion that the text is recorded intact.
 - *Change the spec so a pane line is ordinary supervisor text.* Then a line typed next to dev1 can
@@ -695,8 +695,8 @@ were spent on real commands, not on reasoning; and deleting the claims block fro
 ## D31 — Green means the rows hold, not that every criterion has one (T21)
 
 **Context:** #52's block passed pickup with 24 rows while criterion 1 asked for a `new: rollup.ts`
-declaring `ComboAccum` — a name then exported at `finance-hub:src/lib/stats/group-stats.ts`, and moved to
-`finance-hub:src/lib/stats/rollup.ts:36` by the fix this entry describes — and the leaf's second
+declaring `ComboAccum` — a name then exported from `group-stats.ts`, and moved into `rollup.ts` by the
+fix this entry describes — and the leaf's second
 type was named in neither the criteria nor any record. `claim-check` had no way to see this: it derives
 records, and nothing in it reads criteria. `lint` read prose but only for four adjectives, so a criterion
 backed by no record produced no output at all. This room's Gate 0 said "both must exit 0 … a non-zero
@@ -719,9 +719,10 @@ job alone.
 **Context:** #68 made the launcher gate a boot on the ticket's own `claims` block and refuse a ticket whose
 records disagree, and #69 added a room that repairs one. Nothing connected them: the human had to read the
 refusal, remember `--template ticket-prep --no-claims --any-state`, wait for prep to publish, then run the
-launcher again. Two facts made a naive chain unsafe. The default run name for an issue is `ticket-<n>`
-(`src/run-slug.ts:45`) and `formatRunName` hands back an existing directory for a name it has seen
-(`:20-27`), so whoever asks for that name second gets the first one's collateral: prep runs first, so a prep
+launcher again. Two facts made a naive chain unsafe. The default run name for an issue is `ticket-<n>`,
+which `formatRunName` produces from the issue number, and `formatRunName` hands back an existing directory
+for a name it has seen (its bare-name reuse rule), so whoever asks for that name second gets the first one's
+collateral: prep runs first, so a prep
 run asking for `ticket-<n>` would leave the resolver's re-run reusing the prep directory. And the launcher
 resumes an existing ask, taking the template from its `template:` line (`src/launch-plan.ts`, the `ask` step,
 reading it through `templateFromRunFile`), so a second launch that resumed would boot the room recorded
@@ -757,8 +758,8 @@ already said; and skipping the gate when the binary is absent — silence has ne
 
 ## D34 — The prep run gets its own name, `ticket-<n>-prep` (#70)
 
-**Context:** `nextRunName` reuses a directory whose requested name it has already seen
-(`src/run-slug.ts:20-27`, measured: with `_run/002-ticket-70` present, `run-slug.ts next _run ticket-70`
+**Context:** `nextRunName` reuses a directory whose requested name it has already seen (that reuse rule
+lives in `formatRunName`, measured: with `_run/002-ticket-70` present, `run-slug.ts next _run ticket-70`
 printed `002-ticket-70`, and `ticket-70-prep` printed `003-ticket-70-prep`). Prep runs first and the resolver
 then asks for the default name, so if prep had asked for `ticket-<n>` the *resolver* would inherit prep's
 directory and its `template:` line. (The resolver's own directory is removed before prep starts —
