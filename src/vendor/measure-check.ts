@@ -33,10 +33,18 @@ const LOCATOR = /(?<![\w.\-/])(?:[\w.-]+\/)+[\w.-]+\.(?:ts|tsx|js|jsx|sh|md|json
 const POSITION = /\blines? +\d+(?:\s*(?:-|\u2013|to)\s*\d+)?\b/i;
 
 /**
+ * A structural reference: `§1`, `#3`, `section 3`, `row 12`, `Table #3`. The number is part
+ * of a name, not a count, and the character-by-character approach kept finding another
+ * one — `§`, then `#`, then a bare noun. Masking the whole form is the rule.
+ */
+const REFERENCE = /(?:§\s*\d+|#\s*\d+|\b(?:section|table|item|step|chapter|appendix|figure|entry|note|task|row|column|line|page)s?\s+#?\d+)/gi;
+
+/**
  * A count asserted about a subject — "the suite runs 47 assertions".
  *
- * One number, not a ratio or a series: `29/14/7/4/2/1 rows` describes a shape,
- * and `24 rows while criterion 1 asked…` is a quoted historical measurement.
+ * One number, not a ratio or a series: `29/14/7/4/2/1 rows` describes a shape, and
+ * `24 rows while criterion 1 asked…` is a quoted historical measurement. Tested against a
+ * line with its references masked, so `§1 row 3` is not read as "1 row".
  */
 const INVENTORY = /(?<![\d/-])\b\d[\d,]*\s+(assertions?|tests?|rows?|files?|fixtures?|mutations?|callers?)\b(?!\s+while\b)(?!\s*\/)/i;
 
@@ -181,7 +189,7 @@ export function checkMeasurements(text: string, file = "<text>"): Array<{ file: 
 			found.push({ file, line: i + 1, kind: "position", text: raw.trim() });
 			continue;
 		}
-		if (INVENTORY.test(line)) {
+		if (INVENTORY.test(line.replace(REFERENCE, " "))) {
 			found.push({ file, line: i + 1, kind: "figure", text: raw.trim() });
 		}
 	}
