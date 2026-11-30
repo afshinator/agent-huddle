@@ -1051,5 +1051,7 @@ turn that names an agent and then says nothing real is indistinguishable from a 
 that expects a specialist to acknowledge and continue in one turn now sees that turn's ack notice replaced by
 the `no report from` notice, which is one line instead of two by design. A wave no longer stops at the lead's
 `DONE`: every peer's turn in that wave is routed first, so one extra routing step happens after a sign-off that
-used to end the chain immediately. And a chain that would previously have completed quietly now halts with a
+used to end the chain immediately. An empty specialist reply is now a halt as well, where it used to be handed
+upward like any other string; that is the ticket's scope (`the trimmed reply is empty, or every word in it is an
+agent mention`), not a side effect. And a chain that would previously have completed quietly now halts with a
 notice naming who did not report, which is visible work for the supervisor where there was none.
