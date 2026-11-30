@@ -94,6 +94,21 @@ function citedIds(raw: string): string[] {
 }
 
 /**
+ * The line with anything a reader cannot edit masked out, so a quoted id is not a
+ * citation: code spans, then — on a `**E##**` entry — everything from the arrow on,
+ * which is that entry's output rather than a reference.
+ *
+ * `claim-check` masks comments and string/template/regex literals for the same reason:
+ * a document explaining a convention, or an output that happens to contain an id, is
+ * not asserting that the id resolves.
+ */
+function citationScope(raw: string): string {
+	const withoutSpans = raw.replace(/`[^`]*`/g, " ");
+	if (!E_ENTRY_LINE.test(withoutSpans)) return withoutSpans;
+	return withoutSpans.split(/→|->/)[0] ?? withoutSpans;
+}
+
+/**
  * True when some code span on the line names a command a reader could re-run.
  *
  * `known` is the ids this document defines. A citation only counts when it resolves:
@@ -102,9 +117,11 @@ function citedIds(raw: string): string[] {
  * neighbour. An unresolved id is itself a diagnostic, named.
  */
 function citesACommand(raw: string, known: Set<string>): { cited: boolean; dangling: string[] } {
-	const dangling = citedIds(raw).filter((id) => !known.has(id));
+	const scope = citationScope(raw);
+	const ids = citedIds(scope);
+	const dangling = ids.filter((id) => !known.has(id));
 	if (DERIVED.test(raw)) return { cited: true, dangling };
-	if (citedIds(raw).length > 0 && dangling.length === 0) return { cited: true, dangling };
+	if (ids.length > 0 && dangling.length === 0) return { cited: true, dangling };
 	if (CHECK_PATH.test(raw)) return { cited: true, dangling };
 	// An arrow is a derivation only where the arrow has a command on its left.
 	if (E_ENTRY_LINE.test(raw) && /→|->/.test(raw)) return { cited: true, dangling };
@@ -256,6 +273,19 @@ export function multiset(value: string): string[] {
 const DATED = /\/(?:retro|research|runs|rca)\/|_(?:analysis|research|assessment|summary|retrospective|POSTMORTEM)\b|\/\d{4}-\d{2}-\d{2}/i;
 export { DATED };
 
+/**
+ * A document that declares its own date in the header is a record too, even when its path
+ * says nothing: `**Date:** 2026-08-20` or `**Revision date:** 2026-09-27`. finance-hub keeps
+ * its run notes directly in `docs/` with no dated filename, and re-deriving one would
+ * rewrite history — the same reason a `retro/` path is exempt.
+ */
+const HEADER_DATE = /^\*\*[^*]*\b(?:Date|Revision date|Observed|Measured)[^*]*\*\*:?\s*`?\d{4}-\d{2}-\d{2}/im;
+
+/** True when a document is a dated record, by path or by its own header. */
+export function isDatedRecord(file: string, text: string): boolean {
+	return DATED.test(file) || HEADER_DATE.test(text);
+}
+
 export type Problem = { kind: string; file: string; line: number; detail: string };
 
 type Run = { ok: true; output: string } | { ok: false; code: number; reason: string };
@@ -297,15 +327,16 @@ const FIRST_TOOL = /^\s*(?:[A-Z_][A-Z0-9_]*=\S+\s+)*([a-z][\w.+-]*)\s/;
 
 /** Verify one document. `reposRoot` maps `repo:` to a checkout. */
 export function verify(file: string, reposRoot: string): { problems: Problem[]; unreadable: string | null } {
-	const DATED_OK = DATED.test(file);
-	if (DATED_OK) return { problems: [], unreadable: null };
-
 	let text: string;
 	try {
 		text = readFileSync(file, "utf8");
 	} catch {
 		return { problems: [], unreadable: file };
 	}
+	// A dated record asserts what a command printed on a day. Re-running it would report
+	// drift on a correct historical statement, so both modes skip it — by path or by the
+	// document's own header date.
+	if (isDatedRecord(file, text)) return { problems: [], unreadable: null };
 
 	const problems: Problem[] = [];
 	for (const entry of figures(text, file)) {
@@ -523,7 +554,7 @@ function main(argv: string[]): number {
 		}
 		if (mode === "lint") {
 			const text = readFileSync(file, "utf8");
-			if (DATED.test(file)) continue;
+			if (isDatedRecord(file, text)) continue;
 			for (const hit of checkMeasurements(text, file)) {
 				process.stdout.write(`${hit.file}:${hit.line}: ${hit.kind}: ${hit.text}\n`);
 				if (worst === EXIT_OK) worst = EXIT_DIAGNOSTIC;
