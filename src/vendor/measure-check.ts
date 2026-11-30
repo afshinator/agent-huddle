@@ -41,17 +41,37 @@ const POSITION = /\blines? +\d+(?:\s*(?:-|\u2013|to)\s*\d+)?\b/i;
 const INVENTORY = /(?<![\d/-])\b\d[\d,]*\s+(assertions?|tests?|rows?|files?|fixtures?|mutations?|callers?)\b(?!\s+while\b)(?!\s*\/)/i;
 
 /**
- * A line that carries its own derivation, so a figure on it is not a copied one:
- * a command, a command substitution, a backticked command, or an explicit pointer.
+ * What "a derivation beside it" means, per `_system/AGENTS.md` rule 2: the command, or the
+ * name of the check that prints it. Four forms count:
+ *
+ *   - an inline command, `$ cmd`, a pipe into `wc`, or a `→` inside an evidence entry;
+ *   - a code span naming a tool a reader can re-run;
+ *   - a named check path, `tests/design/guards.test.ts`;
+ *   - an evidence citation, `[E01]` or `**[E12, E50]**`, which resolves to an entry in the
+ *     same file. That is the whole point of numbering the entries: a figure repeats in
+ *     prose and the entry carries its command.
+ *
+ * `→` and `->` are exempt ONLY inside a `**E##**` entry. In prose they are a comparison,
+ * not a derivation: `the suite drops from 47 assertions → 0` states two copied figures
+ * and is exactly what this mode exists to catch.
  */
-const DERIVED = /(?:\$ |→|->|\bderived\b)/i;
-
-/** Tools whose name in a code span points a reader at the command that prints the figure. */
+const DERIVED = /(?:\$ |\|\s*wc\s|\bderived\b)/i;
 const TOOL_NAME = /\b(?:rg|fd|wc|git|bun|jq|grep|find|ls|sed|awk|gh|npm|pnpm|node|measure-check|claim-check)\b/;
+/** A named check, not a tool: a path a reader can open and run. */
+const CHECK_PATH = /(?:^|[\s`(])(?:[\w.-]+\/)*[\w.-]*(?:tests?|guards?|spec|checks?)[\w.-]*\.(?:ts|tsx|js|sh)\b/i;
+/** An evidence citation: `[E01]`, `**[E12, E50]**`, `[E1-E3]`. */
+const CITATION = /\[\*{0,2}E\d+(?:\s*[,\u2013-]\s*E?\d+)*\*{0,2}\]/;
+/** The `**E07**` entry marker, where `→` really does mean "this command prints this". */
+const E_ENTRY_LINE = /^\*\*E\d+\*\*/;
 
 /** True when some code span on the line names a command a reader could re-run. */
 function citesACommand(raw: string): boolean {
 	if (DERIVED.test(raw)) return true;
+	if (CITATION.test(raw)) return true;
+	if (CHECK_PATH.test(raw)) return true;
+	// An arrow is a derivation only where the arrow has a command on its left.
+	if (E_ENTRY_LINE.test(raw) && /→|->/.test(raw)) return true;
+	if (/`[^`]*→[^`]*`/.test(raw)) return true;
 	for (const span of raw.matchAll(/`([^`]*)`/g)) {
 		if (TOOL_NAME.test(span[1] ?? "")) return true;
 	}
