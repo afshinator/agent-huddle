@@ -60,22 +60,59 @@ const TOOL_NAME = /\b(?:rg|fd|wc|git|bun|jq|grep|find|ls|sed|awk|gh|npm|pnpm|nod
 /** A named check, not a tool: a path a reader can open and run. */
 const CHECK_PATH = /(?:^|[\s`(])(?:[\w.-]+\/)*[\w.-]*(?:tests?|guards?|spec|checks?)[\w.-]*\.(?:ts|tsx|js|sh)\b/i;
 /** An evidence citation: `[E01]`, `**[E12, E50]**`, `[E1-E3]`. */
-const CITATION = /\[\*{0,2}E\d+(?:\s*[,\u2013-]\s*E?\d+)*\*{0,2}\]/;
+const CITATION = /\[\*{0,2}(E\d+(?:\s*[,\u2013-]\s*E?\d+)*)\*{0,2}\]/g;
 /** The `**E07**` entry marker, where `→` really does mean "this command prints this". */
 const E_ENTRY_LINE = /^\*\*E\d+\*\*/;
 
-/** True when some code span on the line names a command a reader could re-run. */
-function citesACommand(raw: string): boolean {
-	if (DERIVED.test(raw)) return true;
-	if (CITATION.test(raw)) return true;
-	if (CHECK_PATH.test(raw)) return true;
-	// An arrow is a derivation only where the arrow has a command on its left.
-	if (E_ENTRY_LINE.test(raw) && /→|->/.test(raw)) return true;
-	if (/`[^`]*→[^`]*`/.test(raw)) return true;
-	for (const span of raw.matchAll(/`([^`]*)`/g)) {
-		if (TOOL_NAME.test(span[1] ?? "")) return true;
+/** Every `**E##**` id defined in one document. */
+function definedIds(text: string): Set<string> {
+	const ids = new Set<string>();
+	for (const m of text.matchAll(/^\*\*E(\d+)\*\*/gm)) ids.add(`E${m[1]}`);
+	return ids;
+}
+
+/** The ids a line cites, expanding `E1-E3` and `E12, E50` into single ids. */
+function citedIds(raw: string): string[] {
+	const out: string[] = [];
+	for (const m of raw.matchAll(CITATION)) {
+		for (const part of (m[1] ?? "").split(",")) {
+			const range = /^\s*E?(\d+)\s*[\u2013-]\s*E?(\d+)\s*$/.exec(part);
+			if (range) {
+				const from = Number(range[1]);
+				const to = Number(range[2]);
+				// Entries are written `**E01**`, so a range expands with the same padding:
+				// `E01-E03` is E01, E02, E03, not E1, E2, E3.
+				const pad = (range[1] ?? "").length;
+				for (let n = from; n <= to; n += 1) out.push(`E${String(n).padStart(pad, "0")}`);
+			} else {
+				const one = /(\d+)/.exec(part);
+				if (one) out.push(`E${one[1]}`);
+			}
+		}
 	}
-	return false;
+	return out;
+}
+
+/**
+ * True when some code span on the line names a command a reader could re-run.
+ *
+ * `known` is the ids this document defines. A citation only counts when it resolves:
+ * `**[E99]**` beside no such entry is a claim pointing at nothing, which is the failure
+ * class this repo bans — a row over the file that decides the question, not over a
+ * neighbour. An unresolved id is itself a diagnostic, named.
+ */
+function citesACommand(raw: string, known: Set<string>): { cited: boolean; dangling: string[] } {
+	const dangling = citedIds(raw).filter((id) => !known.has(id));
+	if (DERIVED.test(raw)) return { cited: true, dangling };
+	if (citedIds(raw).length > 0 && dangling.length === 0) return { cited: true, dangling };
+	if (CHECK_PATH.test(raw)) return { cited: true, dangling };
+	// An arrow is a derivation only where the arrow has a command on its left.
+	if (E_ENTRY_LINE.test(raw) && /→|->/.test(raw)) return { cited: true, dangling };
+	if (/`[^`]*→[^`]*`/.test(raw)) return { cited: true, dangling };
+	for (const span of raw.matchAll(/`([^`]*)`/g)) {
+		if (TOOL_NAME.test(span[1] ?? "")) return { cited: true, dangling };
+	}
+	return { cited: false, dangling };
 }
 
 /** Quote and code spans cannot carry a claim about the tree: they are examples. */
@@ -94,6 +131,7 @@ function stripCode(line: string): string {
 export function checkMeasurements(text: string, file = "<text>"): Array<{ file: string; line: number; kind: string; text: string }> {
 	const found: Array<{ file: string; line: number; kind: string; text: string }> = [];
 	const lines = text.split("\n");
+	const known = definedIds(text);
 	let fenced = false;
 	let fenceMark = "";
 	for (let i = 0; i < lines.length; i += 1) {
@@ -113,7 +151,15 @@ export function checkMeasurements(text: string, file = "<text>"): Array<{ file: 
 
 		const line = stripCode(raw);
 		if (line.trim() === "") continue;
-		if (citesACommand(raw)) continue;
+		const { cited, dangling } = citesACommand(raw, known);
+		// A citation that resolves to no entry in this document is a claim pointing at
+		// nothing, and it is reported by name whether or not the rest of the line would
+		// otherwise be exempt: the defect is the pointer, not the figure.
+		if (dangling.length > 0) {
+			found.push({ file, line: i + 1, kind: "citation", text: `${raw.trim()} → no such entry: ${dangling.join(", ")}` });
+			continue;
+		}
+		if (cited) continue;
 		if (LOCATOR.test(line) || POSITION.test(line)) {
 			found.push({ file, line: i + 1, kind: "position", text: raw.trim() });
 			continue;
