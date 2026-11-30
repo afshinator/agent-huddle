@@ -92,6 +92,17 @@ export function resolveMentions(text: string, config: LoadedConfig): MentionReso
   return { targets, unknownHandles };
 }
 
+/**
+ * True when a reply carries no report: after its mentions are removed, nothing is left but punctuation.
+ *
+ * The acknowledgement guard already treats an empty reply as "said nothing"; `@lead` is not empty, so it
+ * passed, and under `dispatch_scope: lead` it was then handed to the lead as a report (live run, #94).
+ * Stripping mentions rather than splitting on them keeps `@lead (done)` a report.
+ */
+export function isMentionOnly(text: string): boolean {
+  return text.replace(MENTION_RE, "").replace(/[\s\p{P}\p{S}]+/gu, "") === "";
+}
+
 /** True when the text carries a broadcast token (`@all` / `@everyone`), whatever the roster size. */
 export function mentionsBroadcast(text: string): boolean {
   for (const m of text.matchAll(MENTION_RE)) {

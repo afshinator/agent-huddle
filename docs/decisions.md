@@ -1019,3 +1019,37 @@ assignment over the list with `(agent as Record<string, unknown>)[key] = obj[key
 **Cost:** the parser's assignments now read `obj` a second time, after the validation block that already
 extracted them into locals; and the snapshot loop carries a two-name skip that a reader has to notice is
 deliberate.
+
+## D46 — A turn with no report in it is a notice, and cannot be signed off (#94)
+
+**Context.** A live run had a specialist reply with the literal text `@lead`; under `dispatch_scope: lead`
+every non-lead reply is handed upward, so that mention reached the lead as a report and the lead answered
+`DONE`. Two guards existed and neither fired: the acknowledgement notice tests `trim() !== ""`, and `@lead` is
+not empty, and nothing at all read the reply for content before routing it. `reportUp` is unconditional by
+design (a report that forgets `@lead` must not leave the chain silent, #68), so the defect was in what counted as
+a report, not in where it went.
+
+**Decision.** `isMentionOnly` in `src/router.ts` decides from the text alone, beside `resolveMentions`, which
+already owns the mention grammar the router validated. It strips every `@handle` token, then whitespace,
+punctuation and symbols: nothing left means the turn carried no report. A silent reply (empty or mentions only)
+appends one `no report from <handle>` notice, dispatches nobody, and records the agent in
+`ChainState.unreportedAgentIds`; a reply with any remaining word clears that record. A chain that runs out of
+turns with someone still unreported halts through `haltUnreported` instead of completing, in the wave loop and
+in `wrapUp`, and a wave's `DONE` is honoured only when the whole wave has been routed, so a lead that signs off
+before its peer's turn settles cannot sign off that peer.
+
+**Rejected:** judging the prose (truth is not checkable here, and the ticket's limit says so); counting words or
+characters (a one-line report is a report, and a threshold punishes brevity); holding the lead's `DONE` inside
+the wave loop (tried first, and removed: a silent reply dispatches nobody, so the loop simply ends with the agent
+still unreported and the check at completion already catches it, while a hold inside the loop can bounce a `DONE`
+the lead meant and leave the wave running); suppressing the ack notice only (it fixes the duplicate line and
+leaves the sign-off reachable); and reporting a signed-off chain as complete with an advisory notice (the status
+is what a reader and a test both act on).
+
+**Cost.** The predicate is structural: `@lead` followed by one wrong word passes, `@lead (done)` passes, and a
+turn that names an agent and then says nothing real is indistinguishable from a real one-word report. A room
+that expects a specialist to acknowledge and continue in one turn now sees that turn's ack notice replaced by
+the `no report from` notice, which is one line instead of two by design. A wave no longer stops at the lead's
+`DONE`: every peer's turn in that wave is routed first, so one extra routing step happens after a sign-off that
+used to end the chain immediately. And a chain that would previously have completed quietly now halts with a
+notice naming who did not report, which is visible work for the supervisor where there was none.

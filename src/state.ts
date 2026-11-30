@@ -8,6 +8,7 @@ export interface ChainState {
   nudgeIssued: boolean;      // D6 finish-up nudge sent to lead?
   status: "active" | "wrap_up" | "halted";
   dispatchedAgentIds: string[]; // agents dispatched ≥ once this chain ("active agents" for the nudge)
+  unreportedAgentIds: string[]; // agents whose last turn carried no report (#94)
 }
 
 export interface AgentRuntime {

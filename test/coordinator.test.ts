@@ -1375,7 +1375,7 @@ describe("a failure the harness reported reaches the room (#82)", () => {
 });
 
 describe("Room status is one mapping, not six decisions (#84)", () => {
-  const running: ChainState = { chainId: "c", startedBy: "supervisor", hopCount: 1, nudgeIssued: false, status: "active", dispatchedAgentIds: [] };
+  const running: ChainState = { chainId: "c", startedBy: "supervisor", hopCount: 1, nudgeIssued: false, status: "active", dispatchedAgentIds: [], unreportedAgentIds: [] };
   const halted: ChainState = { ...running, status: "halted" };
 
   test("no chain, completed, cancelled are idle; halted is halted", () => {

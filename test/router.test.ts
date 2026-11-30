@@ -1,5 +1,5 @@
 import { test, expect, describe } from "bun:test";
-import { resolveMentions, extractMentions } from "../src/router";
+import { resolveMentions, extractMentions, isMentionOnly } from "../src/router";
 import type { LoadedConfig } from "../src/config";
 
 function makeConfig(leadHandle = "@lead"): LoadedConfig {
@@ -116,6 +116,26 @@ describe("extractMentions", () => {
 
     test("an unbalanced backtick does not swallow the rest of the line (#64)", () => {
       expect(resolveMentions("a lone ` tick and @nobody", cfg).unknownHandles).toEqual(["@nobody"]);
+    });
+  });
+
+  describe("a reply that carries no report (#94)", () => {
+    test("one mention or many, with punctuation and space, is no report", () => {
+      for (const text of ["@lead", "  @lead  ", "@dev1, @lead", "@lead.", "@all", "@lead\n\n@dev1", ""]) {
+        expect(isMentionOnly(text)).toBe(true);
+      }
+    });
+
+    // The line the ticket draws: one real word is a report, however short.
+    test("anything that is not a mention is a report", () => {
+      for (const text of ["@lead ok", "@lead count is 28 rows", "@lead (done)", "DONE", "@lead@dev1", "fixed"]) {
+        expect(isMentionOnly(text)).toBe(false);
+      }
+    });
+
+    test("an email or a scoped package is not a mention to strip", () => {
+      expect(isMentionOnly("dev1@example.com")).toBe(false);
+      expect(isMentionOnly("@testing-library/react")).toBe(false);
     });
   });
 });

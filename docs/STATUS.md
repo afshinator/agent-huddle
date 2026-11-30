@@ -148,6 +148,7 @@ started.
 | A turn's messages print on their own lines even when the provider streams them glued | `test/chat-stream.test.ts`, `test/pi-protocol.test.ts`, D20 |
 | A turn's settled text is every assistant message it contains, and a message boundary starts a new room line | `test/pi-protocol.test.ts` (two stubs) |
 | `dispatch_scope: anyone` (default) dispatches every mention; `lead` makes a peer's mention context | `test/turn-loop.test.ts` (both scopes), `test/config.test.ts`, D18 |
+| A reply that is empty or mentions only is no report: one notice, it dispatches nobody, and a chain that runs out with one outstanding halts instead of completing | `test/turn-loop.test.ts`, `test/router.test.ts`, #94 |
 | The startup task prints as a brief block and notices as `·`, never as a participant's message | `test/coordinator.test.ts`, D19 |
 | The caller decides colour; the coordinator cannot see a terminal through a wrapped stdout | `src/index.ts`, `test/coordinator.test.ts`, #67 |
 | A direct mention must be acknowledged with `Got it: …` (scope `lead` by default, `anyone` on request); a broadcast or the startup task need not, and a missing acknowledgement appends one notice naming the agent | `test/turn-loop.test.ts`, `test/prompts.test.ts`, #60 |
@@ -210,8 +211,10 @@ started.
   created `src/rate-limiter.ts`, `test/rate-limiter.test.ts` and a `shrink/` directory in the repo and
   ran `bun run check` against them (all removed since). `launch_guard` warns about the repository root but does not prevent
   it, and a launch from a **subdirectory** of a repository is not flagged at all.
-- **No validation of reports.** A specialist replied with the literal text `@lead` and the lead signed
-  off with `DONE`.
+- **No validation of reports beyond "was there one".** A reply that is empty or only mentions is
+  reported as `no report from <agent>` and cannot complete the chain. What the report says is not
+  checked: a fluent wrong sentence still passes, and a model that writes a mention plus one real
+  line is a report.
 - **No reroute.** A failed agent halts the chain; the lead does not re-dispatch.
 - **One room per process.** No multi-room, and an in-flight chain is not resumed across restart
   (`chain` is rebuilt as `null`).

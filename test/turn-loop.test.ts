@@ -417,6 +417,113 @@ describe("TurnLoop", () => {
     });
   });
 
+  test("a mention-only reply is no report: one notice, and the lead is not told it answered (#94)", async () => {
+    await harness(
+      async ({ loop, pi, msgs }) => {
+        pi.script("lead", [{ lastText: "@dev1 go" }]);
+        pi.script("dev1", [{ lastText: "@lead" }]);
+
+        const result = await loop.submit("@lead start");
+
+        const m = await msgs();
+        const notices = m.filter((x) => x.kind === "notice" && x.text.includes("no report from"));
+        expect(notices.map((x) => x.text)).toEqual(["no report from @dev1: the reply was mentions only"]);
+        // One notice, not that plus an ack notice about a turn that had nothing to acknowledge.
+        expect(m.filter((x) => x.kind === "notice" && x.text.includes("@dev1")).map((x) => x.text)).toEqual([
+          "no report from @dev1: the reply was mentions only",
+        ]);
+        // The mention is not a report, so it never reaches the lead as one.
+        expect(pi.calls.filter((c) => c.op === "prompt").map((c) => c.agentId)).toEqual(["lead", "dev1"]);
+        expect(result.status).toBe("halted");
+      },
+      { dispatchScope: "lead" },
+    );
+  });
+
+  test("one real sentence before a mention is still a report (#94)", async () => {
+    await harness(
+      async ({ loop, pi, msgs }) => {
+        pi.script("lead", [{ lastText: "@dev1 go" }, { lastText: "closing\nDONE" }]);
+        pi.script("dev1", [{ lastText: "Got it: go\n@lead count is 28 rows" }]);
+
+        const result = await loop.submit("@lead start");
+
+        expect((await msgs()).filter((x) => x.text.includes("no report from"))).toEqual([]);
+        // The report still reports upward, so the lead gets its turn.
+        expect(pi.calls.filter((c) => c.op === "prompt").map((c) => c.agentId)).toEqual(["lead", "dev1", "lead"]);
+        expect(result.status).toBe("completed");
+      },
+      { dispatchScope: "lead" },
+    );
+  });
+
+  test("a chain whose only specialist turn was mention-only cannot complete (#94)", async () => {
+    await harness(
+      async ({ loop, pi, msgs }) => {
+        // The live shape: the specialist answers with a mention, the lead signs off anyway.
+        pi.script("lead", [{ lastText: "@dev1 go" }, { lastText: "verified\nDONE" }]);
+        pi.script("dev1", [{ lastText: "@lead" }]);
+
+        const result = await loop.submit("@lead start");
+
+        expect(result.status).not.toBe("completed");
+        const halt = (await msgs()).find((x) => x.kind === "hop_limit_reached");
+        expect(halt?.text).toContain("No report from @dev1");
+      },
+      { dispatchScope: "lead" },
+    );
+  });
+
+  test("a concluding turn that says nothing cannot complete the wrap-up (#94)", async () => {
+    await harness(
+      async ({ loop, pi, msgs }) => {
+        // max_hops ends the wave loop with the lead still pending, so completion comes from `wrapUp`.
+        // Its concluding turn is mention-only: the second place a sign-off could rest on no report.
+        pi.script("lead", [{ lastText: "@dev1 go" }, { lastText: "wrapping up" }, { lastText: "final" }]);
+        pi.script("dev1", [{ lastText: "@lead progress report" }, { lastText: "@lead" }]);
+
+        const result = await loop.submit("@lead start");
+
+        expect(result.status).not.toBe("completed");
+        const halt = (await msgs()).find((x) => x.kind === "hop_limit_reached");
+        expect(halt?.text).toContain("No report from @dev1");
+      },
+      { dispatchScope: "lead", maxHops: 2 },
+    );
+  });
+
+  test("a lead DONE in a wave with a silent peer does not complete (#94)", async () => {
+    await harness(
+      async ({ loop, pi, msgs }) => {
+        // One wave, human addresses both: the lead signs off while the peer's only text is a mention.
+        // Breaking on the lead's DONE before routing the peer signed off a turn nobody had read.
+        pi.script("lead", [{ lastText: "verified\nDONE" }]);
+        pi.script("dev1", [{ lastText: "@lead" }]);
+
+        const result = await loop.submit("@lead @dev1 go");
+
+        expect(result.status).not.toBe("completed");
+        expect((await msgs()).some((x) => x.text.includes("no report from @dev1"))).toBe(true);
+      },
+      { dispatchScope: "lead" },
+    );
+  });
+
+  test("an empty reply is reported as empty, not as a mention (#94)", async () => {
+    await harness(
+      async ({ loop, pi, msgs }) => {
+        pi.script("lead", [{ lastText: "@dev1 go" }]);
+        pi.script("dev1", [{ lastText: "" }]);
+
+        await loop.submit("@lead start");
+
+        const notices = (await msgs()).filter((x) => x.kind === "notice" && x.text.includes("@dev1"));
+        expect(notices.map((x) => x.text)).toEqual(["no report from @dev1: the turn was empty"]);
+      },
+      { dispatchScope: "lead" },
+    );
+  });
+
   test("a non-Error rejection still produces a readable notice", async () => {
     await harness(async ({ loop, pi, msgs, telemetry }) => {
       pi.script("lead", [{ error: { code: 42 } as unknown as Error }]);

@@ -4,7 +4,7 @@ import type { LoadedConfig } from "./config";
 import type { MessageKind, RoomMessage } from "./messages";
 import type { ChainState } from "./state";
 import type { RoomStore } from "./store";
-import { extractMentions, mentionsBroadcast, resolveMentions } from "./router";
+import { extractMentions, isMentionOnly, mentionsBroadcast, resolveMentions } from "./router";
 import { errorMessage } from "./errors";
 import type { PiAgentClient, SettledResult } from "./seams/pi-agent-client";
 import type { Telemetry } from "./telemetry";
@@ -234,6 +234,7 @@ export class TurnLoop {
       nudgeIssued: false,
       status: "active",
       dispatchedAgentIds: [],
+      unreportedAgentIds: [],
     };
     await this.notifyChainState(chain);
 
@@ -325,18 +326,20 @@ export class TurnLoop {
       );
       const replies: string[] = [];
       let finished = false;
+      // #94: every reply in the wave is routed before a `DONE` is honoured. A wave settles in order, and
+      // the lead's turn can come before a peer's, so breaking on the lead's `DONE` signed off a peer whose
+      // mention-only reply had not been looked at yet.
       for (const [index, item] of wave.entries()) {
         const settled = settledWave[index] ?? null;
         if (settled === null) return this.finish(chain, this.isStopping() ? "cancelled" : "halted");
         const { next, done, reply } = await this.routeReply(chain, item.agentId, item.ackRequired, settled);
         replies.push(reply);
-        if (done) {
-          finished = true;
-          break;
-        }
-        pending.push(...next);
+        if (done) finished = true;
+        else if (!finished) pending.push(...next);
       }
-      if (finished) return this.finish(chain, "completed");
+      // A `DONE` completes only when nobody in the wave left a report outstanding (#94): the sign-off is
+      // on the reports the room has, and a peer's mention-only turn is not one.
+      if (finished && chain.unreportedAgentIds.length === 0) return this.finish(chain, "completed");
       // One context push per wave, not one per reply: the agents left out of this wave are told what
       // the whole wave said, including anyone it just started. Pushing per reply told each of them the
       // same thing twice.
@@ -345,7 +348,26 @@ export class TurnLoop {
       await this.syncContext(chain, spoken, addressed);
     }
 
+    // #94: a chain that ran out of turns while someone still owed a report has not finished — it is
+    // quiet because a reply said nothing, not because the work is done. Halted, not completed, so the
+    // lead's earlier `DONE` cannot stand as a sign-off on a turn with no content.
+    if (chain.unreportedAgentIds.length > 0) return this.haltUnreported(chain);
     return this.finish(chain, "completed");
+  }
+
+  /** Stop with a notice naming who never reported, so "halted" is attributable (#94). */
+  private async haltUnreported(chain: ChainState): Promise<SubmitResult> {
+    const handles = chain.unreportedAgentIds.map((id) => this.cfg.agentById.get(id)?.handle ?? id);
+    await this.append(
+      chain,
+      "hop_limit_reached",
+      "room",
+      `No report from ${handles.join(", ")}. The chain cannot be signed off: a turn with no report in it is not a report, ` +
+        "whether it was empty or only mentions. " +
+        "Automatic routing has stopped; waiting for human input.",
+      chain.hopCount,
+    );
+    return this.finish(chain, "halted");
   }
 
   /**
@@ -360,8 +382,23 @@ export class TurnLoop {
     ackRequired: boolean,
     settled: SettledResult,
   ): Promise<{ next: PendingTurn[]; done: boolean; reply: string }> {
+    const reply = settled.lastText ?? "";
+    // #94: a reply whose only content is mentions carries no report. Under `dispatch_scope: lead` every
+    // non-lead reply is handed upward, so `@lead` used to reach the lead as a report and the lead signed
+    // off on it (docs/STATUS.md, "No validation of reports"). One notice, and it starts nobody.
+    const silent = isMentionOnly(reply);
+    this.noteSilentReply(chain, agentId, reply);
+    if (silent) {
+      const handle = this.cfg.agentById.get(agentId)?.handle ?? agentId;
+      // Not the ack notice as well: a turn that said nothing had no acknowledgement to give, and the
+      // more specific diagnosis is the one worth one line (#94, and the same reason an empty reply has
+      // never owed one).
+      const what = reply.trim() === "" ? "the turn was empty" : "the reply was mentions only";
+      await this.append(chain, "notice", "room", `no report from ${handle}: ${what}`, chain.hopCount);
+    }
+
     // An empty reply said nothing: "silent pickup" would be a notice about a turn that never spoke.
-    if (ackRequired && (settled.lastText ?? "").trim() !== "" && !hasAck(settled.lastText)) {
+    if (!silent && ackRequired && reply.trim() !== "" && !hasAck(reply)) {
       const handle = this.cfg.agentById.get(agentId)?.handle ?? agentId;
       await this.append(
         chain,
@@ -371,9 +408,8 @@ export class TurnLoop {
         chain.hopCount,
       );
     }
-    const done = this.isDone(agentId, settled.lastText);
+    const done = silent ? false : this.isDone(agentId, reply);
 
-    const reply = settled.lastText ?? "";
     const resolution = resolveMentions(reply, this.cfg);
     if (resolution.unknownHandles.length > 0) {
       await this.append(chain, "notice", "room", `unknown agent mention(s): ${resolution.unknownHandles.join(", ")}`, chain.hopCount);
@@ -387,14 +423,16 @@ export class TurnLoop {
     // Under `lead` a reply from anyone else always reports upward: the lead is the router, so a
     // report that forgets to write "@lead" must not leave the chain silent (live run, #68).
     const reportUp = leadOnly && agentId !== leadId ? [leadId] : [];
-    const nextIds = [
-      ...new Set([
-        ...reportUp,
-        ...resolution.targets.filter(
-          (id) => id !== agentId && (!leadOnly || agentId === leadId || id === leadId),
-        ),
-      ]),
-    ];
+    const nextIds = silent
+      ? []
+      : [
+          ...new Set([
+            ...reportUp,
+            ...resolution.targets.filter(
+              (id) => id !== agentId && (!leadOnly || agentId === leadId || id === leadId),
+            ),
+          ]),
+        ];
     const next: PendingTurn[] = nextIds.map((nextId) => ({
       agentId: nextId,
       text: reply,
@@ -495,16 +533,32 @@ export class TurnLoop {
     const leadId = this.cfg.config.lead.id;
     const nudge = await this.dispatch(chain, leadId, wrapUpPrompt(this.cfg.config.max_hops), false);
     if (nudge === null) return this.finish(chain, this.isStopping() ? "cancelled" : "halted");
-    if (this.isDone(leadId, nudge.lastText)) return this.finish(chain, "completed");
+    this.noteSilentReply(chain, leadId, nudge.lastText);
+    if (this.isDone(leadId, nudge.lastText) && chain.unreportedAgentIds.length === 0) {
+      return this.finish(chain, "completed");
+    }
 
     const others = chain.dispatchedAgentIds.filter((id) => id !== leadId);
     for (const agentId of others) {
       const settled = await this.dispatch(chain, agentId, CONCLUDE_PROMPT, false);
       if (settled === null) return this.finish(chain, this.isStopping() ? "cancelled" : "halted");
-      if (this.isDone(agentId, settled.lastText)) return this.finish(chain, "completed");
+      this.noteSilentReply(chain, agentId, settled.lastText);
+      if (this.isDone(agentId, settled.lastText) && chain.unreportedAgentIds.length === 0) {
+        return this.finish(chain, "completed");
+      }
     }
 
+    if (chain.unreportedAgentIds.length > 0) return this.haltUnreported(chain);
     return this.halt(chain);
+  }
+
+  /** Track whether an agent's last turn carried a report, so a sign-off can see it (#94). */
+  private noteSilentReply(chain: ChainState, agentId: string, text: string | null): void {
+    if (isMentionOnly(text ?? "")) {
+      if (!chain.unreportedAgentIds.includes(agentId)) chain.unreportedAgentIds.push(agentId);
+    } else {
+      chain.unreportedAgentIds = chain.unreportedAgentIds.filter((id) => id !== agentId);
+    }
   }
 
   private async dispatch(
