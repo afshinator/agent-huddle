@@ -1,0 +1,28 @@
+{
+  "source": "test/fixtures/rooms/defaults.yaml",
+  "room": {
+    "name": "defaults",
+    "room_dir": "rooms/defaults",
+    "max_hops": 12,
+    "turn_timeout_ms": 300000,
+    "ack_scope": "lead",
+    "dispatch_scope": "anyone",
+    "lead": {
+      "id": "lead",
+      "handle": "@lead",
+      "role": "Lead.",
+      "provider": "commandcode",
+      "model": "deepseek/deepseek-v4-pro"
+    },
+    "agents": []
+  },
+  "agents": [
+    {
+      "id": "lead",
+      "handle": "@lead",
+      "role": "Lead.",
+      "provider": "commandcode",
+      "model": "deepseek/deepseek-v4-pro"
+    }
+  ]
+}
