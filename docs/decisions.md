@@ -1210,7 +1210,7 @@ and forgets a handle, which closes the debate with the decision unstated and loo
 **Decision.** The rule is carried in the agents' prompt, not in the router: during a debate every reply addresses
 the other agent, even to disagree, and the agent that concludes states the decision plainly and addresses
 nobody. That last reply ends the bounce. Nothing verifies it beyond the mention grammar the router already owns.
-The room prints the bounce's close on the line that carries its cost, naming the last speaker and the turn
+The room prints the bounce's close immediately before the spend block, naming the last speaker and the turn
 count, so a bounce that stopped early and one that stopped right are distinguishable without the transcript.
 
 **Rejected:** a `DECISION:` sentinel of the kind `DONE` is (a second machine token for a judgement only the
@@ -1223,11 +1223,10 @@ agents' own claim: the room knows only that the last reply addressed nobody, so 
 as a finished one. That is acceptable only because the human is watching live and can type that it is not
 decided — an unattended room has no brake but D49's count, which counts turns rather than judging them.
 
-**Amendment (#101, this commit).** The print is built: when a round ends at the ceiling, the coordinator prints
-one line naming the last speaker and the turns it took, immediately before the spend block, so a debate that
-stopped early is a fact in the transcript rather than something a reader infers. The rule itself — every reply
-addressing the other agent until the decision is reached — is still prompt text, and lands with the template
-that carries it (#102), because it belongs to a room's brief and not to the loop.
+**Amendment (#101, this commit).** The print is built, as the decision says: one line naming the last speaker
+and the turns it took, immediately before the spend block. The rule itself — every reply addressing the other
+agent until the decision is reached — is still prompt text, and lands with the template that carries it (#102),
+because it belongs to a room's brief and not to the loop.
 
 ## D51 — New behaviour is opt-in, and the compatibility surface is checked rather than promised
 
