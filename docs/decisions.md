@@ -1100,6 +1100,14 @@ agent has decided what to say, because the delivery point is a tool boundary and
 generation sees nothing until it stops — "live" means "at the next boundary". And a second counter now exists
 alongside the hop count, which was the only one the room had.
 
+**Amendment (#100, this commit).** The mechanism exists: `interject: on` in a room file, read by
+`Coordinator.interjectsIntoRunningChain` and delivered by `TurnLoop.interject`. What building it settled: the
+CLI had to stop reading its input with `for await`, because awaiting each submit held the next line back until
+the chain it was typed into had already ended — the delivery is event-driven now, and the queue notice still
+describes the rooms that do not set the key. A steer goes to every agent whose turn is in flight, not to one
+chosen target, because a wave can have several; and a line that arrives between waves waits for the next one
+rather than starting its own. The key is written into a resolved config only when it is set, so no golden moved.
+
 ## D48 — The room can run without a lead, and only the human's `DONE` closes it
 
 **Context.** `lead` was a required field and the human's role was to watch. The lead owned every termination

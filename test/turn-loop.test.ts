@@ -23,6 +23,7 @@ function makeConfig(
   ackScope: "lead" | "anyone" | "off" = "lead",
   dispatchScope: "anyone" | "lead" = "anyone",
   leadless = false,
+  interject = false,
 ): LoadedConfig {
   const roster = leadless ? agents : [lead, ...agents];
   return {
@@ -34,6 +35,7 @@ function makeConfig(
       turn_timeout_ms: 300_000,
       ack_scope: ackScope,
     dispatch_scope: dispatchScope,
+      ...(interject ? { interject: true } : {}),
       ...(leadless ? {} : { lead }),
       agents,
     },
@@ -60,6 +62,7 @@ async function harness(
     ackScope?: "lead" | "anyone" | "off";
     dispatchScope?: "anyone" | "lead";
     leadless?: boolean;
+    interject?: boolean;
     idleNudgeMs?: number;
     nudgeCheckMs?: number;
     workNoticeMs?: number;
@@ -67,7 +70,7 @@ async function harness(
 ): Promise<void> {
   const dir = await mkdtemp(join(tmpdir(), "ah-loop-"));
   try {
-    const config = makeConfig(opts?.maxHops, opts?.agents, opts?.ackScope, opts?.dispatchScope, opts?.leadless);
+    const config = makeConfig(opts?.maxHops, opts?.agents, opts?.ackScope, opts?.dispatchScope, opts?.leadless, opts?.interject);
     const store = new RoomStore(dir);
     const pi = new FakePiAgentClient();
     const telemetry = new RecordingTelemetry();
@@ -1317,5 +1320,64 @@ describe("a dispatched message says who said it (#97)", () => {
       },
       { agents: devs, leadless: true },
     );
+  });
+});
+
+describe("a human line joins the wave already running (#100)", () => {
+  const devs = [dev1, dev2];
+
+  test("mid-turn it is steered into that agent, labelled, and costs no hop", async () => {
+    await harness(
+      async ({ loop, pi }) => {
+        pi.script("dev1", [{ lastText: "Got it: sketch in progress", hold: true }]);
+
+        const chain = loop.submit("@dev1 sketch the two options");
+        await waitUntil(() => pi.calls.some((c) => c.op === "prompt"), 2000);
+
+        expect(await loop.interject("actually, start with option B")).toBe(true);
+        pi.release("dev1", "option B sketched");
+        const result = await chain;
+
+        const steers = pi.calls
+          .filter((c) => c.op === "prompt")
+          .map((c) => c.payload as { message: string; streamingBehavior?: string })
+          .filter((p) => p.streamingBehavior === "steer");
+        expect(steers).toHaveLength(1);
+        expect(steers[0]!.message).toMatch(/^lead \(\d\d:\d\d:\d\d\): actually, start with option B$/);
+        // An interjection is not a turn: the hop count is the one dispatch it took to ask dev1.
+        expect(result.hopCount).toBe(1);
+        expect(result.status).toBe("completed");
+      },
+      { agents: devs, leadless: true, interject: true },
+    );
+  });
+
+  test("a steer that cannot be delivered is one notice, and the chain carries on", async () => {
+    await harness(
+      async ({ loop, pi, msgs }) => {
+        pi.script("dev1", [{ lastText: "working", hold: true }]);
+
+        const chain = loop.submit("@dev1 sketch it");
+        await waitUntil(() => pi.calls.some((c) => c.op === "prompt"), 2000);
+        pi.failOn("prompt", new Error("steer refused"));
+
+        expect(await loop.interject("one more thing")).toBe(true);
+        pi.release("dev1", "sketched anyway");
+        const result = await chain;
+
+        const notices = (await msgs()).filter((m) => m.kind === "notice").map((m) => m.text);
+        expect(notices.some((t) => /steer to dev1 failed/.test(t))).toBe(true);
+        expect(result.status).toBe("completed");
+      },
+      { agents: devs, leadless: true, interject: true },
+    );
+  });
+
+  test("in a room without the key, the line is not interjected at all", async () => {
+    await harness(async ({ loop }) => {
+      expect(loop.interjecting()).toBe(false);
+      // Nothing running, so there is nothing to join whether the key is set or not.
+      expect(await loop.interject("anything")).toBe(false);
+    }, { agents: devs, leadless: true });
   });
 });

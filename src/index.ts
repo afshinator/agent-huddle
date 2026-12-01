@@ -65,18 +65,39 @@ async function main(): Promise<void> {
   debug("boot done");
 
   const rl = createInterface({ input: process.stdin });
-  for await (const line of rl) {
+  // Event-driven, not `for await`: a line typed while a chain runs has to be delivered *during* that
+  // chain (#100), and awaiting each submit holds the next line back until the chain it was typed into
+  // has already ended — which is the behaviour the queue notice describes.
+  let queued: Promise<unknown> = Promise.resolve();
+  let closing = false;
+  const failed = (e: unknown): void => {
+    process.stderr.write(`${e instanceof Error ? e.message : String(e)}\n`);
+  };
+  rl.on("line", (line) => {
     const text = line.trim();
-    if (text === "") continue;
-    // The human's `DONE` ends a room with no lead (#99), after the wave it was typed during has
-    // settled: the loop awaits each line, so nothing here has to interrupt a turn. A room with a lead
-    // never reaches this branch, because there `DONE` belongs to the agent (§6.5).
+    if (text === "" || closing) return;
+    // The human's `DONE` ends a room with no lead (#99). `closeRoom` waits for the wave in flight, so a
+    // `DONE` typed mid-turn closes after that turn's reply is recorded. A room with a lead never reaches
+    // this branch, because there `DONE` belongs to the agent (§6.5).
     if (coordinator.isDoneCommand(text)) {
-      await coordinator.closeRoom();
-      break;
+      closing = true;
+      rl.close();
+      void coordinator.closeRoom().catch(failed);
+      return;
     }
-    await coordinator.submit(text);
-  }
+    // A room that asks for it lets the line join the wave it was typed during (#100), uncounted.
+    if (coordinator.interjectsIntoRunningChain()) {
+      void coordinator.interject(text).catch(failed);
+      return;
+    }
+    // Everything else keeps the old contract: it starts a chain when the room is idle, and waits behind
+    // a running one when it is not.
+    queued = queued.then(() => coordinator.submit(text)).catch(failed);
+  });
+  await new Promise<void>((resolve) => {
+    rl.on("close", () => resolve());
+  });
+  await queued;
   await shutdown();
 }
 

@@ -188,6 +188,12 @@ export class TurnLoop {
   private readonly workNoticeMs: number;
   /** What each agent's current turn looks like: one record per agent, not four maps (#86). */
   private readonly trace: TurnTrace;
+  /** Agents with a turn in flight right now: what a human line is steered into (#100). */
+  private readonly active = new Set<string>();
+  /** Lines that arrived with a chain running but no turn in flight, drained at the next wave (#100). */
+  private pendingInput: PendingTurn[] = [];
+  /** The chain a line joins when it is interjected, or null when the room is idle. */
+  private currentChain: ChainState | null = null;
   private readonly now: () => string;
   private readonly newId: () => string;
   private readonly handleById: Map<string, string>;
@@ -243,6 +249,72 @@ export class TurnLoop {
     }
   }
 
+  /** Whether a line typed while the room works may join the wave in flight (#100). */
+  interjecting(): boolean {
+    return this.cfg.config.interject === true;
+  }
+
+  /**
+   * A human line that arrives while a chain is running (#100).
+   *
+   * A turn in flight takes it as a steer — the path the idle nudge already uses, which lands at the
+   * agent's next tool boundary and leaves the settle the room is waiting on intact. With a chain
+   * running but no turn in flight it waits for the next wave and is dispatched with it. Neither costs
+   * a hop: an interjection is not a turn, and counting it would spend the cap on a line that was not
+   * one. Returns false when there is nothing to join, so the caller starts a chain instead.
+   */
+  async interject(text: string, targets?: readonly string[]): Promise<boolean> {
+    const chain = this.currentChain;
+    if (!this.interjecting() || chain === null) return false;
+    await this.append(chain, "user", "supervisor", text, chain.hopCount);
+
+    const resolved = targets ?? resolveMentions(text, this.cfg).targets;
+    const running = [...this.active];
+    if (running.length > 0) {
+      // A room with no lead labels what it says (#97); a room with one keeps the text verbatim.
+      const labelled =
+        leadIdOrNull(this.cfg.config) === null ? dispatchLabel(text, { handle: "lead", at: this.now() }) : text;
+      for (const agentId of running) {
+        try {
+          await this.pi.prompt(agentId, { message: labelled, streamingBehavior: "steer" });
+        } catch (e) {
+          // A steer that cannot be delivered is a notice, never the end of the chain: the turn it was
+          // meant to reach is still running, and the room's job is to keep talking.
+          await this.append(
+            chain,
+            "notice",
+            "room",
+            `steer to ${agentId} failed: ${errorMessage(e)} — the turn continues`,
+            chain.hopCount,
+          );
+        }
+      }
+      return true;
+    }
+
+    for (const agentId of resolved) {
+      this.pendingInput.push({
+        agentId,
+        text,
+        from: "supervisor",
+        ackRequired: needsAck(this.cfg, "user", resolved, text, "supervisor"),
+        at: this.now(),
+      });
+    }
+    if (resolved.length === 0) {
+      await this.append(
+        chain,
+        "notice",
+        "room",
+        leadIdOrNull(this.cfg.config) === null
+          ? `brief — nobody was addressed; all ${this.cfg.allAgents.length} agents have it as context`
+          : `no agent addressed; ${this.cfg.allAgents.length} agents have the message as context`,
+        chain.hopCount,
+      );
+    }
+    return true;
+  }
+
   /**
    * `targets` pins the first dispatch, for input whose text must stay as typed:
    * a pane line keeps the handles the supervisor wrote, but routes to that pane's
@@ -277,6 +349,22 @@ export class TurnLoop {
 
   /** One chain: dispatch the initial targets, then follow every reply's mentions. */
   private async runChain(
+    chain: ChainState,
+    text: string,
+    kind: SubmitKind,
+    pinnedTargets?: readonly string[],
+  ): Promise<SubmitResult> {
+    // A line typed while this runs joins it (#100), so the chain is reachable from `interject`.
+    this.currentChain = chain;
+    try {
+      return await this.runChainBody(chain, text, kind, pinnedTargets);
+    } finally {
+      this.currentChain = null;
+      this.pendingInput = [];
+    }
+  }
+
+  private async runChainBody(
     chain: ChainState,
     text: string,
     kind: SubmitKind,
@@ -324,6 +412,12 @@ export class TurnLoop {
     // for the whole of the first agent's turn — which is a room spending wall clock on nothing.
     // A repeat of an agent already in the wave waits for the next wave: one agent, one turn at a time.
     while (pending.length > 0) {
+      // Lines that arrived between waves join here, before the next wave is built (#100). One hop is
+      // one dispatched turn, and an interjected line is not one, so nothing here touches `hopCount`.
+      if (this.pendingInput.length > 0) {
+        pending.push(...this.pendingInput);
+        this.pendingInput = [];
+      }
       if (chain.hopCount >= this.cfg.config.max_hops) {
         return this.wrapUp(chain);
       }
@@ -613,6 +707,22 @@ export class TurnLoop {
     // back to its default, and the marker the coordinator writes for this turn is free to print (#86).
     this.trace.begin(agentId);
     this.onDispatch?.(agentId);
+    // Anything typed into the room while this turn runs is steered into it (#100), so a line knows
+    // which agents are mid-turn rather than guessing from the chain.
+    this.active.add(agentId);
+    try {
+      return await this.runTurn(chain, agentId, labelled, countHop);
+    } finally {
+      this.active.delete(agentId);
+    }
+  }
+
+  private async runTurn(
+    chain: ChainState,
+    agentId: string,
+    labelled: string,
+    countHop: boolean,
+  ): Promise<SettledResult | null> {
     if (countHop) chain.hopCount += 1;
     const hop = chain.hopCount;
     if (!chain.dispatchedAgentIds.includes(agentId)) chain.dispatchedAgentIds.push(agentId);
