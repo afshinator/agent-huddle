@@ -18,13 +18,15 @@ import type { ChainState } from "../src/state";
 
 const lead: AgentSpec = { id: "lead", handle: "@lead", role: "lead" };
 const dev1: AgentSpec = { id: "dev1", handle: "@dev1", role: "dev" };
+const dev2: AgentSpec = { id: "dev2", handle: "@dev2", role: "dev" };
 
 function makeConfig(
   roomDir: string,
-  opts?: { maxHops?: number; task?: string; dev1Writable?: boolean; launchGuard?: "refuse" | "warn" | "off"; leadless?: boolean },
+  opts?: { maxHops?: number; task?: string; dev1Writable?: boolean; launchGuard?: "refuse" | "warn" | "off"; leadless?: boolean; debate?: boolean },
 ): LoadedConfig {
   const agent: AgentSpec = opts?.dev1Writable === false ? { ...dev1, pane_writable: false } : dev1;
-  const allAgents = opts?.leadless === true ? [agent] : [lead, agent];
+  const agents = opts?.debate === true ? [agent, dev2] : [agent];
+  const allAgents = opts?.leadless === true ? agents : [lead, ...agents];
   return {
     config: {
       name: "room",
@@ -37,7 +39,7 @@ function makeConfig(
     dispatch_scope: "anyone",
       ...(opts?.launchGuard ? { launch_guard: opts.launchGuard } : {}),
       ...(opts?.leadless === true ? {} : { lead }),
-      agents: [agent],
+      agents,
     },
     sourcePath: join(roomDir, "team.yaml"),
     allAgents,
@@ -71,6 +73,8 @@ async function harness(
     color?: boolean;
     debug?: (message: string) => void;
     leadless?: boolean;
+    unattendedTurns?: number;
+    debate?: boolean;
   },
   fn: (h: Harness) => Promise<void>,
 ): Promise<void> {
@@ -79,6 +83,7 @@ async function harness(
   let coordinator: Coordinator | null = null;
   try {
     const config = makeConfig(dir, opts);
+    if (opts.unattendedTurns !== undefined) config.config.unattended_turns = opts.unattendedTurns;
     if (opts.turnTimeoutMs !== undefined) config.config.turn_timeout_ms = opts.turnTimeoutMs;
     const store = new RoomStore(dir);
     const pi = new FakePiAgentClient();
@@ -1492,5 +1497,43 @@ describe("the human's DONE closes a room with no lead (#99)", () => {
       expect(coordinator.isDoneCommand("DONE")).toBe(false);
       expect(coordinator.isDoneCommand("done")).toBe(false);
     });
+  });
+});
+
+describe("the unattended ceiling in a room (#101)", () => {
+  test("prints one round line naming the last word, then what it cost", async () => {
+    await harness({ leadless: true, unattendedTurns: 2, debate: true }, async ({ coordinator, pi, out }) => {
+      pi.script("dev1", [{ lastText: "@dev2 what do you think" }]);
+      pi.script("dev2", [{ lastText: "@dev1 I disagree" }]);
+      pi.setSessionStats("dev1", {
+        tokens: { input: 1, output: 2, cacheRead: 0, cacheWrite: 0, total: 3 },
+        cost: null,
+        toolCalls: 1,
+      });
+
+      await coordinator.submit("@dev1 decide whether the cache ships");
+
+      const printed = out.join("");
+      expect(printed).toMatch(/· round closed after \d+ turns · last word @dev2/);
+      // The round line comes before the block that carries the cost, so the two read as one event.
+      expect(printed.indexOf("round closed")).toBeLessThan(printed.indexOf("── spend ──"));
+    });
+  });
+
+  test("the room stays open: the notice prints and nothing is bought after it", async () => {
+    await harness({ leadless: true, unattendedTurns: 2, debate: true }, async ({ coordinator, pi, store }) => {
+      pi.script("dev1", [{ lastText: "@dev2 what do you think" }]);
+      pi.script("dev2", [{ lastText: "@dev1 I disagree" }]);
+
+      await coordinator.submit("@dev1 decide");
+
+      const { messages } = await store.readMessages();
+      expect(messages.some((m) => m.kind === "notice" && /turns since you last spoke/.test(m.text))).toBe(true);
+      // Stays open: no hop_limit_reached, no agent shut down, and the next line dispatches again.
+      expect(messages.some((m) => m.kind === "hop_limit_reached")).toBe(false);
+      expect(pi.calls.filter((c) => c.op === "shutdown")).toEqual([]);
+      pi.script("dev1", [{ lastText: "carrying on" }]);
+      await coordinator.submit("@dev1 again");
+      expect(pi.calls.filter((c) => c.op === "prompt").length).toBeGreaterThan(2);    });
   });
 });

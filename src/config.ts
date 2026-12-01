@@ -54,6 +54,7 @@ export interface RoomConfig {
   ack_scope: "lead" | "anyone" | "off";  // default DEFAULT_ACK_SCOPE: whose direct mention needs `Got it:` (#60, #98)
   dispatch_scope: "anyone" | "lead"; // default DEFAULT_DISPATCH_SCOPE: whose mention may start a turn (#68)
   interject?: boolean;           // #100: may a human line join the wave already running? absent = no
+  unattended_turns?: number;     // #101: stop dispatching after this many turns with no human line
   lead?: AgentSpec;              // #98: a room the human directs has no lead agent
   agents: AgentSpec[];
 }
@@ -81,7 +82,7 @@ const THINKING_LEVELS = new Set<string>([
 
 const ROOM_KEYS = new Set<string>([
   "name", "room_dir", "task", "definition_of_done", "max_hops", "turn_timeout_ms",
-  "launch_guard", "ack_scope", "dispatch_scope", "interject", "lead", "agents",
+  "launch_guard", "ack_scope", "dispatch_scope", "interject", "unattended_turns", "lead", "agents",
 ]);
 
 /** A run file names a template and carries only what is specific to that run. */
@@ -364,6 +365,16 @@ export async function loadConfig(yamlPath: string, cwd = process.cwd()): Promise
     interjectRaw === true || interjectRaw === "on" ? true : interjectRaw === false || interjectRaw === "off" ? false : null;
   if (interject === null) fail("config.interject must be a boolean, or `on`/`off`");
 
+  // #101: a ceiling a room asks for, never a default. Absent means the room has none, which is every
+  // room that predates this key, so nothing in a resolved config changes for them (D51).
+  const unattendedRaw = obj.unattended_turns;
+  if (
+    unattendedRaw !== undefined &&
+    (typeof unattendedRaw !== "number" || !Number.isInteger(unattendedRaw) || unattendedRaw < 1)
+  ) {
+    fail("config.unattended_turns must be a positive integer");
+  }
+
   const dispatchScopeRaw = obj.dispatch_scope ?? DEFAULT_DISPATCH_SCOPE;
   if (typeof dispatchScopeRaw !== "string" || !DISPATCH_SCOPES.has(dispatchScopeRaw)) {
     fail(`config.dispatch_scope must be one of ${[...DISPATCH_SCOPES].join(", ")}`);
@@ -441,6 +452,7 @@ export async function loadConfig(yamlPath: string, cwd = process.cwd()): Promise
       // Written only when a room asks for it, so every existing room resolves to the same shape it did
       // before this key existed (D51), and the golden configs stay unchanged (#100).
       ...(interject ? { interject } : {}),
+      ...(unattendedRaw !== undefined ? { unattended_turns: unattendedRaw as number } : {}),
       ...(lead !== undefined ? { lead } : {}),
       agents,
     },

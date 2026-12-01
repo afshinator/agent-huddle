@@ -367,4 +367,25 @@ ${LEAD}agents:
       });
     });
   });
+
+  describe("unattended_turns (#101)", () => {
+    const DEVS3 = `agents:\n  - id: dev1\n    handle: "@dev1"\n    role: "Dev"`;
+
+    test("is absent by default, so no resolved config changes for a room that never asked", async () => {
+      await withConfig(`name: r\n${LEAD}\n${DEVS3}\n`, async (p, cwd) => {
+        expect("unattended_turns" in (await loadConfig(p, cwd)).config).toBe(false);
+      });
+    });
+
+    test("accepts a positive integer and refuses everything else by name", async () => {
+      await withConfig(`name: r\nunattended_turns: 3\n${LEAD}\n${DEVS3}\n`, async (p, cwd) => {
+        expect((await loadConfig(p, cwd)).config.unattended_turns).toBe(3);
+      });
+      for (const bad of ["0", "-1", "1.5", '"three"']) {
+        await withConfig(`name: r\nunattended_turns: ${bad}\n${LEAD}\n${DEVS3}\n`, async (p, cwd) => {
+          await expect(loadConfig(p, cwd)).rejects.toThrow(/config\.unattended_turns/);
+        });
+      }
+    });
+  });
 });

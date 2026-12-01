@@ -63,6 +63,7 @@ async function harness(
     dispatchScope?: "anyone" | "lead";
     leadless?: boolean;
     interject?: boolean;
+    unattendedTurns?: number;
     idleNudgeMs?: number;
     nudgeCheckMs?: number;
     workNoticeMs?: number;
@@ -71,6 +72,7 @@ async function harness(
   const dir = await mkdtemp(join(tmpdir(), "ah-loop-"));
   try {
     const config = makeConfig(opts?.maxHops, opts?.agents, opts?.ackScope, opts?.dispatchScope, opts?.leadless, opts?.interject);
+    if (opts?.unattendedTurns !== undefined) config.config.unattended_turns = opts.unattendedTurns;
     const store = new RoomStore(dir);
     const pi = new FakePiAgentClient();
     const telemetry = new RecordingTelemetry();
@@ -1379,5 +1381,105 @@ describe("a human line joins the wave already running (#100)", () => {
       // Nothing running, so there is nothing to join whether the key is set or not.
       expect(await loop.interject("anything")).toBe(false);
     }, { agents: devs, leadless: true });
+  });
+});
+
+describe("the unattended ceiling (#101)", () => {
+  const devs = [dev1, dev2];
+  // A debate that keeps naming the other agent, so the room never runs out of work on its own. One
+  // scripted turn each: the fake queues turns, so a spare one would be consumed by the next chain and
+  // make the second half of a case assert against a reply it never intended.
+  const debate = (pi: FakePiAgentClient): void => {
+    pi.script("dev1", [{ lastText: "@dev2 what do you think" }]);
+    pi.script("dev2", [{ lastText: "@dev1 I disagree" }]);
+  };
+
+  test("the ceiling wins over the hop cap when both are due, so no wrap-up turn is bought", async () => {
+    await harness(
+      async ({ loop, pi, msgs }) => {
+        debate(pi);
+
+        const result = await loop.submit("@dev1 decide whether the cache ships");
+
+        const kinds = (await msgs()).map((m) => m.kind);
+        expect(kinds).not.toContain("hop_limit_reached");
+        const notices = (await msgs()).filter((m) => m.kind === "notice").map((m) => m.text);
+        expect(notices.some((t) => /turns since you last spoke/.test(t))).toBe(true);
+        // No wrap-up: `hop_limit_reached` and its concluding turns are the other brake's signature.
+        expect(pi.calls.some((c) => c.op === "prompt" && /max_hops/.test(JSON.stringify(c.payload)))).toBe(false);
+        expect(result.ceiling).toBeDefined();
+      },
+      { agents: devs, leadless: true, maxHops: 2, unattendedTurns: 2 },
+    );
+  });
+
+  test("a room without the key runs the same debate to max_hops, as today", async () => {
+    await harness(
+      async ({ loop, pi }) => {
+        debate(pi);
+        const result = await loop.submit("@dev1 go");
+        expect(result.ceiling).toBeUndefined();
+        expect(result.hopCount).toBe(2);
+      },
+      { agents: devs, leadless: true, maxHops: 2 },
+    );
+  });
+
+  test("the human's next line resets the ceiling, so the room dispatches again", async () => {
+    await harness(
+      async ({ loop, pi }) => {
+        debate(pi);
+        const first = await loop.submit("@dev1 decide");
+        expect(first.ceiling).toBeDefined();
+
+        pi.script("dev1", [{ lastText: "got it" }]);
+        const second = await loop.submit("@dev1 one more time");
+
+        // Without the reset the second chain would stop before its first dispatch.
+        expect(second.ceiling).toBeUndefined();
+        expect(second.hopCount).toBe(1);
+      },
+      { agents: devs, leadless: true, maxHops: 2, unattendedTurns: 2 },
+    );
+  });
+
+  test("a line that arrives through interject resets it, so the ceiling does not fire on the next wave", async () => {
+    await harness(
+      async ({ loop, pi }) => {
+        // The ceiling is 2; the first turn runs, and the human speaks while dev2's turn is in flight.
+        pi.script("dev1", [{ lastText: "@dev2 look" }]);
+        pi.script("dev2", [{ lastText: "@dev1 more", hold: true }]);
+
+        const chain = loop.submit("@dev1 decide");
+        await waitUntil(() => pi.calls.filter((c) => c.op === "prompt").length >= 2, 2000);
+        expect(await loop.interject("keep going, I am here")).toBe(true);
+        pi.release("dev2", "@dev1 more");
+
+        const result = await chain;
+
+        // Two turns ran, then the line reset the count, so the wave after it dispatched instead of
+        // stopping: the ceiling is asserted through the dispatch, not through a counter.
+        expect(result.ceiling).toBeUndefined();
+        expect(pi.calls.filter((c) => c.op === "prompt").length).toBeGreaterThan(2);
+      },
+      { agents: devs, leadless: true, interject: true, maxHops: 9, unattendedTurns: 2 },
+    );
+  });
+
+  test("a pane line resets it too, because it reaches submit with its target pinned", async () => {
+    await harness(
+      async ({ loop, pi }) => {
+        debate(pi);
+        const first = await loop.submit("@dev1 decide");
+        expect(first.ceiling).toBeDefined();
+
+        pi.script("dev1", [{ lastText: "pane line handled" }]);
+        const viaPane = await loop.submit("@dev1 look at this", "user", ["dev1"]);
+
+        expect(viaPane.ceiling).toBeUndefined();
+        expect(viaPane.hopCount).toBe(1);
+      },
+      { agents: devs, leadless: true, maxHops: 2, unattendedTurns: 2 },
+    );
   });
 });

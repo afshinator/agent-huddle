@@ -145,6 +145,8 @@ export interface SubmitResult {
   chainId: string;
   status: ChainOutcome;
   hopCount: number;
+  /** Set when the unattended ceiling stopped this chain (#101), so the room can print the round's line. */
+  ceiling?: { turns: number; lastSpeakerId: string | null };
 }
 
 export interface TurnLoopDeps {
@@ -194,6 +196,10 @@ export class TurnLoop {
   private pendingInput: PendingTurn[] = [];
   /** The chain a line joins when it is interjected, or null when the room is idle. */
   private currentChain: ChainState | null = null;
+  /** Dispatched turns since the human last spoke (#101). Reset where a supervisor message is written. */
+  private unattendedTurns = 0;
+  /** Set once the ceiling has stopped a chain, so `finish` can report it (#101). */
+  private ceilingHit: { turns: number } | null = null;
   private readonly now: () => string;
   private readonly newId: () => string;
   private readonly handleById: Map<string, string>;
@@ -356,6 +362,7 @@ export class TurnLoop {
   ): Promise<SubmitResult> {
     // A line typed while this runs joins it (#100), so the chain is reachable from `interject`.
     this.currentChain = chain;
+    this.ceilingHit = null;
     try {
       return await this.runChainBody(chain, text, kind, pinnedTargets);
     } finally {
@@ -417,6 +424,13 @@ export class TurnLoop {
       if (this.pendingInput.length > 0) {
         pending.push(...this.pendingInput);
         this.pendingInput = [];
+      }
+      // The ceiling is checked before the hop cap (#101). Both refuse here, and the ceiling is the
+      // brake that names what the human cares about; it also buys no concluding turn, where `wrapUp`
+      // does.
+      const ceiling = this.cfg.config.unattended_turns;
+      if (ceiling !== undefined && this.unattendedTurns >= ceiling) {
+        return this.ceilingReached(chain, ceiling);
       }
       if (chain.hopCount >= this.cfg.config.max_hops) {
         return this.wrapUp(chain);
@@ -707,6 +721,7 @@ export class TurnLoop {
     // back to its default, and the marker the coordinator writes for this turn is free to print (#86).
     this.trace.begin(agentId);
     this.onDispatch?.(agentId);
+    if (countHop) this.unattendedTurns += 1;
     // Anything typed into the room while this turn runs is steered into it (#100), so a line knows
     // which agents are mid-turn rather than guessing from the chain.
     this.active.add(agentId);
@@ -824,7 +839,32 @@ export class TurnLoop {
   private async finish(chain: ChainState, status: ChainOutcome): Promise<SubmitResult> {
     if (status === "halted") chain.status = "halted";
     await this.notifyChainState(status === "halted" ? chain : null);
-    return { chainId: chain.chainId, status, hopCount: chain.hopCount };
+    const last = [...chain.dispatchedAgentIds].pop();
+    return {
+      chainId: chain.chainId,
+      status,
+      hopCount: chain.hopCount,
+      ...(this.ceilingHit ? { ceiling: { turns: this.ceilingHit.turns, lastSpeakerId: last ?? null } } : {}),
+    };
+  }
+
+  /**
+   * The unattended ceiling stopped the room (#101).
+   *
+   * One notice, nothing dispatched, and the chain closes as completed because nothing was asked of the
+   * agents: the room waits for the human, which is not a halt and not a wrap-up.
+   */
+  private async ceilingReached(chain: ChainState, ceiling: number): Promise<SubmitResult> {
+    const turns = this.unattendedTurns;
+    this.ceilingHit = { turns };
+    await this.append(
+      chain,
+      "notice",
+      "room",
+      `${turns} turns since you last spoke (unattended_turns=${ceiling}) — waiting for you`,
+      chain.hopCount,
+    );
+    return this.finish(chain, "completed");
   }
 
   private async notifyChainState(state: ChainState | null): Promise<void> {
@@ -838,6 +878,10 @@ export class TurnLoop {
     text: string,
     hop: number,
   ): Promise<void> {
+    // #101: the ceiling is "turns since the human last spoke", so the reset belongs where every
+    // supervisor message is written rather than in `submit` — a line can arrive through `interject`
+    // without ever starting a chain.
+    if (kind === "user" && from === "supervisor") this.unattendedTurns = 0;
     const leadId = leadIdOrNull(this.cfg.config);
     const msg: RoomMessage = {
       id: this.newId(),

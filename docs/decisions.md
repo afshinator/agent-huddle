@@ -1191,6 +1191,15 @@ must raise it, and a productive bounce stops and waits. The count is per room, n
 agents spends it faster. A room at the ceiling is silent rather than finished, which reads as idle to a human
 who did not read the notice.
 
+**Amendment (#101, this commit).** The mechanism exists, and building it settled three things. The counter is
+a declared field on the turn loop, reset in `append` for a supervisor message rather than in `submit`, because
+a line can arrive through `interject` without ever starting a chain — and a boot task must not reset it, since
+its author is the room. The ceiling is checked before the hop cap at the same refusal point, so the two cannot
+both report. And the notice's phrase (`turns since you last spoke`) is part of the contract: a case has to be
+able to say the ceiling was reached, and a room's other notices are free prose. What the decision did not
+settle and the ticket had to: the round line that names the last speaker and the turn count is printed by the
+coordinator, which is where the spend figures already live, so the line and the cost read as one event.
+
 ## D50 — A debate ends on a reply that addresses nobody, and that is a prompt rule
 
 **Context.** Termination here is mechanical: a reply that mentions no agent ends the chain, which is what makes
@@ -1213,6 +1222,12 @@ close every bounce by hand (that is the prompting the room exists to remove).
 agents' own claim: the room knows only that the last reply addressed nobody, so a fluent wrong conclusion passes
 as a finished one. That is acceptable only because the human is watching live and can type that it is not
 decided — an unattended room has no brake but D49's count, which counts turns rather than judging them.
+
+**Amendment (#101, this commit).** The print is built: when a round ends at the ceiling, the coordinator prints
+one line naming the last speaker and the turns it took, immediately before the spend block, so a debate that
+stopped early is a fact in the transcript rather than something a reader infers. The rule itself — every reply
+addressing the other agent until the decision is reached — is still prompt text, and lands with the template
+that carries it (#102), because it belongs to a room's brief and not to the loop.
 
 ## D51 — New behaviour is opt-in, and the compatibility surface is checked rather than promised
 
