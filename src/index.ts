@@ -69,20 +69,21 @@ async function main(): Promise<void> {
   // chain (#100), and awaiting each submit holds the next line back until the chain it was typed into
   // has already ended — which is the behaviour the queue notice describes.
   let queued: Promise<unknown> = Promise.resolve();
-  let closing = false;
+  // Held so the close can be awaited before `shutdown` runs: `closeRoom` prints the spend block, and a
+  // stop that overtook it would read stats from children that are already gone.
+  let closePromise: Promise<void> | null = null;
   const failed = (e: unknown): void => {
     process.stderr.write(`${e instanceof Error ? e.message : String(e)}\n`);
   };
   rl.on("line", (line) => {
     const text = line.trim();
-    if (text === "" || closing) return;
+    if (text === "" || closePromise !== null) return;
     // The human's `DONE` ends a room with no lead (#99). `closeRoom` waits for the wave in flight, so a
     // `DONE` typed mid-turn closes after that turn's reply is recorded. A room with a lead never reaches
     // this branch, because there `DONE` belongs to the agent (§6.5).
     if (coordinator.isDoneCommand(text)) {
-      closing = true;
       rl.close();
-      void coordinator.closeRoom().catch(failed);
+      closePromise = coordinator.closeRoom().catch(failed);
       return;
     }
     // A room that asks for it lets the line join the wave it was typed during (#100), uncounted.
@@ -98,6 +99,7 @@ async function main(): Promise<void> {
     rl.on("close", () => resolve());
   });
   await queued;
+  if (closePromise !== null) await closePromise;
   await shutdown();
 }
 
