@@ -274,11 +274,12 @@ export function multiset(value: string): string[] {
 /**
  * Paths that record one day's measurement: history, not a claim about now.
  *
- * `runs/` is here beside `retro|research`: a run note quotes what a run printed,
- * dated in the filename, so re-deriving it would destroy the record — the same
- * reason finance-hub exempts `retro|research`.
+ * Anchored at the start OR after a slash, because the CLI is given a bare relative path
+ * (`research/x.md`) far more often than an absolute one, and a rule that only matched
+ * `/research/` silently exempted nothing when invoked that way.
  */
-const DATED = /\/(?:retro|research|runs|rca)\/|_(?:analysis|research|assessment|summary|retrospective|POSTMORTEM)\b|\/\d{4}-\d{2}-\d{2}/i;
+const DATED =
+	/(?:^|\/)(?:retro|research|runs|rca)\/|_(?:analysis|research|assessment|summary|retrospective|POSTMORTEM)\b|(?:^|\/)\d{4}-\d{2}-\d{2}/i;
 export { DATED };
 
 /**
@@ -287,7 +288,8 @@ export { DATED };
  * its run notes directly in `docs/` with no dated filename, and re-deriving one would
  * rewrite history — the same reason a `retro/` path is exempt.
  */
-const HEADER_DATE = /^\*\*[^*]*\b(?:Date|Revision date|Observed|Measured)[^*]*\*\*:?\s*`?\d{4}-\d{2}-\d{2}/im;
+const HEADER_DATE =
+	/^\*\*[^*]*\b(?:Date|Revision date|Observed|Measured|Provenance|Generated|Run)\b[^*]*\*\*:?[^\n]{0,40}?\d{4}-\d{2}-\d{2}/im;
 
 /** True when a document is a dated record, by path or by its own header. */
 export function isDatedRecord(file: string, text: string): boolean {
