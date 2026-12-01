@@ -124,7 +124,10 @@ export function planLaunch(launch: Launch, facts: LaunchFacts | null): Step[] {
   }
   // A refused worktree removed nothing and said why; the launch ends where it stands.
   if (facts.worktreeAction === "refuse") return [];
-  if (facts.claimsStatus === 0) {
+  // A launch with no ticket runs no preflight, so there is no verdict to read: `claimsStatus` is unset on that
+  // path. Reading the absence as a refusal killed every `--template` launch without `--issue` at the worktree
+  // step, reporting a claim-check that had never been run (#102).
+  if (launch.flags.issue === null || facts.claimsStatus === 0) {
     return [
       ...(launch.flags.warm ? [{ kind: "warm" } as Step] : []),
       { kind: "summary" },
