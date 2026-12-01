@@ -467,7 +467,10 @@ pi --mode rpc \
 ### 7.2 RPC protocol usage
 
 - **Framing:** strict JSONL. Write one JSON object + `\n` to stdin; read stdout as a UTF-8 byte stream, split only on `\n` (never Node `readline`, which also splits on U+2028/U+2029).
-- **Dispatch:** `{"id":"<unique>","type":"prompt","message":"<composed>","streamingBehavior":"followUp"}` when the agent may still be streaming; `"followUp"` queues until settled. Use unique ids and correlate responses by `id`, not order. The composed `message` is the room message text **verbatim** (no wrapper); the agent's persistent session and social-contract prompt supply the rest.
+- **Dispatch:** `{"id":"<unique>","type":"prompt","message":"<composed>","streamingBehavior":"followUp"}` when the agent may still be streaming; `"followUp"` queues until settled. Use unique ids and correlate responses by `id`, not order. The composed `message` is the room message text **verbatim** (no wrapper) in a room that states a
+`lead`; a room with no lead prefixes it with its speaker — `lead (12:04:31): …` for the human, `dev1
+(12:04:31): …` for a peer, composed by `roomLabel` (§6.2c, #97). The agent's persistent session and
+social-contract prompt supply the rest.
 - **Wait for completion:** `prompt` success only means accepted. Wait for the `agent_settled` event (with `aborted` flag) before counting the hop as done. `agent_end` is not sufficient (retry/compaction/steering can follow).
 - **Read final text:** on `agent_settled`, call `get_last_assistant_text` (or accumulate `message_update`/`text_delta` deltas) to get the turn's text for `messages.jsonl`.
 - **Context push:** `{"type":"bash","command":"echo '<escaped message>'","excludeFromContext":false}` (§6.6).

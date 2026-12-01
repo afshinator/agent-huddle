@@ -1,8 +1,10 @@
 import { test, expect, describe } from "bun:test";
+import { readFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { TurnLoop, wrapUpPrompt, CONCLUDE_PROMPT, NUDGE_PROMPT, hasDoneSignal, hasAck } from "../src/turn-loop";
+import { TurnLoop, wrapUpPrompt, CONCLUDE_PROMPT, NUDGE_PROMPT, hasDoneSignal, hasAck, mergeReplies, roomLabel } from "../src/turn-loop";
+import { stampOf } from "../src/stamp";
 import { RoomStore } from "../src/store";
 import type { Telemetry } from "../src/telemetry";
 import { RecordingTelemetry } from "./recording-telemetry";
@@ -1223,13 +1225,94 @@ describe("a room with no lead (#98)", () => {
         const prompts = pi.calls
           .filter((c) => c.op === "prompt")
           .map((c) => `${c.agentId}:${(c.payload as { message: string }).message}`);
-        expect(prompts).toEqual([`dev1:@dev1 start`, `dev1:${CONCLUDE_PROMPT}`]);
+        // The first turn is a room message, so this room labels it (#97); the concluding turn is the
+        // room's own prompt and carries no speaker. The assertion moved from `@dev1 start` because
+        // #98 wrote it before a label existed, not because the hop cap changed.
+        expect(prompts).toHaveLength(2);
+        expect(prompts[0]).toMatch(/^dev1:lead \(\d\d:\d\d:\d\d\): @dev1 start$/);
+        expect(prompts[1]).toBe(`dev1:${CONCLUDE_PROMPT}`);
         expect(prompts.some((p) => p.includes(wrapUpPrompt(1)))).toBe(false);
         // The cap still halts, as it does with a lead: the wrap-up nudge is what a leadless room
         // spends nothing on, and waiting for the human is the halt's whole purpose (D6, #98).
         expect(result.status).toBe("halted");
       },
       { agents: devs, maxHops: 1, leadless: true },
+    );
+  });
+});
+
+describe("a dispatched message says who said it (#97)", () => {
+  const at = "2026-01-01T09:05:07.000Z";
+  const devs = [dev1, dev2];
+
+  test("the label and a merged reply go through one formatter, so a second shape cannot exist", () => {
+    const merged = mergeReplies(
+      [{ agentId: "dev1", text: "part A done", from: "dev1", ackRequired: false, at }],
+      (id) => (id === "dev1" ? "@dev1" : id),
+    );
+    // The outputs agree...
+    expect(merged).toBe(`${roomLabel("@dev1", stampOf(at))} part A done`);
+
+    // ...but agreeing outputs are not the claim: an implementer who writes the same template twice
+    // also passes that line, which was measured by inlining the string in `mergeReplies` and watching
+    // this case stay green. The claim is one owner, so it is asserted structurally: both producers
+    // call the formatter, and neither builds the prefix itself.
+    const source = readFileSync(join(import.meta.dir, "..", "src", "turn-loop.ts"), "utf8");
+    const bodyOf = (name: string): string => new RegExp(`export function ${name}[\\s\\S]*?\\n}`).exec(source)?.[0] ?? "";
+    for (const producer of ["mergeReplies", "dispatchLabel"]) {
+      const body = bodyOf(producer);
+      expect(body).not.toBe("");
+      expect(body).toContain("roomLabel(");
+      // A second `(HH:MM:SS):` template inside a producer is the drift this removes.
+      expect(body).not.toMatch(/\$\{[^}]*\} \(\$\{[^}]*\}\):/);
+    }
+  });
+
+  test("a human line in a leadless room reaches the agent labelled with the speaker and the time", async () => {
+    await harness(
+      async ({ loop, pi }) => {
+        pi.script("dev1", [{ lastText: "sketching" }]);
+
+        await loop.submit("@dev1 sketch the two options");
+
+        const sent = pi.calls.find((c) => c.op === "prompt")!.payload as { message: string };
+        expect(sent.message).toMatch(/^lead \(\d\d:\d\d:\d\d\): @dev1 sketch the two options$/);
+      },
+      { agents: devs, leadless: true },
+    );
+  });
+
+  test("a room with a lead dispatches the same line verbatim", async () => {
+    await harness(async ({ loop, pi }) => {
+      pi.script("dev1", [{ lastText: "sketching" }]);
+
+      await loop.submit("@dev1 sketch the two options");
+
+      const sent = pi.calls.find((c) => c.op === "prompt")!.payload as { message: string };
+      expect(sent.message).toBe("@dev1 sketch the two options");
+    });
+  });
+
+  test("the label's own line carries no @handle, even when the text it introduces does", async () => {
+    await harness(
+      async ({ loop, pi }) => {
+        pi.script("dev1", [{ lastText: "@dev2 take it" }]);
+
+        await loop.submit("@dev1 start, then hand over");
+
+        const messages = pi.calls
+          .filter((c) => c.op === "prompt")
+          .map((c) => (c.payload as { message: string }).message);
+        // Every dispatched line is labelled in this room, so every prefix is checked: the speaker's
+        // name never carries the `@` that would dispatch them when the next agent quotes it.
+        expect(messages.length).toBeGreaterThan(0);
+        for (const message of messages) {
+          const prefix = message.split(": ")[0] ?? "";
+          expect(prefix).toMatch(/^lead|^dev[12]/);
+          expect(prefix).not.toContain("@");
+        }
+      },
+      { agents: devs, leadless: true },
     );
   });
 });
