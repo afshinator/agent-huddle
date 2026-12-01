@@ -1060,8 +1060,9 @@ notice naming who did not report, which is visible work for the supervisor where
 
 D47 to D51 define the live room: a session the human directs from the terminal, with no lead agent and no
 fixed ask. They are decided ahead of their code, against this file's rule that a decision lands with the
-mechanism it constrains; the commit that lands each one amends its entry rather than leaving this paragraph
-to explain the gap. Every one of them is opt-in — with the new keys absent the room behaves exactly as it does
+mechanism it constrains. Each landing ticket amends its own entry, and the last of them — the `roundtable`
+run, #102 — deletes this paragraph rather than leaving it behind to explain them. Every one of them is
+opt-in — with the new keys absent the room behaves exactly as it does
 today — and D51 makes that the condition of landing them.
 
 ## D47 — A human line joins the turn already in flight, and no longer resets the hop counter
@@ -1108,7 +1109,8 @@ a participant that does not exist.
 
 **Decision.** `lead` becomes optional. With a lead, every rule above is unchanged, and the field is validated as
 strictly as before when it is present — a malformed lead is still a load error, not a room that quietly lost its
-lead. Omitting the field is the whole switch. Without one: nothing is
+lead. Omitting the field is the whole switch, and a room that omits it while also setting `task:` is refused at
+load, because a boot directive addresses the lead and accepting it there would drop the ask. Without one: nothing is
 dispatched at boot, `wrapUp` and the `DONE` scan have no target and are skipped, and `DONE` typed by the human
 closes the room — after the wave in flight settles, so nothing in progress is discarded — printing the run's
 turns and spend and writing the terminal state. `ack_scope` gains `off`, because with no lead above the agents
@@ -1149,9 +1151,12 @@ ended — the transcript is the record.
 precondition. Two agents that keep naming each other run until something stops them, and the human who set them
 going may be reading the transcript rather than watching the room.
 
-**Decision.** A room counts dispatched turns since the supervisor's last message, with the default owned by one
-constant in `src/config.ts` and overridable per room. It is opt-in: a room that sets no ceiling has none, which
-is every room today. At the count the coordinator dispatches nothing, appends
+**Decision.** A room counts dispatched turns since the supervisor's last message, with the value owned by one
+constant in `src/config.ts` and set per room. It is opt-in: a room that sets no ceiling has none, which is every
+room today. The count only means something a second time while D47's interjection is on — with a human line
+still resetting the chain, the hop cap already bounds an unattended run, and the two would measure the same
+thing. At the count the coordinator dispatches nothing,
+appends
 one notice carrying the count and the spend, and leaves the room open: the agents keep their sessions, the
 transcript keeps growing, and the human's next line resets the count and the debate continues with its context
 intact. It is not a chain halt and not a wrap-up: nothing is asked of the agents and no concluding turn is
@@ -1162,8 +1167,8 @@ limit); a wall-clock ceiling (a turn may legitimately take minutes, so time meas
 reusing `max_hops` (it counts a chain, and D47 made a chain span the human's turns); and halting as `wrap_up`
 does (that buys one concluding turn per agent to say what the room already knows, with a human sitting there).
 
-**Cost.** The default is a guess about how long a useful debate lasts, so a room that needs a longer one must
-raise it, and a productive bounce stops and waits. The count is per room, not per agent, so a room with more
+**Cost.** The suggested value is a guess about how long a useful debate lasts, so a room that needs a longer one
+must raise it, and a productive bounce stops and waits. The count is per room, not per agent, so a room with more
 agents spends it faster. A room at the ceiling is silent rather than finished, which reads as idle to a human
 who did not read the notice.
 
@@ -1205,7 +1210,7 @@ enumeration, and a leadless room is the absence of `lead` rather than a mode fla
 optional field gives a room two ways to say the same thing and leaves the loader to reconcile them. No existing
 default changes, and no existing template is edited: the live room's behaviour is a new template. The
 compatibility surface is then checked, not asserted: every shipped template's resolved configuration is compared
-against a checked-in copy, and every run snapshot in the repository replays through the loader, because those
+against a checked-in copy, and every committed snapshot pair replays through the loader, because those
 files were written by the old code and a parser that quietly accepts less than the old writer produced is the
 failure this rule exists to catch. A ticket that has to rewrite a passing test is a ticket that moved existing
 behaviour, and it says so in its own description instead of doing it quietly.
