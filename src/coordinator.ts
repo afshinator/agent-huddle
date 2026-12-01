@@ -415,6 +415,29 @@ export class Coordinator {
   }
 
   /**
+   * Whether this room closes on the human's `DONE` (#99, D48).
+   *
+   * A room that states a lead does not: there `DONE` is the lead agent's sign-off, it ends a chain and
+   * the room stays open for the next instruction. Only a room the human directs has an end to declare.
+   */
+  closesOnDone(): boolean {
+    return this.config.config.lead === undefined;
+  }
+
+  /**
+   * The human's `DONE`: print what the run cost, then let the caller stop the room.
+   *
+   * The close is queued behind the wave in flight rather than interrupting it — `submit` serialises
+   * through `submitQueue` and the CLI awaits each line, so a `DONE` typed mid-turn arrives here only
+   * after that turn's reply is in the transcript. Stopping is `shutdown`'s job, not this method's, so a
+   * close flushes telemetry and writes the terminal state on the path Ctrl-C already uses.
+   */
+  async closeRoom(): Promise<void> {
+    if (!this.closesOnDone()) return;
+    await this.printSpend();
+  }
+
+  /**
    * Whether a chain or the boot run is still running. A test that returns with work in
    * flight leaves writes for whatever runs next — the room dir is gone by then (#53).
    */

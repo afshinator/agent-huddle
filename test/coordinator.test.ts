@@ -21,10 +21,10 @@ const dev1: AgentSpec = { id: "dev1", handle: "@dev1", role: "dev" };
 
 function makeConfig(
   roomDir: string,
-  opts?: { maxHops?: number; task?: string; dev1Writable?: boolean; launchGuard?: "refuse" | "warn" | "off" },
+  opts?: { maxHops?: number; task?: string; dev1Writable?: boolean; launchGuard?: "refuse" | "warn" | "off"; leadless?: boolean },
 ): LoadedConfig {
   const agent: AgentSpec = opts?.dev1Writable === false ? { ...dev1, pane_writable: false } : dev1;
-  const allAgents = [lead, agent];
+  const allAgents = opts?.leadless === true ? [agent] : [lead, agent];
   return {
     config: {
       name: "room",
@@ -36,7 +36,7 @@ function makeConfig(
       ack_scope: "lead",
     dispatch_scope: "anyone",
       ...(opts?.launchGuard ? { launch_guard: opts.launchGuard } : {}),
-      lead,
+      ...(opts?.leadless === true ? {} : { lead }),
       agents: [agent],
     },
     sourcePath: join(roomDir, "team.yaml"),
@@ -70,6 +70,7 @@ async function harness(
     turnTimeoutMs?: number;
     color?: boolean;
     debug?: (message: string) => void;
+    leadless?: boolean;
   },
   fn: (h: Harness) => Promise<void>,
 ): Promise<void> {
@@ -1409,5 +1410,71 @@ describe("A failure's severity is a table, not a spelling (#85)", () => {
       .filter(([, level]) => level === "warn")
       .map(([op]) => op);
     expect(warn).toEqual(["pane inbox read"]);
+  });
+});
+
+describe("the human's DONE closes a room with no lead (#99)", () => {
+  test("the close waits for the wave in flight, so the reply is recorded before the room stops", async () => {
+    await harness({ leadless: true }, async ({ coordinator, store, pi }) => {
+      pi.script("dev1", [{ lastText: "sketching, one moment" }]);
+
+      const submit = coordinator.submit("@dev1 sketch it");
+      const close = coordinator.closeRoom();
+      await Promise.all([submit, close]);
+
+      const { messages } = await store.readMessages();
+      expect(messages.filter((m) => m.kind === "agent").map((m) => m.text)).toEqual(["sketching, one moment"]);
+
+      // The close itself only prints; stopping is `shutdown`, which is what the CLI runs next and what
+      // Ctrl-C runs. The terminal state is asserted where it is written, not inferred from the close.
+      await coordinator.shutdown();
+      const state = await store.readState();
+      expect(state?.status).toBe("idle");
+      for (const agent of Object.values(state?.agents ?? {})) expect(agent.status).toBe("exited");
+    });
+  });
+
+  test("the close prints one spend block, with cost unknown where the provider is silent", async () => {
+    await harness({ leadless: true }, async ({ coordinator, pi, out }) => {
+      pi.script("dev1", [{ lastText: "done" }]);
+      await coordinator.submit("@dev1 go");
+      pi.setSessionStats("dev1", {
+        tokens: { input: 1, output: 2, cacheRead: 0, cacheWrite: 0, total: 3 },
+        cost: null,
+        toolCalls: 1,
+      });
+
+      const before = out.length;
+      await coordinator.closeRoom();
+      const closed = out.slice(before).join("");
+
+      expect(closed.match(/── spend ──/g) ?? []).toHaveLength(1);
+      expect(closed).toContain("cost unknown");
+    });
+  });
+
+  test("a room with a lead never closes this way: DONE there is the agent's sign-off", async () => {
+    await harness({}, async ({ coordinator, pi }) => {
+      expect(coordinator.closesOnDone()).toBe(false);
+
+      await coordinator.closeRoom();
+
+      // Nothing stopped: the agents are still running and no state was written as terminal.
+      expect(pi.calls.filter((c) => c.op === "shutdown")).toEqual([]);
+    });
+  });
+
+  test("a room with no lead stays open after an agent error, and takes the next instruction", async () => {
+    await harness({ leadless: true }, async ({ coordinator, pi }) => {
+      pi.script("dev1", [{ error: new Error("boom") }]);
+      await coordinator.submit("@dev1 go");
+
+      pi.script("dev1", [{ lastText: "works now" }]);
+      await coordinator.submit("@dev1 again");
+
+      const prompts = pi.calls.filter((c) => c.op === "prompt").map((c) => c.agentId);
+      expect(prompts).toEqual(["dev1", "dev1"]);
+      expect(pi.calls.filter((c) => c.op === "shutdown")).toEqual([]);
+    });
   });
 });

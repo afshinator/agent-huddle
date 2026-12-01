@@ -435,6 +435,8 @@ Human input always resets the chain (`hopCount = 0`, `nudgeIssued = false`, new 
 
 Automated DoD verification is **out of scope**. v1 rule: the lead declares completion by ending a reply with a line matching `/^DONE$/m` (a line whose trimmed content is exactly `DONE`). The coordinator scans the lead's final assistant text for that sentinel; on match it marks the chain complete. `DONE` is the only machine-readable signal; the `definition_of_done` prose is judged by the lead. A human can also force completion by sending `@lead` with an explicit instruction (normal routing).
 
+In a room with no lead (§6.2c) the authority moves to the human: a `DONE` line typed at the room's own terminal closes the room, after the wave it was typed during has settled (#99, D48). It prints one spend block, stops the room through the shutdown path Ctrl-C uses — so panes, telemetry and `state.json` are handled where they already were — and nothing else closes a room: not silence, not an agent error, not a dead child, not the ceiling.
+
 ### 6.6 Unmentioned-agent context sync (D8 / Q3)
 
 When a message targets only some agents, the coordinator pushes the message to every **unmentioned** agent as context **without dispatching a turn**, so they stay current while staying silent.
