@@ -1,0 +1,106 @@
+{
+  "source": "test/fixtures/run-snapshots/ticket-84/run.resolved.yaml",
+  "room": {
+    "name": "ticket-resolver1-claims",
+    "room_dir": "../../009-ticket-84",
+    "task": "Resolve ticket #84 in this repo: \"Room status is derived in six places from a vocabulary that does not map onto it\".\n\nThe ticket body follows verbatim. It is the spec: its acceptance criteria say what done means,\nand its dependencies, constraints and out-of-scope sections bind this run.\n\nRun `gh issue view 84` if you want it fresh, but do not work from a summary.\n\n## Problem\n\n`roomStatus` is a coordinator field written from six unrelated places, and the two vocabularies it\ntranslates between are not in bijection: the room has `idle | active | halted`, a chain has\n`completed | halted | cancelled`. Three chain outcomes collapse onto two room states, and each of the six\nwrite sites decides that mapping for itself.\n\nMeasured today:\n\n```\n$ rg -o 'roomStatus =' src/coordinator.ts | wc -l\n6\n$ rg -n 'roomStatus =' src/coordinator.ts\n287:    this.roomStatus = result?.status === \"halted\" ? \"ha…\n306:      this.roomStatus = \"active\";\n312:      this.roomStatus = result.status === \"halted\" ? \"ha…\n372:    if (this.roomStatus !== \"halted\") this.roomStatus = …\n412:    this.roomStatus = chain ? (chain.status === \"halted\" …\n480:      this.roomStatus = \"halted\";\n$ rg -n 'RoomStatus|ChainOutcome' src/state.ts src/turn-loop.ts\nsrc/state.ts:1:export type RoomStatus = \"idle\" | \"active\" | \"halted\";\nsrc/turn-loop.ts:93:export type ChainOutcome = \"completed\" | \"halted\" | \"cancelled\";\n```\n\n## What to build\n\nOne function from a chain outcome (and \"no chain\") to a room status, used by every site that writes the\nfield; the field itself becomes a getter over the chain it already stores, or is written only from that\nfunction. Which of the six sites is *not* a status decision — the `\"active\"` at boot, the guard at the\nfailing-inbox path — is part of the work: say what each one is for.\n\n## Scope\n\nIn: `src/coordinator.ts` (the field and its six writers), `src/state.ts` if the type changes.\n\nOut: `ChainState.status`, what a chain means, the pane or telemetry output.\n\n## Definition of done\n\n1. A test asserts the room status for each of the four inputs: no chain, `completed`, `halted`,\n   `cancelled` — with the mapping stated once, in the function's doc line.\n2. The field is written from that function only: `rg -o 'roomStatus =' src/coordinator.ts | wc -l` drops to\n   the number of sites that survive, and the report says why each survivor is not a mapping.\n3. No behaviour change: an existing test that reads a status after a halted run still passes unchanged.\n4. `bun run check` green.\n\nNo `after` record: the surviving write count is a quantity the fix decides, so a fixed expectation would\nencode today's guess rather than the goal.\n\n```claims\n[\n  { \"id\": \"r1-1-six-writers\", \"phase\": \"before\", \"kind\": \"count\", \"regex\": \"roomStatus =\", \"dir\": \"src\", \"expect\": 6 },\n  { \"id\": \"r1-2-room-vocabulary\", \"phase\": \"before\", \"kind\": \"line-is\", \"file\": \"src/state.ts\", \"line\": 1, \"text\": \"export type RoomStatus = \\\"idle\\\" | \\\"active\\\" | \\\"halted\\\";\" },\n  { \"id\": \"r1-3-chain-vocabulary\", \"phase\": \"before\", \"kind\": \"line-is\", \"file\": \"src/turn-loop.ts\", \"line\": 93, \"text\": \"export type ChainOutcome = \\\"completed\\\" | \\\"halted\\\" | \\\"cancelled\\\";\" }\n]\n```\n",
+    "definition_of_done": "1. A test asserts the room status for each of the four inputs: no chain, `completed`, `halted`,\n   `cancelled` — with the mapping stated once, in the function's doc line.\n2. The field is written from that function only: `rg -o 'roomStatus =' src/coordinator.ts | wc -l` drops to\n   the number of sites that survive, and the report says why each survivor is not a mapping.\n3. No behaviour change: an existing test that reads a status after a halted run still passes unchanged.\n4. `bun run check` green.\n\nNo `after` record: the surviving write count is a quantity the fix decides, so a fixed expectation would\nencode today's guess rather than the goal.\n\n```claims\n[\n  { \"id\": \"r1-1-six-writers\", \"phase\": \"before\", \"kind\": \"count\", \"regex\": \"roomStatus =\", \"dir\": \"src\", \"expect\": 6 },\n  { \"id\": \"r1-2-room-vocabulary\", \"phase\": \"before\", \"kind\": \"line-is\", \"file\": \"src/state.ts\", \"line\": 1, \"text\": \"export type RoomStatus = \\\"idle\\\" | \\\"active\\\" | \\\"halted\\\";\" },\n  { \"id\": \"r1-3-chain-vocabulary\", \"phase\": \"before\", \"kind\": \"line-is\", \"file\": \"src/turn-loop.ts\", \"line\": 93, \"text\": \"export type ChainOutcome = \\\"completed\\\" | \\\"halted\\\" | \\\"cancelled\\\";\" }\n]\n```\n",
+    "max_hops": 20,
+    "turn_timeout_ms": 1800000,
+    "launch_guard": "refuse",
+    "ack_scope": "lead",
+    "dispatch_scope": "lead",
+    "lead": {
+      "id": "lead",
+      "handle": "@lead",
+      "role": "Lead: settle whether the ticket is real and doable, then gate the fix on review. Never edits a file.",
+      "system_prompt_file": "test/fixtures/run-snapshots/ticket-84/prompts/lead.md",
+      "provider": "commandcode",
+      "model": "deepseek/deepseek-v4-pro",
+      "thinking": "medium",
+      "tools": [
+        "read",
+        "grep",
+        "bash"
+      ]
+    },
+    "agents": [
+      {
+        "id": "dev1",
+        "handle": "@dev1",
+        "role": "Check the ticket's claims against the code, then implement the smallest correct fix with a test.",
+        "system_prompt_file": "test/fixtures/run-snapshots/ticket-84/prompts/dev1.md",
+        "provider": "commandcode",
+        "model": "deepseek/deepseek-v4.1-flash",
+        "thinking": "high",
+        "tools": [
+          "read",
+          "grep",
+          "bash",
+          "write",
+          "edit"
+        ]
+      },
+      {
+        "id": "reviewer",
+        "handle": "@reviewer",
+        "role": "Check the ticket independently, then review the diff and run the check yourself. Never edits a file.",
+        "system_prompt_file": "test/fixtures/run-snapshots/ticket-84/prompts/reviewer.md",
+        "provider": "commandcode",
+        "model": "gpt-5.6-luna",
+        "thinking": "high",
+        "tools": [
+          "read",
+          "grep",
+          "bash"
+        ]
+      }
+    ]
+  },
+  "agents": [
+    {
+      "id": "lead",
+      "handle": "@lead",
+      "role": "Lead: settle whether the ticket is real and doable, then gate the fix on review. Never edits a file.",
+      "system_prompt_file": "test/fixtures/run-snapshots/ticket-84/prompts/lead.md",
+      "provider": "commandcode",
+      "model": "deepseek/deepseek-v4-pro",
+      "thinking": "medium",
+      "tools": [
+        "read",
+        "grep",
+        "bash"
+      ]
+    },
+    {
+      "id": "dev1",
+      "handle": "@dev1",
+      "role": "Check the ticket's claims against the code, then implement the smallest correct fix with a test.",
+      "system_prompt_file": "test/fixtures/run-snapshots/ticket-84/prompts/dev1.md",
+      "provider": "commandcode",
+      "model": "deepseek/deepseek-v4.1-flash",
+      "thinking": "high",
+      "tools": [
+        "read",
+        "grep",
+        "bash",
+        "write",
+        "edit"
+      ]
+    },
+    {
+      "id": "reviewer",
+      "handle": "@reviewer",
+      "role": "Check the ticket independently, then review the diff and run the check yourself. Never edits a file.",
+      "system_prompt_file": "test/fixtures/run-snapshots/ticket-84/prompts/reviewer.md",
+      "provider": "commandcode",
+      "model": "gpt-5.6-luna",
+      "thinking": "high",
+      "tools": [
+        "read",
+        "grep",
+        "bash"
+      ]
+    }
+  ]
+}

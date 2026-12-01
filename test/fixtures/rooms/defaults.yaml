@@ -1,0 +1,12 @@
+# A room that leans on the loader's defaults (#96)
+#
+# The four shipped templates set every room field explicitly, so a golden of them pins what the
+# loader *keeps*, not what it *substitutes*. This file omits everything optional, so its golden is
+# the only copy that fails when a default changes.
+name: defaults
+lead:
+  id: lead
+  handle: "@lead"
+  role: "Lead."
+  provider: commandcode
+  model: deepseek/deepseek-v4-pro

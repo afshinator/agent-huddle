@@ -1,0 +1,104 @@
+{
+  "source": "rooms/templates/docs-audit/template.yaml",
+  "room": {
+    "name": "docs-audit",
+    "room_dir": "rooms/docs-audit",
+    "max_hops": 6,
+    "turn_timeout_ms": 600000,
+    "launch_guard": "refuse",
+    "ack_scope": "lead",
+    "dispatch_scope": "lead",
+    "lead": {
+      "id": "lead",
+      "handle": "@lead",
+      "role": "Lead coordinator: dispatch the tally, check the row count, decide when it is done. Never author the table yourself.",
+      "system_prompt_file": "rooms/templates/docs-audit/prompts/lead.md",
+      "provider": "commandcode",
+      "model": "deepseek/deepseek-v4-pro",
+      "thinking": "medium",
+      "tools": [
+        "read",
+        "grep",
+        "bash"
+      ]
+    },
+    "agents": [
+      {
+        "id": "dev1",
+        "handle": "@dev1",
+        "role": "Tally every tracked .md file into docs/DOCS-AUDIT.md: path, lines, last change, heading, kind.",
+        "system_prompt_file": "rooms/templates/docs-audit/prompts/dev1.md",
+        "provider": "commandcode",
+        "model": "deepseek/deepseek-v4.1-flash",
+        "thinking": "high",
+        "tools": [
+          "read",
+          "grep",
+          "bash",
+          "write",
+          "edit"
+        ]
+      },
+      {
+        "id": "reviewer",
+        "handle": "@reviewer",
+        "role": "Verify the tally: row count against git ls-files, two rows sampled. Do not edit files.",
+        "system_prompt_file": "rooms/templates/docs-audit/prompts/reviewer.md",
+        "provider": "commandcode",
+        "model": "gpt-5.6-luna",
+        "thinking": "high",
+        "tools": [
+          "read",
+          "grep",
+          "bash"
+        ]
+      }
+    ]
+  },
+  "agents": [
+    {
+      "id": "lead",
+      "handle": "@lead",
+      "role": "Lead coordinator: dispatch the tally, check the row count, decide when it is done. Never author the table yourself.",
+      "system_prompt_file": "rooms/templates/docs-audit/prompts/lead.md",
+      "provider": "commandcode",
+      "model": "deepseek/deepseek-v4-pro",
+      "thinking": "medium",
+      "tools": [
+        "read",
+        "grep",
+        "bash"
+      ]
+    },
+    {
+      "id": "dev1",
+      "handle": "@dev1",
+      "role": "Tally every tracked .md file into docs/DOCS-AUDIT.md: path, lines, last change, heading, kind.",
+      "system_prompt_file": "rooms/templates/docs-audit/prompts/dev1.md",
+      "provider": "commandcode",
+      "model": "deepseek/deepseek-v4.1-flash",
+      "thinking": "high",
+      "tools": [
+        "read",
+        "grep",
+        "bash",
+        "write",
+        "edit"
+      ]
+    },
+    {
+      "id": "reviewer",
+      "handle": "@reviewer",
+      "role": "Verify the tally: row count against git ls-files, two rows sampled. Do not edit files.",
+      "system_prompt_file": "rooms/templates/docs-audit/prompts/reviewer.md",
+      "provider": "commandcode",
+      "model": "gpt-5.6-luna",
+      "thinking": "high",
+      "tools": [
+        "read",
+        "grep",
+        "bash"
+      ]
+    }
+  ]
+}
