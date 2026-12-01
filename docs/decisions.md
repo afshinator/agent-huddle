@@ -1055,3 +1055,130 @@ used to end the chain immediately. An empty specialist reply is now a halt as we
 upward like any other string; that is the ticket's scope (`the trimmed reply is empty, or every word in it is an
 agent mention`), not a side effect. And a chain that would previously have completed quietly now halts with a
 notice naming who did not report, which is visible work for the supervisor where there was none.
+
+---
+
+D47 to D50 define the live room: a session the human directs from the terminal, with no lead agent and no
+fixed ask. They are decided ahead of their code, against this file's rule that a decision lands with the
+mechanism it constrains; the commit that lands each one amends its entry rather than leaving this paragraph
+to explain the gap.
+
+## D47 — A human line joins the turn already in flight, and no longer resets the hop counter
+
+**Context.** The input path was built for ticketed runs. `Coordinator.submit` chains onto `submitQueue` and
+`src/index.ts` awaits it inside the readline loop, so a line typed while a chain runs is buffered and
+dispatched only when the whole chain settles; the queue notice exists because a pasted line once waited and
+then spoke as an instruction nobody remembered writing (T18). For a fixed ask that is correct. For a room the
+human directs, it means the room cannot be directed: a long debate is that many hops of silence from the only
+participant who can stop it.
+
+**Decision.** Supervisor input from the room's own terminal can enter the wave already running, by two paths.
+While an agent is mid-turn the text is delivered with `streamingBehavior: "steer"` — the same RPC path the idle
+nudge already uses (`settleWithNudge` in `src/turn-loop.ts`), so it lands at that agent's next tool boundary,
+costs no hop, and leaves the settle the room is waiting on intact. When a chain is running but no turn is in
+flight, `runChain` drains the supervisor queue before it builds the next wave and merges those lines into
+`pending`, which the loop already rebuilds every iteration. Pane input keeps the old path and the old notice: a
+line typed into an agent's pane addresses one agent and cannot join a wave that has already chosen its speakers.
+The hop counter stops resetting per human line; it belongs to the chain, and a chain now spans several turns of
+the conversation.
+
+**Rejected:** interjecting every input channel (a pane line is addressed to one agent, and
+`test/coordinator.test.ts` pins both the queueing and the notice that distinguishes a queued line from an
+ignored one); a plain `prompt` while a turn is in flight (it replaces that turn's settle, so the room loses the
+reply it was waiting for); aborting the in-flight turn to take the floor (an aborted turn halts the chain, and
+nothing resumes it); and keeping `hopCount = 0` per supervisor submit (with interjection, a debate plus one
+word from the human would run its hops again, indefinitely).
+
+**Cost.** `max_hops` now bounds a conversation rather than a chain, so it can no longer be estimated from the
+size of the ask; D49's counter is the one that means what a reader expects. A steered line can arrive after the
+agent has decided what to say, because the delivery point is a tool boundary and an agent inside one long
+generation sees nothing until it stops — "live" means "at the next boundary". And a second counter now exists
+alongside the hop count, which was the only one the room had.
+
+## D48 — The room can run without a lead, and only the human's `DONE` closes it
+
+**Context.** `lead` was a required field and the human's role was to watch. The lead owned every termination
+rule: it self-certified `DONE` (D2), it was the only target of a startup task, and `wrapUp` sent it the finish-up
+nudge. A room whose human decomposes the work has no agent above the others, so each of those rules pointed at
+a participant that does not exist.
+
+**Decision.** `lead` becomes optional. With a lead, every rule above is unchanged. Without one: nothing is
+dispatched at boot, `wrapUp` and the `DONE` scan have no target and are skipped, and `DONE` typed by the human
+closes the room — after the wave in flight settles, so nothing in progress is discarded — printing the run's
+turns and spend and writing the terminal state. `ack_scope` gains `off`, because with no lead above the agents
+every direct message is the human's and an acknowledgement line per assignment is noise in a conversation. An
+unaddressed message still briefs every agent and starts nobody (D6); its notice is reworded to read as a brief
+rather than as a message that addressed nobody. No idle timeout exists and none is added: the room does not end
+itself on silence, at D49's ceiling, on an agent failure, or on a crash.
+
+**The lead is a role, not an agent.** In a room without one, "the lead" in the prompts is the person at the
+terminal, and the deference rule is written as a role rather than a handle: direction comes from the lead, a
+peer's message is a hand-off or a challenge, and a round ends when the lead says the question is settled. For
+that to be actionable a dispatched message has to say who said it, since the same sentence from the boss and
+from a peer currently arrives as an identical string: the text is handed over labelled `lead (12:04:31): …` or
+`alex (12:04:31): …`, the shape `mergeReplies` already uses for a merged prompt, with no `@` in it because a
+mention in a label would dispatch the agent it names.
+
+**Rejected:** a lead agent whose only job is relaying the human (a hop and a model call to say what the human
+already typed, and it re-introduces the participant the change removes); keeping `DONE` an agent's line in a
+leadless room (an agent declaring the room finished is the self-certification D2 already restricts, now with no
+lead to restrict it); closing on stdin EOF or an idle timer (a room is a workspace, not a command — a human who
+walks away should find it as they left it); an `ack_scope: off` that also silences the peer rule (peers still
+owe each other a line when one hands work over, and that is what makes a debate readable); and expressing the
+deference rule through `dispatch_scope: lead` (it stops an agent's mention of a peer from starting anything, so
+it removes the debate rather than ordering it, while looking like the stricter setting).
+
+**Cost.** Two termination paths, both tested: the lead's `DONE` and the human's. `leadAgentId` in `src/store.ts`
+and the `@lead` resolution in `src/router.ts` become absent-able, so a leadless room has no `@lead` token at all
+and typing it is an unknown handle. `buildLeadPrompt` in `src/prompts.ts` is gated on the lead's presence, so the
+prompt layer has two shapes. The role change then forces two prose fixes that are not optional:
+`buildSocialContract` has the lead addressing an agent directly, which in a leadless room names nobody, and
+`buildDonePrompt` announces a definition of done of `(none specified)` to every agent in a room that has none.
+And the human is the only authority on completion, so a run that ends without `DONE` carries no record of why it
+ended — the transcript is the record.
+
+## D49 — An unattended bounce is capped by turns since the human last spoke
+
+**Context.** With the lead gone, the hop cap and the lead's `DONE` were the brakes, and D47 removed the second's
+precondition. Two agents that keep naming each other run until something stops them, and the human who set them
+going may be reading the transcript rather than watching the room.
+
+**Decision.** A room counts dispatched turns since the supervisor's last message, with the default owned by one
+constant in `src/config.ts` and overridable per room. At the count the coordinator dispatches nothing, appends
+one notice carrying the count and the spend, and leaves the room open: the agents keep their sessions, the
+transcript keeps growing, and the human's next line resets the count and the debate continues with its context
+intact. It is not a chain halt and not a wrap-up: nothing is asked of the agents and no concluding turn is
+bought.
+
+**Rejected:** a spend ceiling (a provider may report no cost at all, and `unknown` cannot be compared to a
+limit); a wall-clock ceiling (a turn may legitimately take minutes, so time measures the provider, not the room);
+reusing `max_hops` (it counts a chain, and D47 made a chain span the human's turns); and halting as `wrap_up`
+does (that buys one concluding turn per agent to say what the room already knows, with a human sitting there).
+
+**Cost.** The default is a guess about how long a useful debate lasts, so a room that needs a longer one must
+raise it, and a productive bounce stops and waits. The count is per room, not per agent, so a room with more
+agents spends it faster. A room at the ceiling is silent rather than finished, which reads as idle to a human
+who did not read the notice.
+
+## D50 — A debate ends on a reply that addresses nobody, and that is a prompt rule
+
+**Context.** Termination here is mechanical: a reply that mentions no agent ends the chain, which is what makes
+"the specialist answered, the work is done" work (D6). A debate produces the opposite hazard. Every reply names
+the other agent, so the room never sees a reply that addresses nobody — until one of them writes the conclusion
+and forgets a handle, which closes the debate with the decision unstated and looks like success.
+
+**Decision.** The rule is carried in the agents' prompt, not in the router: during a debate every reply addresses
+the other agent, even to disagree, and the agent that concludes states the decision plainly and addresses
+nobody. That last reply ends the bounce. Nothing verifies it beyond the mention grammar the router already owns.
+The room prints the bounce's close on the line that carries its cost, naming the last speaker and the turn
+count, so a bounce that stopped early and one that stopped right are distinguishable without the transcript.
+
+**Rejected:** a `DECISION:` sentinel of the kind `DONE` is (a second machine token for a judgement only the
+participants can make, and D2 records what self-certification already costs); parsing the conclusion for a
+verdict (nothing in the room can tell a decided question from a well-phrased one); and requiring the human to
+close every bounce by hand (that is the prompting the room exists to remove).
+
+**Cost.** A forgotten handle ends a debate that has not finished, and it looks like success. The stop is the
+agents' own claim: the room knows only that the last reply addressed nobody, so a fluent wrong conclusion passes
+as a finished one. That is acceptable only because the human is watching live and can type that it is not
+decided — an unattended room has no brake but D49's count, which counts turns rather than judging them.
