@@ -89,7 +89,7 @@ describe("prepareRun", () => {
     try {
       // The template the room actually runs: the docs-audit one, with the settings that matter.
       const withSettings = (await readFile(template, "utf8")) +
-        "task: \"\"\nturn_timeout_ms: 600000\nack_scope: anyone\ndispatch_scope: lead\n";
+        "task: \"\"\nturn_timeout_ms: 600000\nack_scope: anyone\ndispatch_scope: lead\ninterject: on\nunattended_turns: 6\n";
       await writeFile(template, withSettings, "utf8");
 
       const prepared = await prepareRun(runPath);
@@ -103,6 +103,10 @@ describe("prepareRun", () => {
       expect(replay.max_hops).toBe(original.max_hops);
       expect(replay.turn_timeout_ms).toBe(original.turn_timeout_ms);
       expect(replay.launch_guard).toBe(original.launch_guard);
+      // #100/#101: a template that set these and a snapshot that dropped them ran the room on defaults —
+      // no interjection, no ceiling — and the live run proved neither (#102).
+      expect(replay.interject).toBe(true);
+      expect(replay.unattended_turns).toBe(6);
     } finally {
       await rm(root, { recursive: true, force: true });
     }

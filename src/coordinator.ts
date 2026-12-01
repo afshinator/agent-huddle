@@ -447,12 +447,15 @@ export class Coordinator {
    * after that turn's reply is in the transcript. Stopping is `shutdown`'s job, not this method's, so a
    * close flushes telemetry and writes the terminal state on the path Ctrl-C already uses.
    */
-  async closeRoom(): Promise<void> {
+  async closeRoom(closingLine?: string): Promise<void> {
     if (!this.closesOnDone()) return;
     // Behind whatever is running, so a `DONE` typed mid-turn lets that turn's reply land first (#99).
     await this.submitQueue;
     await this.bootRun;
-    await this.printSpend();
+    // The line that closed the room belongs in the transcript: a record that cannot show what ended it is
+    // no evidence for the rule that says a typed `DONE` does (#102). It prints nothing of its own — the
+    // last turn's spend block is the run's last word, and a second identical block read as a duplicate.
+    if (closingLine !== undefined) await this.loop.recordClosingLine(closingLine);
   }
 
   /** Whether a typed line may join the wave already running, instead of queueing behind the chain. */

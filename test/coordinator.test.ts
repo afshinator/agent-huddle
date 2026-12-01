@@ -1453,22 +1453,31 @@ describe("the human's DONE closes a room with no lead (#99)", () => {
     });
   });
 
-  test("the close prints one spend block, with cost unknown where the provider is silent", async () => {
-    await harness({ leadless: true }, async ({ coordinator, pi, out }) => {
+  test("the close adds no second spend block and records the line that closed the room (#102)", async () => {
+    await harness({ leadless: true }, async ({ coordinator, pi, out, store }) => {
       pi.script("dev1", [{ lastText: "done" }]);
-      await coordinator.submit("@dev1 go");
+      // Before the turn, not after: the block prints when the chain finishes, so stats set afterwards
+      // produced an empty summary and no block at all.
       pi.setSessionStats("dev1", {
         tokens: { input: 1, output: 2, cacheRead: 0, cacheWrite: 0, total: 3 },
         cost: null,
         toolCalls: 1,
       });
+      await coordinator.submit("@dev1 go");
 
-      const before = out.length;
-      await coordinator.closeRoom();
-      const closed = out.slice(before).join("");
+      await coordinator.closeRoom("DONE");
 
-      expect(closed.match(/── spend ──/g) ?? []).toHaveLength(1);
-      expect(closed).toContain("cost unknown");
+      // The whole run, not the tail: the duplicated block was one from the last submit and one from the
+      // close, identical because nothing was spent in between.
+      const printed = out.join("");
+      expect(printed.match(/── spend ──/g) ?? []).toHaveLength(1);
+      expect(printed).toContain("cost unknown");
+      expect(printed).toMatch(/\[supervisor\] DONE\n/);
+
+      // And the transcript says what ended it — the log alone cannot be the evidence for that rule.
+      const { messages } = await store.readMessages();
+      expect(messages.filter((m) => m.kind === "user" && m.text === "DONE")).toHaveLength(1);
+      expect(messages[messages.length - 1]?.text).toBe("DONE");
     });
   });
 

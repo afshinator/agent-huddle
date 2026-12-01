@@ -83,7 +83,7 @@ async function main(): Promise<void> {
     // this branch, because there `DONE` belongs to the agent (§6.5).
     if (coordinator.isDoneCommand(text)) {
       rl.close();
-      closePromise = coordinator.closeRoom().catch(failed);
+      closePromise = coordinator.closeRoom(text).catch(failed);
       return;
     }
     // A room that asks for it lets the line join the wave it was typed during (#100), uncounted.

@@ -878,6 +878,26 @@ export class TurnLoop {
     text: string,
     hop: number,
   ): Promise<void> {
+    await this.writeMessage(chain.chainId, kind, from, text, hop);
+  }
+
+  /**
+   * The human's closing line, recorded without dispatching anything (#102).
+   *
+   * `DONE` starts no chain — it ends the room — so this writes the message on a chain id of its own rather
+   * than going through `submit`, which would append a `brief —` notice for a line nobody was meant to act on.
+   */
+  async recordClosingLine(text: string): Promise<void> {
+    await this.writeMessage(this.newId(), "user", "supervisor", text, 0);
+  }
+
+  private async writeMessage(
+    chainId: string,
+    kind: MessageKind,
+    from: string,
+    text: string,
+    hop: number,
+  ): Promise<void> {
     // #101: the ceiling is "turns since the human last spoke", so the reset belongs where every
     // supervisor message is written rather than in `submit` — a line can arrive through `interject`
     // without ever starting a chain.
@@ -891,7 +911,7 @@ export class TurnLoop {
       handle: this.handleById.get(from) ?? from,
       text,
       mentions: extractMentions(text, this.cfg),
-      chainId: chain.chainId,
+      chainId,
       hop,
       ...(leadId !== null && from === leadId && hasDoneSignal(text) ? { doneSignal: true } : {}),
     };
