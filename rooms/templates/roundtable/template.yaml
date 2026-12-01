@@ -1,0 +1,48 @@
+name: roundtable
+# A conversation, not a job: the human is the lead, and the room opens idle. Nothing is dispatched at
+# boot because there is no `lead` and no `task:` — D48 refuses a task in a room nobody leads.
+#
+# Everyone may start a turn: with no lead to route, a peer's mention is how a hand-off or a challenge
+# reaches the agent it is meant for (#98).
+dispatch_scope: anyone
+# No acknowledgement is owed. In a room the human runs, `Got it:` after every direct message is one more
+# line between them and the argument (#98).
+ack_scope: off
+# A line typed while the room is talking joins the wave already running (#100). Without it the human
+# waits for silence, which in a two-agent argument can be a long time and is never the moment they had
+# the thought.
+interject: on
+# Six turns since the human last spoke: three exchanges a side, which is long enough for a disagreement
+# to form and short enough that the room stops while the human is still reading (#101). The cap is the
+# slack, not the brake — twelve hops never fire here, because the ceiling reports first.
+unattended_turns: 6
+max_hops: 12
+# A turn is argument, not reading: minutes.
+turn_timeout_ms: 600000
+# A room the human types into belongs in a linked worktree, which this guard leaves alone.
+launch_guard: warn
+agents:
+  - id: advocate
+    handle: "@advocate"
+    role: "Argue the case for the decision the human named, from the record. Concede a good objection; do not concede a bad one to end the round."
+    system_prompt_file: prompts/advocate.md
+    provider: commandcode
+    model: deepseek/deepseek-v4-pro
+    thinking: high
+    tools: [read, grep, bash]
+  - id: critic
+    handle: "@critic"
+    role: "Argue against the decision the human named, from the record. Name the specific cost; a general worry is not an objection."
+    system_prompt_file: prompts/critic.md
+    provider: commandcode
+    model: gpt-5.6-luna
+    thinking: high
+    tools: [read, grep, bash]
+  - id: clerk
+    handle: "@clerk"
+    role: "Stay out of the argument and hold the record: what was decided, by whom, and what it costs. Speak only when the human calls you."
+    system_prompt_file: prompts/clerk.md
+    provider: commandcode
+    model: deepseek/deepseek-v4.1-flash
+    thinking: medium
+    tools: [read, grep, bash]

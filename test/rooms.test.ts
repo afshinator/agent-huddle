@@ -82,3 +82,29 @@ test("both verifiers are told what the database is for, so neither improvises a 
     expect(text).toMatch(/cannot check — needs the database/i);
   }
 });
+
+test("the roundtable says who the lead is and what ends a round, in every prompt (#102)", async () => {
+  const dir = join(templatesDir, "roundtable");
+  const loaded = await loadConfig(join(dir, "template.yaml"), process.cwd());
+  // A room that opens idle: no lead, no ask. Both are what make it a conversation rather than a job.
+  expect(loaded.config.lead).toBeUndefined();
+  expect(loaded.config.task).toBeUndefined();
+  expect(loaded.config.dispatch_scope).toBe("anyone");
+  expect(loaded.config.ack_scope).toBe("off");
+  expect(loaded.config.interject).toBe(true);
+  expect(loaded.config.unattended_turns).toBe(6);
+  // The ceiling is the brake, so the hop cap has to be slack or it reports instead.
+  expect(loaded.config.max_hops).toBeGreaterThan(6);
+
+  for (const role of ["advocate", "critic", "clerk"]) {
+    const text = await readFile(join(dir, "prompts", `${role}.md`), "utf8");
+    // The authority is stated once, in the prompt, because no lead block carries it in this room.
+    expect(text).toMatch(/the human is the lead/i);
+    expect(text).toMatch(/hand-off or a challenge, never an instruction/i);
+    expect(text).toMatch(/address\s+nobody/i);
+    expect(text).toMatch(/`DONE`/);
+  }
+  // The quiet third agent stays quiet because its prompt says so, not because the router filters it.
+  const clerk = await readFile(join(dir, "prompts", "clerk.md"), "utf8");
+  expect(clerk).toMatch(/stay quiet until the human calls\s+you/i);
+});

@@ -1,0 +1,102 @@
+{
+  "source": "rooms/templates/roundtable/template.yaml",
+  "room": {
+    "name": "roundtable",
+    "room_dir": "rooms/roundtable",
+    "max_hops": 12,
+    "turn_timeout_ms": 600000,
+    "launch_guard": "warn",
+    "ack_scope": "off",
+    "dispatch_scope": "anyone",
+    "interject": true,
+    "unattended_turns": 6,
+    "agents": [
+      {
+        "id": "advocate",
+        "handle": "@advocate",
+        "role": "Argue the case for the decision the human named, from the record. Concede a good objection; do not concede a bad one to end the round.",
+        "system_prompt_file": "rooms/templates/roundtable/prompts/advocate.md",
+        "provider": "commandcode",
+        "model": "deepseek/deepseek-v4-pro",
+        "thinking": "high",
+        "tools": [
+          "read",
+          "grep",
+          "bash"
+        ]
+      },
+      {
+        "id": "critic",
+        "handle": "@critic",
+        "role": "Argue against the decision the human named, from the record. Name the specific cost; a general worry is not an objection.",
+        "system_prompt_file": "rooms/templates/roundtable/prompts/critic.md",
+        "provider": "commandcode",
+        "model": "gpt-5.6-luna",
+        "thinking": "high",
+        "tools": [
+          "read",
+          "grep",
+          "bash"
+        ]
+      },
+      {
+        "id": "clerk",
+        "handle": "@clerk",
+        "role": "Stay out of the argument and hold the record: what was decided, by whom, and what it costs. Speak only when the human calls you.",
+        "system_prompt_file": "rooms/templates/roundtable/prompts/clerk.md",
+        "provider": "commandcode",
+        "model": "deepseek/deepseek-v4.1-flash",
+        "thinking": "medium",
+        "tools": [
+          "read",
+          "grep",
+          "bash"
+        ]
+      }
+    ]
+  },
+  "agents": [
+    {
+      "id": "advocate",
+      "handle": "@advocate",
+      "role": "Argue the case for the decision the human named, from the record. Concede a good objection; do not concede a bad one to end the round.",
+      "system_prompt_file": "rooms/templates/roundtable/prompts/advocate.md",
+      "provider": "commandcode",
+      "model": "deepseek/deepseek-v4-pro",
+      "thinking": "high",
+      "tools": [
+        "read",
+        "grep",
+        "bash"
+      ]
+    },
+    {
+      "id": "critic",
+      "handle": "@critic",
+      "role": "Argue against the decision the human named, from the record. Name the specific cost; a general worry is not an objection.",
+      "system_prompt_file": "rooms/templates/roundtable/prompts/critic.md",
+      "provider": "commandcode",
+      "model": "gpt-5.6-luna",
+      "thinking": "high",
+      "tools": [
+        "read",
+        "grep",
+        "bash"
+      ]
+    },
+    {
+      "id": "clerk",
+      "handle": "@clerk",
+      "role": "Stay out of the argument and hold the record: what was decided, by whom, and what it costs. Speak only when the human calls you.",
+      "system_prompt_file": "rooms/templates/roundtable/prompts/clerk.md",
+      "provider": "commandcode",
+      "model": "deepseek/deepseek-v4.1-flash",
+      "thinking": "medium",
+      "tools": [
+        "read",
+        "grep",
+        "bash"
+      ]
+    }
+  ]
+}

@@ -25,6 +25,7 @@ const GATES_TICKETS = new Set(["ticket-resolver1", "ticket-resolver1-claims"]);
 const EXEMPT: Record<string, string> = {
   "docs-audit": "an inventory of docs, no ticket claims; it already carries its own two-minute budget",
   "ticket-prep": "repairs a ticket's claims block before a resolver room starts; it writes no code and no ask",
+  roundtable: "a conversation with no lead, no ask and no gate: it decides nothing and reports nothing to a checker",
 };
 
 const CHECKERS = ["dev1.md", "reviewer.md"];
