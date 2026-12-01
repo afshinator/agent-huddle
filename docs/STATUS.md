@@ -41,6 +41,13 @@ applied where `DEFAULT_LAUNCH_GUARD` is consumed in `src/coordinator.ts` (search
 **Real agent sessions.** One `pi --mode rpc` child per agent, one persistent `--session-dir` each,
 spawned with its own system prompt, provider, model, thinking level and `--tools` allowlist.
 
+**A room may have no lead.** `lead` is optional (#98): omitted, the room has no coordinator agent, so
+nothing is dispatched at boot, no agent's prompt carries a lead block, `@lead` is an unknown handle, and
+no agent's `DONE` signs off a chain. A room that also sets `task:` is refused at load, as is one with
+neither a lead nor an agent. `ack_scope: off` is the matching switch for the human's own room: no
+acknowledgement is owed and the social contract states none. A room that states a lead takes exactly
+the path it took before this existed.
+
 **Mentions decide who acts, nothing else.** `@agent` dispatches those agents, `@all` dispatches
 everyone, `no mention activates nobody` — the message is still delivered to every agent as context, so
 information can be shared without starting work. The startup `task:` is the one exception: it targets
@@ -168,6 +175,11 @@ started.
 | A failure the harness reports reaches the room once per call: a pane `[error]` line, a room notice, an `error` record in the agent's log and one telemetry `error`; a tool end with no duration prints `never ran` | `test/coordinator.test.ts`, `test/client-parity.test.ts`, #82, D39 |
 | The warm-up's copy, install and two skip branches and its refusal, each with the row it prints, driven through a fake filesystem and clock; the lockfile names come from `lockfileFor` over the worktree's listing, so the list has one owner | `test/launch.test.ts`, #90, D40 |
 | A launch into a run directory whose room has not finished is refused before the ask is written, naming the directory and the agents that did not exit; a finished room's directory passes, and `--reuse-live` is the way past a killed one | `test/launch.test.ts`, #80, D41 |
+| A room with no lead loads and keeps its roster; one with no agents, or with a `task:`, is refused; a malformed lead is still a load error rather than a dropped field | `test/config.test.ts`, #98, D48 |
+| In a leadless room the contract names the human where the prose said the lead, no prompt carries a bar the room never set, and `ack_scope: off` states no acknowledgement rule at all | `test/prompts.test.ts`, #98, D48 |
+| `@lead` is an unknown handle in a room nobody leads, while a peer's handle still resolves | `test/router.test.ts`, #98, D48 |
+| A leadless snapshot writes no `lead` and replays to the same roster; every committed snapshot that has one still replays | `test/room-run.test.ts`, `test/run-snapshot-replay.test.ts`, #98, D48 |
+| A message that addresses nobody in a leadless room reads as `brief —`, an agent's `DONE` marks no sign-off, and the hop cap spends no wrap-up turn | `test/turn-loop.test.ts`, #98, D48 |
 
 ## Not proven
 

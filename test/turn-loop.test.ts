@@ -18,10 +18,11 @@ const reviewer: AgentSpec = { id: "reviewer", handle: "@reviewer", role: "review
 function makeConfig(
   maxHops = 12,
   agents: AgentSpec[] = [dev1, dev2, reviewer],
-  ackScope: "lead" | "anyone" = "lead",
+  ackScope: "lead" | "anyone" | "off" = "lead",
   dispatchScope: "anyone" | "lead" = "anyone",
+  leadless = false,
 ): LoadedConfig {
-  const allAgents = [lead, ...agents];
+  const roster = leadless ? agents : [lead, ...agents];
   return {
     config: {
       name: "room",
@@ -31,12 +32,12 @@ function makeConfig(
       turn_timeout_ms: 300_000,
       ack_scope: ackScope,
     dispatch_scope: dispatchScope,
-      lead,
+      ...(leadless ? {} : { lead }),
       agents,
     },
     sourcePath: "/r/team.yaml",
-    allAgents,
-    agentById: new Map(allAgents.map((a) => [a.id, a])),
+    allAgents: roster,
+    agentById: new Map(roster.map((a) => [a.id, a])),
   };
 }
 
@@ -54,8 +55,9 @@ async function harness(
     maxHops?: number;
     agents?: AgentSpec[];
     turnTimeoutMs?: number;
-    ackScope?: "lead" | "anyone";
+    ackScope?: "lead" | "anyone" | "off";
     dispatchScope?: "anyone" | "lead";
+    leadless?: boolean;
     idleNudgeMs?: number;
     nudgeCheckMs?: number;
     workNoticeMs?: number;
@@ -63,7 +65,7 @@ async function harness(
 ): Promise<void> {
   const dir = await mkdtemp(join(tmpdir(), "ah-loop-"));
   try {
-    const config = makeConfig(opts?.maxHops, opts?.agents, opts?.ackScope, opts?.dispatchScope);
+    const config = makeConfig(opts?.maxHops, opts?.agents, opts?.ackScope, opts?.dispatchScope, opts?.leadless);
     const store = new RoomStore(dir);
     const pi = new FakePiAgentClient();
     const telemetry = new RecordingTelemetry();
@@ -1158,5 +1160,76 @@ describe("hasAck", () => {
     expect(hasAck("Got it:\nworking")).toBe(false);
     expect(hasAck("Sure.\nGot it: check the footer")).toBe(false);
     expect(hasAck(null)).toBe(false);
+  });
+});
+
+describe("a room with no lead (#98)", () => {
+  const devs = [dev1, dev2];
+
+  test("a message that addresses nobody briefs the room and starts no turn", async () => {
+    await harness(
+      async ({ loop, pi, msgs }) => {
+        const result = await loop.submit("the goal is to decide whether the cache ships");
+
+        expect(result.status).toBe("completed");
+        expect(pi.calls.filter((c) => c.op === "prompt")).toEqual([]);
+        const m = await msgs();
+        expect(m[1].kind).toBe("notice");
+        expect(m[1].text).toContain("brief — nobody was addressed");
+      },
+      { agents: devs, leadless: true },
+    );
+  });
+
+  test("an agent's DONE is not a sign-off, because there is no lead to certify", async () => {
+    await harness(
+      async ({ loop, pi, store }) => {
+        pi.script("dev1", [{ lastText: "Done.\nDONE" }]);
+
+        await loop.submit("@dev1 is it decided?");
+
+        const { messages } = await store.readMessages();
+        // The line is recorded as an agent message like any other, and the room marks no sign-off:
+        // the human's own DONE is a separate path, and an agent's would be self-certification.
+        expect(messages.some((m) => m.doneSignal === true)).toBe(false);
+        expect(messages.filter((m) => m.kind === "agent").map((m) => m.from)).toEqual(["dev1"]);
+      },
+      { agents: devs, leadless: true },
+    );
+  });
+
+  test("ack_scope: off owes no acknowledgement notice", async () => {
+    await harness(
+      async ({ loop, pi, msgs }) => {
+        pi.script("dev1", [{ lastText: "two options, here they are" }]);
+
+        await loop.submit("@dev1 sketch the two options");
+
+        const m = await msgs();
+        expect(m.filter((x) => x.kind === "notice").map((x) => x.text)).toEqual([]);
+        expect(m.filter((x) => x.kind === "agent").map((x) => x.text)).toEqual(["two options, here they are"]);
+      },
+      { agents: devs, leadless: true, ackScope: "off" },
+    );
+  });
+
+  test("the hop cap spends no wrap-up turn on a lead that does not exist", async () => {
+    await harness(
+      async ({ loop, pi }) => {
+        pi.script("dev1", [{ lastText: "@dev2 take it" }, { lastText: "nothing decided yet" }]);
+
+        const result = await loop.submit("@dev1 start");
+
+        const prompts = pi.calls
+          .filter((c) => c.op === "prompt")
+          .map((c) => `${c.agentId}:${(c.payload as { message: string }).message}`);
+        expect(prompts).toEqual([`dev1:@dev1 start`, `dev1:${CONCLUDE_PROMPT}`]);
+        expect(prompts.some((p) => p.includes(wrapUpPrompt(1)))).toBe(false);
+        // The cap still halts, as it does with a lead: the wrap-up nudge is what a leadless room
+        // spends nothing on, and waiting for the human is the halt's whole purpose (D6, #98).
+        expect(result.status).toBe("halted");
+      },
+      { agents: devs, maxHops: 1, leadless: true },
+    );
   });
 });

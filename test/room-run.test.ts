@@ -182,4 +182,30 @@ describe("prepareRun", () => {
       await rm(root, { recursive: true, force: true });
     }
   });
+
+  test("a room with no lead writes no lead, and the snapshot replays to the same roster (#98)", async () => {
+    const root = await mkdtemp(join(tmpdir(), "ah-run-leadless-"));
+    try {
+      const runDir = join(root, "_run", "leadless");
+      await mkdir(runDir, { recursive: true });
+      const runPath = join(runDir, "run.yaml");
+      await writeFile(
+        runPath,
+        'name: roundtable\nagents:\n  - id: dev1\n    handle: "@dev1"\n    role: "Debate"\n',
+        "utf8",
+      );
+
+      const prepared = await prepareRun(runPath, { outDir: runDir });
+      const snapshot = await readFile(prepared.configPath, "utf8");
+      // Omitting it is the switch: a snapshot that wrote `lead: null` would be a third room shape.
+      expect(snapshot).not.toMatch(/^lead:/m);
+
+      const replayed = await loadConfig(prepared.configPath, root);
+      expect(replayed.config.lead).toBeUndefined();
+      expect(replayed.allAgents.map((a) => a.id)).toEqual(["dev1"]);
+      expect(replayed.config.name).toBe("roundtable");
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
 });

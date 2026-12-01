@@ -1145,6 +1145,17 @@ prompt layer has two shapes. The role change then forces two prose fixes that ar
 And the human is the only authority on completion, so a run that ends without `DONE` carries no record of why it
 ended — the transcript is the record.
 
+**Amendment (#98, this commit).** The mechanism exists now, so the paragraph above D47 describes it
+wrongly for this entry: D48 is code. What building it added to the decision: `leadIdOrNull` in
+`src/config.ts` is the one accessor, so every dispatch decision that read `config.lead.id` reads it
+instead; a room that omits `lead` **and** sets `task:` is refused at load, and a room with neither a
+lead nor an agent is refused, because both would be accepted and then do nothing; `ack_scope: off`
+removes the acknowledgement from the social contract as well as from the turn loop, since a contract
+that states a rule the room does not enforce is worse than silence; the notice for a message that
+addresses nobody reads as `brief —` in a leadless room, and is unchanged where a lead exists; and
+`leadAgentId` in `src/store.ts` is `string | null`. The `readonly` half of the cost is now measured:
+`isDone` needs no separate null guard, because comparing an agent's id to a null lead already answers.
+
 ## D49 — An unattended bounce is capped by turns since the human last spoke
 
 **Context.** With the lead gone, the hop cap and the lead's `DONE` were the brakes, and D47 removed the second's

@@ -27,7 +27,7 @@ export interface RoomState {
   configPath: string;
   startedAt: string;
   status: RoomStatus;
-  leadAgentId: string;
+  leadAgentId: string | null;   // #98: null for a room the human directs
   chain: ChainState | null;
   agents: Record<string, AgentRuntime>;
   lastMessageId: string | null;

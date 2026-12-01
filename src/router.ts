@@ -1,4 +1,4 @@
-import type { LoadedConfig } from "./config";
+import { leadIdOrNull, type LoadedConfig } from "./config";
 
 /** Handle grammar: `@` plus word characters. Config validation uses it too. */
 const HANDLE_CHARS = "[A-Za-z0-9_-]+";
@@ -55,7 +55,7 @@ export function resolveMentions(text: string, config: LoadedConfig): MentionReso
   const handleToId = new Map<string, string>();
   for (const a of config.allAgents) handleToId.set(a.handle, a.id);
 
-  const leadId = config.config.lead.id;
+  const leadId = leadIdOrNull(config.config);
   const allIds = config.allAgents.map((a) => a.id);
 
   const targets: string[] = [];
@@ -81,8 +81,12 @@ export function resolveMentions(text: string, config: LoadedConfig): MentionReso
       continue;
     }
     if (token === LEAD_TOKEN) {
-      add(leadId);
-      continue;
+      // #98: a room with no lead has no `@lead` to resolve, so the token falls through to the unknown
+      // handle notice like any other name nobody carries.
+      if (leadId !== null) {
+        add(leadId);
+        continue;
+      }
     }
     const id = handleToId.get(token);
     if (id !== undefined) add(id);
