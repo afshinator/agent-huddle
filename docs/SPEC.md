@@ -570,7 +570,8 @@ no event in it, ending in `settle timeout`, is the only real stall, and it is th
 survives.
 
 When a chain finishes the room prints what it cost, per agent, and writes the same numbers to
-`summary.json`:
+`summary.json`. A line that dispatched no turn — nobody addressed, so nobody acted — prints no block:
+the numbers would all be zero, which reports a spend that did not happen (#102):
 
 ```
 ── spend ──

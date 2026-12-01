@@ -386,6 +386,20 @@ describe("What one turn cost (§T12)", () => {
 });
 
 describe("The run's cost summary (§76)", () => {
+  test("a line that dispatches nobody prints its own line and no spend block (#102)", async () => {
+    await harness({ leadless: true, color: false }, async ({ coordinator, pi, out }) => {
+      pi.script("dev1", [{ lastText: "unused" }]);
+
+      await coordinator.submit("ping");
+
+      const printed = out.join("");
+      // One record of what the human said, terminated: the echo used to glue the notice to it.
+      expect(printed).toMatch(/\[supervisor\] ping\n/);
+      expect(printed).toMatch(/\[room\] · brief — nobody was addressed/);
+      // Nothing was bought, so there is no spend to report.
+      expect(printed).not.toContain("── spend ──");
+    });
+  });
   test("each agent's tokens and cost are printed once the chain is done", async () => {
     await harness({ task: "do the work", color: false }, async ({ coordinator, pi, out, dir }) => {
       pi.script("lead", [{ lastText: "Got it: start\nDONE" }]);

@@ -400,7 +400,9 @@ export class Coordinator {
 
       const result = await this.loop.submit(text, "user", targets);
       if (result.ceiling !== undefined) await this.printRoundClose(result.ceiling);
-      await this.printSpend();
+      // Nothing dispatched means nothing was bought: a block of zero rows after a line nobody acted on is
+      // noise, and it printed after every message in a room where the human leads (#102).
+      if (result.hopCount > 0) await this.printSpend();
       // No status write here: the chain's last notify already set it from the same outcome.
       for (const agent of Object.values(this.roomState?.agents ?? {})) {
         if (agent.status === "busy") agent.status = "idle";
@@ -884,7 +886,9 @@ export class Coordinator {
       return;
     }
     // The time the line was said: with three agents talking, order has to be readable, not inferred (T17).
-    this.stdout.write(roomLine(msg.handle, stampNow(), this.style(msg.text), (h) => this.colourFor(h)));
+    // The newline is part of the line: without it this one glued itself to whatever the room said next, so a
+    // human's own message read as a run-on with the notice that answered it (#102).
+    this.stdout.write(roomLine(msg.handle, stampNow(), `${this.style(msg.text)}\n`, (h) => this.colourFor(h)));
   }
 
   /** The room's brief: a framed block, so it reads as background rather than a command. */
