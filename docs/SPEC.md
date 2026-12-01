@@ -447,6 +447,21 @@ The seam hides this mechanism, so the Q3 pivot (lazy catch-up) is a one-implemen
 
 ---
 
+### 6.6b The unattended ceiling (#101)
+
+A room may set `unattended_turns`. The room counts dispatched turns since the human's last message —
+reset wherever a supervisor message is written, which includes a line that arrives through `interject`
+and a pane line, and not a boot task, whose author is the room. At the count the room dispatches
+nothing, records one notice carrying the count and the phrase **turns since you last spoke**, prints
+one round line naming the last speaker and the turns it took, and stays open: nothing is asked of the
+agents, no concluding turn is bought, and the human's next line resets the count and the conversation
+continues with its context intact.
+
+The ceiling is checked **before** the hop cap, at the same place both refuse a dispatch. Both can be due
+on one dispatch; the ceiling is the one that reports, because it is the brake that names what the human
+cares about, while a wrap-up buys a concluding turn. A room that sets no ceiling has none, which is
+every room that predates the key.
+
 ## 7. `pi` session lifecycle (Q1 / D7)
 
 ### 7.1 Spawn command per agent

@@ -399,6 +399,7 @@ export class Coordinator {
       await this.persistState();
 
       const result = await this.loop.submit(text, "user", targets);
+      if (result.ceiling !== undefined) await this.printRoundClose(result.ceiling);
       await this.printSpend();
       // No status write here: the chain's last notify already set it from the same outcome.
       for (const agent of Object.values(this.roomState?.agents ?? {})) {
@@ -772,6 +773,18 @@ export class Coordinator {
       "stats",
       JSON.stringify({ tokens: stats.tokens.total - prev.tokens, cost, toolCalls: stats.toolCalls }),
     );
+  }
+
+  /**
+   * One line naming who spoke last and how many turns ran, so a debate that stopped early is a fact
+   * rather than an inference (#101, D50).
+   */
+  private async printRoundClose(ceiling: { turns: number; lastSpeakerId: string | null }): Promise<void> {
+    const who =
+      ceiling.lastSpeakerId === null
+        ? "nobody"
+        : this.config.agentById.get(ceiling.lastSpeakerId)?.handle ?? ceiling.lastSpeakerId;
+    this.printLine(`· round closed after ${ceiling.turns} turns · last word ${who}`);
   }
 
   private async printSpend(): Promise<void> {
