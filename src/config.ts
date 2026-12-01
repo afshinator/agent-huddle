@@ -53,6 +53,7 @@ export interface RoomConfig {
   launch_guard?: "refuse" | "warn" | "off";  // default DEFAULT_LAUNCH_GUARD: git-root boot guard (#38)
   ack_scope: "lead" | "anyone" | "off";  // default DEFAULT_ACK_SCOPE: whose direct mention needs `Got it:` (#60, #98)
   dispatch_scope: "anyone" | "lead"; // default DEFAULT_DISPATCH_SCOPE: whose mention may start a turn (#68)
+  interject?: boolean;           // #100: may a human line join the wave already running? absent = no
   lead?: AgentSpec;              // #98: a room the human directs has no lead agent
   agents: AgentSpec[];
 }
@@ -80,7 +81,7 @@ const THINKING_LEVELS = new Set<string>([
 
 const ROOM_KEYS = new Set<string>([
   "name", "room_dir", "task", "definition_of_done", "max_hops", "turn_timeout_ms",
-  "launch_guard", "ack_scope", "dispatch_scope", "lead", "agents",
+  "launch_guard", "ack_scope", "dispatch_scope", "interject", "lead", "agents",
 ]);
 
 /** A run file names a template and carries only what is specific to that run. */
@@ -355,6 +356,14 @@ export async function loadConfig(yamlPath: string, cwd = process.cwd()): Promise
     fail(`config.launch_guard must be one of ${[...LAUNCH_GUARDS].join(", ")}`);
   }
 
+  // #100: `on` and `off` are accepted because that is how a YAML 1.2 reader keeps them — a bare `on`
+  // parses as the string, not as a boolean — and a template that is read as `false` for a reason its
+  // author cannot see is the failure this avoids. Anything else is refused rather than coerced.
+  const interjectRaw = obj.interject ?? false;
+  const interject =
+    interjectRaw === true || interjectRaw === "on" ? true : interjectRaw === false || interjectRaw === "off" ? false : null;
+  if (interject === null) fail("config.interject must be a boolean, or `on`/`off`");
+
   const dispatchScopeRaw = obj.dispatch_scope ?? DEFAULT_DISPATCH_SCOPE;
   if (typeof dispatchScopeRaw !== "string" || !DISPATCH_SCOPES.has(dispatchScopeRaw)) {
     fail(`config.dispatch_scope must be one of ${[...DISPATCH_SCOPES].join(", ")}`);
@@ -429,6 +438,9 @@ export async function loadConfig(yamlPath: string, cwd = process.cwd()): Promise
       ...(launchGuardRaw !== undefined ? { launch_guard: launchGuardRaw as "refuse" | "warn" | "off" } : {}),
       ack_scope: ackScopeRaw as "lead" | "anyone" | "off",
       dispatch_scope: dispatchScopeRaw as "anyone" | "lead",
+      // Written only when a room asks for it, so every existing room resolves to the same shape it did
+      // before this key existed (D51), and the golden configs stay unchanged (#100).
+      ...(interject ? { interject } : {}),
       ...(lead !== undefined ? { lead } : {}),
       agents,
     },

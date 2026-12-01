@@ -446,7 +446,25 @@ export class Coordinator {
    */
   async closeRoom(): Promise<void> {
     if (!this.closesOnDone()) return;
+    // Behind whatever is running, so a `DONE` typed mid-turn lets that turn's reply land first (#99).
+    await this.submitQueue;
+    await this.bootRun;
     await this.printSpend();
+  }
+
+  /** Whether a typed line may join the wave already running, instead of queueing behind the chain. */
+  interjectsIntoRunningChain(): boolean {
+    return this.loop.interjecting() && this.inFlight > 0;
+  }
+
+  /**
+   * A line typed while the room works (#100): hand it to the chain in flight.
+   *
+   * Separate from `submit` because an interjection starts no chain and can fail to reach the turn it was
+   * meant for; a caller that gets `false` back has nothing running and should submit normally.
+   */
+  async interject(text: string, targets?: readonly string[]): Promise<boolean> {
+    return this.loop.interject(text, targets);
   }
 
   /**

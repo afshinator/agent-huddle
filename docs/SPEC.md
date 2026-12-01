@@ -419,7 +419,7 @@ remains, and the blockers. Do not start new work.
 
 After the lead's wrap-up settles, the coordinator deterministically dispatches each agent in `chain.dispatchedAgentIds` (excluding the lead) exactly **one** concluding turn, with the prompt "Wrap up: summarize what is done, what remains, and the blockers. Do not start new work." This does **not** rely on the lead @mentioning them. If DoD is still not signalled after those concluding turns, the next dispatch attempt halts (table row 3).
 
-Human input always resets the chain (`hopCount = 0`, `nudgeIssued = false`, new `chainId`).
+Human input always resets the chain (`hopCount = 0`, `nudgeIssued = false`, new `chainId`) — except in a room that set `interject` (§6.4), where a line typed while the chain runs joins it and resets nothing (#100).
 
 ### 6.4 Human steering (D5)
 
@@ -427,7 +427,7 @@ Human input always resets the chain (`hopCount = 0`, `nudgeIssued = false`, new 
 - Human message `@all` / `@everyone` → every agent (lead + specialists).
 - Human message without `@mention` → **nobody is activated**; every agent ingests it (§6.2, v1.1).
 - Human message `@lead` → lead only.
-- Human may type in the room pane at any time; input is queued and delivered at the next settle boundary (never interrupts an in-flight turn mid-stream).
+- Human may type in the room pane at any time; by default input is queued and delivered at the next settle boundary (never interrupts an in-flight turn mid-stream). A room whose file sets `interject: on` (#100) lets the line join the wave it was typed during instead: with a turn in flight it is steered into that agent, landing at its next tool boundary, and with a chain running but no turn in flight it waits for the next wave and is dispatched with it. Neither costs a hop, because an interjection is not a turn — and with the key absent none of it exists, so a queued line and its notice are exactly what they were.
 - **Typing in an agent's pane** (v1.1, D7) posts a public room message with that agent's handle implied: text typed in `@dev1`'s pane becomes `@dev1 <text>` in `messages.jsonl`, with `from: supervisor`. It is visible to everyone and activates only that agent — there is no private channel in v1.
 - **A pane line routes by its pane, not by its words** (#40). Dispatch targets are pinned to that agent, so a handle the supervisor types into the line stays a word in the message: typing `@lead look` in `@dev1`'s pane activates dev1 and the lead ingests the text as context. `mentions[]` still records every handle the text contains, because it records the text. The unknown-handle notice still fires for `@nobody`, but not for an `@` that is part of a path or an address: a scoped package (`@testing-library/react`) and an email (`dev1@example.com`) are not mentions (9275c44).
 

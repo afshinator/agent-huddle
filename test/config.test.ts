@@ -342,4 +342,29 @@ ${LEAD}agents:
       });
     });
   });
+
+  describe("interject (#100)", () => {
+    const DEVS2 = `agents:\n  - id: dev1\n    handle: "@dev1"\n    role: "Dev"`;
+
+    test("is absent by default, so a room that does not ask for it resolves to the same shape as before", async () => {
+      await withConfig(`name: r\n${LEAD}\n${DEVS2}\n`, async (p, cwd) => {
+        expect("interject" in (await loadConfig(p, cwd)).config).toBe(false);
+      });
+    });
+
+    test("accepts `on`, because a YAML 1.2 reader keeps that word as a string", async () => {
+      await withConfig(`name: r\ninterject: on\n${LEAD}\n${DEVS2}\n`, async (p, cwd) => {
+        expect((await loadConfig(p, cwd)).config.interject).toBe(true);
+      });
+    });
+
+    test("accepts a real boolean, and refuses anything else by name", async () => {
+      await withConfig(`name: r\ninterject: true\n${LEAD}\n${DEVS2}\n`, async (p, cwd) => {
+        expect((await loadConfig(p, cwd)).config.interject).toBe(true);
+      });
+      await withConfig(`name: r\ninterject: sometimes\n${LEAD}\n${DEVS2}\n`, async (p, cwd) => {
+        await expect(loadConfig(p, cwd)).rejects.toThrow(/config\.interject/);
+      });
+    });
+  });
 });
