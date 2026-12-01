@@ -1058,10 +1058,11 @@ notice naming who did not report, which is visible work for the supervisor where
 
 ---
 
-D47 to D50 define the live room: a session the human directs from the terminal, with no lead agent and no
+D47 to D51 define the live room: a session the human directs from the terminal, with no lead agent and no
 fixed ask. They are decided ahead of their code, against this file's rule that a decision lands with the
 mechanism it constrains; the commit that lands each one amends its entry rather than leaving this paragraph
-to explain the gap.
+to explain the gap. Every one of them is opt-in — with the new keys absent the room behaves exactly as it does
+today — and D51 makes that the condition of landing them.
 
 ## D47 — A human line joins the turn already in flight, and no longer resets the hop counter
 
@@ -1080,14 +1081,17 @@ flight, `runChain` drains the supervisor queue before it builds the next wave an
 `pending`, which the loop already rebuilds every iteration. Pane input keeps the old path and the old notice: a
 line typed into an agent's pane addresses one agent and cannot join a wave that has already chosen its speakers.
 The hop counter stops resetting per human line; it belongs to the chain, and a chain now spans several turns of
-the conversation.
+the conversation. The whole path is opt-in: `interject: on` in a room's file, and a room without that key keeps
+the queue it has always had, hop reset included.
 
 **Rejected:** interjecting every input channel (a pane line is addressed to one agent, and
 `test/coordinator.test.ts` pins both the queueing and the notice that distinguishes a queued line from an
 ignored one); a plain `prompt` while a turn is in flight (it replaces that turn's settle, so the room loses the
 reply it was waiting for); aborting the in-flight turn to take the floor (an aborted turn halts the chain, and
-nothing resumes it); and keeping `hopCount = 0` per supervisor submit (with interjection, a debate plus one
-word from the human would run its hops again, indefinitely).
+nothing resumes it); making interjection unconditional (a ticketed room's typed lines would change behaviour for
+a room that never asked for it, which is the compatibility D51 forbids); and keeping `hopCount = 0` per
+supervisor submit (with interjection, a debate plus one word from the human would run its hops again,
+indefinitely).
 
 **Cost.** `max_hops` now bounds a conversation rather than a chain, so it can no longer be estimated from the
 size of the ask; D49's counter is the one that means what a reader expects. A steered line can arrive after the
@@ -1102,7 +1106,9 @@ rule: it self-certified `DONE` (D2), it was the only target of a startup task, a
 nudge. A room whose human decomposes the work has no agent above the others, so each of those rules pointed at
 a participant that does not exist.
 
-**Decision.** `lead` becomes optional. With a lead, every rule above is unchanged. Without one: nothing is
+**Decision.** `lead` becomes optional. With a lead, every rule above is unchanged, and the field is validated as
+strictly as before when it is present — a malformed lead is still a load error, not a room that quietly lost its
+lead. Omitting the field is the whole switch. Without one: nothing is
 dispatched at boot, `wrapUp` and the `DONE` scan have no target and are skipped, and `DONE` typed by the human
 closes the room — after the wave in flight settles, so nothing in progress is discarded — printing the run's
 turns and spend and writing the terminal state. `ack_scope` gains `off`, because with no lead above the agents
@@ -1144,7 +1150,8 @@ precondition. Two agents that keep naming each other run until something stops t
 going may be reading the transcript rather than watching the room.
 
 **Decision.** A room counts dispatched turns since the supervisor's last message, with the default owned by one
-constant in `src/config.ts` and overridable per room. At the count the coordinator dispatches nothing, appends
+constant in `src/config.ts` and overridable per room. It is opt-in: a room that sets no ceiling has none, which
+is every room today. At the count the coordinator dispatches nothing, appends
 one notice carrying the count and the spend, and leaves the room open: the agents keep their sessions, the
 transcript keeps growing, and the human's next line resets the count and the debate continues with its context
 intact. It is not a chain halt and not a wrap-up: nothing is asked of the agents and no concluding turn is
@@ -1182,3 +1189,37 @@ close every bounce by hand (that is the prompting the room exists to remove).
 agents' own claim: the room knows only that the last reply addressed nobody, so a fluent wrong conclusion passes
 as a finished one. That is acceptable only because the human is watching live and can type that it is not
 decided — an unattended room has no brake but D49's count, which counts turns rather than judging them.
+
+## D51 — New behaviour is opt-in, and the compatibility surface is checked rather than promised
+
+**Context.** The live room adds four things a room does not have: interjected input (D47), a leadless room
+(D48), a human `DONE` (D48) and an unattended ceiling (D49). Each of them changes what a typed line does, who
+may end a run, or when the room stops — the parts of a room that existing collateral, existing templates and
+seven months of documented behaviour already assume. The cheap way to land them is to change the shared path
+and fix what breaks; that is also how a ticketed room silently acquires a second meaning for "the human typed
+mid-chain".
+
+**Decision.** Every new behaviour is reached by configuration and every switch defaults to the behaviour in the
+code today: `interject` and `unattended_turns` are optional keys, `ack_scope: off` is a new value of an existing
+enumeration, and a leadless room is the absence of `lead` rather than a mode flag, because a mode flag beside an
+optional field gives a room two ways to say the same thing and leaves the loader to reconcile them. No existing
+default changes, and no existing template is edited: the live room's behaviour is a new template. The
+compatibility surface is then checked, not asserted: every shipped template's resolved configuration is compared
+against a checked-in copy, and every run snapshot in the repository replays through the loader, because those
+files were written by the old code and a parser that quietly accepts less than the old writer produced is the
+failure this rule exists to catch. A ticket that has to rewrite a passing test is a ticket that moved existing
+behaviour, and it says so in its own description instead of doing it quietly.
+
+**Rejected:** a schema or version field on the room file (a second thing to keep consistent for every room, to
+buy what absence of a key already expresses); a migration pass over old templates and run snapshots (it edits
+files that are working to make a parser change safe, and the snapshots in particular are historical evidence);
+relying on the test suite alone to notice a change (the suite asserts behaviour it already knows, so an unchanged
+room whose config resolves differently can still be green); and one `mode: live` enumeration (see above).
+
+**Cost.** The configuration surface grows by optional keys rather than staying flat, so a reader of a template
+has to know what an absent key means — the entries above say so, and the alternative is a schema that documents
+nothing. Two behaviours now live behind a switch that the code path reads, so every new branch is reachable in
+tests only by constructing the room that asks for it, which is more test setup than a single-path change would
+need. And the golden copies are maintained files: they rebaseline only when a room's configuration is meant to
+change, and a rebaseline that comes with no explanation is the same defect the check exists to catch.
+
