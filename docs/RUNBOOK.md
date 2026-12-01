@@ -26,6 +26,8 @@ Exit `1` reports known copied-inventory values, source line locators, or a line 
 
 Ticket preflight runs the same check before claim-check. A prose violation stops the launch without entering the prep room; fix the ticket wording and rerun. `--no-claims` skips both ticket checks. `--check` stops before ticket preflight; a run without `--issue` has no ticket body to check. Direct GitHub edits and prose inside exempt code fences are not intercepted.
 
+- The launcher reads every blocker phrase inside `## Dependencies` as an edge, so an ordering sentence belongs in `## Approach`; re-run `./rooms/launch.sh --repo . --issue <n> --check` after editing the body, not before.
+
 ## 2.1 Start a ticket run
 
 ```sh

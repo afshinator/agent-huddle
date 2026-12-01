@@ -108,16 +108,37 @@ interface PendingTurn {
 }
 
 /**
+ * The one owner of the `handle (HH:MM:SS):` prefix (#97).
+ *
+ * Two paths produce it: a merged prompt, where several replies arrive for one agent, and a dispatch in
+ * a room with no lead, where the agent has to know whether the human or a peer is talking. Two
+ * formatters would drift the moment one of them was edited, so there is one, and the `@` is stripped
+ * here: a mention inside a label would dispatch the agent it only names.
+ */
+export function roomLabel(handle: string, stamp: string): string {
+  return `${handle.replace(/^@/, "")} (${stamp}):`;
+}
+
+/**
  * One message out of several that arrived for the same agent, each labelled with its author and time.
  *
  * Dispatching them one at a time let an agent answer the older one after the newer had landed: in run
  * 003-ticket-54 the lead said it was "waiting on the reviewer's verdict" eight seconds after it had
  * arrived, and that line bought the review a second time (T17).
  */
-function mergeReplies(items: PendingTurn[], handleOf: (id: string) => string): string {
-  // No `@` on the label: that is how the router spots an address, and an agent that echoes the label in
-  // its reply would otherwise dispatch the agent it named. `dev1 (00:57:11):` reads the same.
-  return items.map((i) => `${handleOf(i.from).replace(/^@/, "")} (${stampOf(i.at)}): ${i.text}`).join("\n\n");
+export function mergeReplies(items: PendingTurn[], handleOf: (id: string) => string): string {
+  return items.map((i) => `${roomLabel(handleOf(i.from), stampOf(i.at))} ${i.text}`).join("\n\n");
+}
+
+/**
+ * A room message on its way to an agent, prefixed with who said it (#97).
+ *
+ * Only a room with no lead uses this: with a lead the dispatched text is the room's text verbatim, and
+ * that is unchanged. `speaker` is the human as `lead`, because that is what they are in the room — the
+ * transcript already calls the human `supervisor` and the agents' handles carry their own names.
+ */
+export function dispatchLabel(text: string, speaker: { handle: string; at: string }): string {
+  return `${roomLabel(speaker.handle, stampOf(speaker.at))} ${text}`;
 }
 
 export interface SubmitResult {
@@ -327,7 +348,7 @@ export class TurnLoop {
       );
 
       const settledWave = await Promise.all(
-        wave.map((item) => this.dispatch(chain, item.agentId, item.text, true)),
+        wave.map((item) => this.dispatch(chain, item.agentId, item.text, true, { from: item.from, at: item.at })),
       );
       const replies: string[] = [];
       let finished = false;
@@ -576,7 +597,18 @@ export class TurnLoop {
     agentId: string,
     text: string,
     countHop: boolean,
+    /** Present when the text is a room message: a leadless room labels it with the speaker (#97). */
+    speaker?: { from: string; at: string },
   ): Promise<SettledResult | null> {
+    // A room with a lead dispatches the text verbatim, so the label is applied here and nowhere else:
+    // the nudge, wrap-up and conclude prompts pass no speaker and cannot acquire one.
+    const labelled =
+      speaker !== undefined && leadIdOrNull(this.cfg.config) === null
+        ? dispatchLabel(text, {
+            handle: speaker.from === "supervisor" ? "lead" : this.handleById.get(speaker.from) ?? speaker.from,
+            at: speaker.at,
+          })
+        : text;
     // A turn begins here, before anyone is told it did: every counter a previous turn left goes
     // back to its default, and the marker the coordinator writes for this turn is free to print (#86).
     this.trace.begin(agentId);
@@ -590,7 +622,7 @@ export class TurnLoop {
       this.telemetry.counter("room.hops_total", { agentId, chainId: chain.chainId });
       span.addEvent("dispatch", { agentId });
       try {
-        await this.pi.prompt(agentId, { message: text, streamingBehavior: "followUp" });
+        await this.pi.prompt(agentId, { message: labelled, streamingBehavior: "followUp" });
         const startedAt = performance.now();
         const settled = await this.settleWithNudge(chain, agentId, hop);
         this.telemetry.histogram("agent.settle_latency_ms", performance.now() - startedAt, { agentId, chainId: chain.chainId });
