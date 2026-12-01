@@ -10,7 +10,7 @@
  * deliberate line in a diff — a rebaseline nobody can explain is the defect these copies exist to catch.
  */
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join, relative } from "node:path";
+import { basename, dirname, isAbsolute, join, relative } from "node:path";
 import type { AgentSpec, LoadedConfig } from "../src/config";
 
 export const repoRoot = join(import.meta.dir, "..");
@@ -21,10 +21,27 @@ export const snapshotsDir = join(import.meta.dir, "fixtures", "run-snapshots");
 export const REBASELINE_HINT = "rebaseline with the command in the header of test/golden.ts";
 
 export function updateGolden(): boolean {
-  return process.env.UPDATE_GOLDEN === "1";
+  // The one switch that turns the compatibility surface off, so a value that leaked into CI must fail
+  // loudly: rebaselining there would rewrite the copies and pass, which is the defect D51 is about.
+  if (REBASELINE && process.env.CI) throw new Error("refusing to rebaseline goldens in CI");
+  return REBASELINE;
 }
 
-const rel = (path: string): string => relative(repoRoot, path) || ".";
+const REBASELINE = process.env.UPDATE_GOLDEN === "1";
+
+/**
+ * A path as a golden records it: relative to the checkout it was resolved in, or `external:<name>`.
+ *
+ * The second form is the one that makes a golden position-independent. A snapshot written by
+ * `room-run.ts` carries an absolute `room_dir` from the machine that ran it, so a plain `relative`
+ * answers "two levels up" inside one worktree and "_run/<name>" in the checkout — the same file,
+ * two goldens, and the test fails wherever it was not baselined.
+ */
+const rel = (path: string): string => {
+  const inside = relative(repoRoot, path);
+  if (inside === "") return ".";
+  return inside.startsWith("..") || isAbsolute(inside) ? `external:${basename(path)}` : inside;
+};
 
 function normalizeAgent(agent: AgentSpec): Record<string, unknown> {
   const out: Record<string, unknown> = { ...agent };

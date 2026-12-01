@@ -1,5 +1,5 @@
 name: ticket-resolver1-claims
-room_dir: /Users/afshin/Documents/dev/agent-huddle/_run/009-ticket-84
+room_dir: /run/009-ticket-84
 task: >
   Resolve ticket #84 in this repo: "Room status is derived in six places from a
   vocabulary that does not map onto it".
