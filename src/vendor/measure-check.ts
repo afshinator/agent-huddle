@@ -287,13 +287,20 @@ export { DATED };
  * says nothing: `**Date:** 2026-08-20` or `**Revision date:** 2026-09-27`. finance-hub keeps
  * its run notes directly in `docs/` with no dated filename, and re-deriving one would
  * rewrite history — the same reason a `retro/` path is exempt.
+ *
+ * Only the first lines count. The `m` flag makes `^` match every line start, so an
+ * unanchored rule exempted a whole document on finding a dated footnote in its body: a
+ * figure at line 1 was never checked because line 3 mentioned a date.
  */
+const HEADER_LINES = 10;
 const HEADER_DATE =
 	/^\*\*[^*]*\b(?:Date|Revision date|Observed|Measured|Provenance|Generated|Run)\b[^*]*\*\*:?[^\n]{0,40}?\d{4}-\d{2}-\d{2}/im;
 
 /** True when a document is a dated record, by path or by its own header. */
 export function isDatedRecord(file: string, text: string): boolean {
-	return DATED.test(file) || HEADER_DATE.test(text);
+	if (DATED.test(file)) return true;
+	const header = text.split("\n", HEADER_LINES).join("\n");
+	return HEADER_DATE.test(header);
 }
 
 export type Problem = { kind: string; file: string; line: number; detail: string };
