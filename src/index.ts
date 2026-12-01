@@ -71,7 +71,7 @@ async function main(): Promise<void> {
     // The human's `DONE` ends a room with no lead (#99), after the wave it was typed during has
     // settled: the loop awaits each line, so nothing here has to interrupt a turn. A room with a lead
     // never reaches this branch, because there `DONE` belongs to the agent (§6.5).
-    if (text === "DONE" && coordinator.closesOnDone()) {
+    if (coordinator.isDoneCommand(text)) {
       await coordinator.closeRoom();
       break;
     }

@@ -425,6 +425,18 @@ export class Coordinator {
   }
 
   /**
+   * Whether this line is the human's `DONE` command (#99).
+   *
+   * Case-insensitive and trimmed, because the room closes only this way and a `Done` that silently
+   * does nothing reads as the room ignoring the human. It mirrors the agent's rule (`hasDoneSignal`
+   * matches a line that is exactly `DONE`) and differs from it in one way: the human typing into a
+   * terminal does not capitalise.
+   */
+  isDoneCommand(text: string): boolean {
+    return this.closesOnDone() && text.trim().toUpperCase() === "DONE";
+  }
+
+  /**
    * The human's `DONE`: print what the run cost, then let the caller stop the room.
    *
    * The close is queued behind the wave in flight rather than interrupting it — `submit` serialises

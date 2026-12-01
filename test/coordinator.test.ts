@@ -1477,4 +1477,20 @@ describe("the human's DONE closes a room with no lead (#99)", () => {
       expect(pi.calls.filter((c) => c.op === "shutdown")).toEqual([]);
     });
   });
+
+  test("the close command tolerates how a person types it, and nothing looser", async () => {
+    await harness({ leadless: true }, async ({ coordinator }) => {
+      // The room closes only this way, so a `Done` that did nothing would read as being ignored.
+      for (const typed of ["DONE", "Done", "done", "  done  "]) expect(coordinator.isDoneCommand(typed)).toBe(true);
+      // A sentence that happens to start with it is a message, not the command.
+      for (const typed of ["done with that", "undone", "DONE?", ""]) expect(coordinator.isDoneCommand(typed)).toBe(false);
+    });
+  });
+
+  test("no room with a lead treats a typed DONE as the close command", async () => {
+    await harness({}, async ({ coordinator }) => {
+      expect(coordinator.isDoneCommand("DONE")).toBe(false);
+      expect(coordinator.isDoneCommand("done")).toBe(false);
+    });
+  });
 });
