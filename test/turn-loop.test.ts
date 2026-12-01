@@ -1262,6 +1262,9 @@ describe("a dispatched message says who said it (#97)", () => {
     for (const producer of ["mergeReplies", "dispatchLabel"]) {
       const body = bodyOf(producer);
       expect(body).not.toBe("");
+      // Load-bearing, not redundant with the template check below: that regex only sees a template
+      // literal, so `handle + " (" + stamp + "):"` would slip past it. This line is what catches a
+      // producer that builds the prefix by any means other than the shared formatter.
       expect(body).toContain("roomLabel(");
       // A second `(HH:MM:SS):` template inside a producer is the drift this removes.
       expect(body).not.toMatch(/\$\{[^}]*\} \(\$\{[^}]*\}\):/);
