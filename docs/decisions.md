@@ -1059,11 +1059,8 @@ notice naming who did not report, which is visible work for the supervisor where
 ---
 
 D47 to D51 define the live room: a session the human directs from the terminal, with no lead agent and no
-fixed ask. They are decided ahead of their code, against this file's rule that a decision lands with the
-mechanism it constrains. Each landing ticket amends its own entry, and the last of them — the `roundtable`
-run, #102 — deletes this paragraph rather than leaving it behind to explain them. Every one of them is
-opt-in — with the new keys absent the room behaves exactly as it does
-today — and D51 makes that the condition of landing them.
+fixed ask. Every one of them is opt-in — with the new keys absent the room behaves exactly as it does
+otherwise — and D51 makes that the condition of landing them.
 
 ## D47 — A human line joins the turn already in flight, and no longer resets the hop counter
 
