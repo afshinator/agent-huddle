@@ -56,7 +56,8 @@ export function normalizeConfig(loaded: LoadedConfig): unknown {
     room: {
       ...loaded.config,
       room_dir: rel(loaded.config.room_dir),
-      lead: normalizeAgent(loaded.config.lead),
+      // #98: a room with no lead omits it, so the golden records the absence rather than a hole.
+      ...(loaded.config.lead !== undefined ? { lead: normalizeAgent(loaded.config.lead) } : {}),
       agents: loaded.config.agents.map(normalizeAgent),
     },
     agents: loaded.allAgents.map(normalizeAgent),

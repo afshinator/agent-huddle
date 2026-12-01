@@ -12,7 +12,7 @@
 import { access, copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { stringify } from "yaml";
-import { loadConfig, AGENT_FIELDS, type AgentSpec, type RoomConfig } from "./config";
+import { loadConfig, AGENT_FIELDS, leadIdOrNull, type AgentSpec, type RoomConfig } from "./config";
 
 export interface PreparedRun {
   runDir: string;
@@ -49,7 +49,8 @@ function roomForSnapshot(config: RoomConfig, roomDir: string, prompts: Map<strin
   out.ack_scope = config.ack_scope;
   out.dispatch_scope = config.dispatch_scope;
   if (config.launch_guard !== undefined) out.launch_guard = config.launch_guard;
-  out.lead = agentForSnapshot(config.lead, prompts.get(config.lead.id) ?? null);
+  // #98: a room with no lead writes no `lead`, and the loader accepts a snapshot either way.
+  if (config.lead !== undefined) out.lead = agentForSnapshot(config.lead, prompts.get(config.lead.id) ?? null);
   out.agents = config.agents.map((agent) => agentForSnapshot(agent, prompts.get(agent.id) ?? null));
   return out;
 }

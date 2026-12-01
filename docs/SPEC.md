@@ -94,7 +94,7 @@ definition_of_done: |      # optional, one bar every agent is told (D2). omit ->
 max_hops: 12               # D6. default 12.
 turn_timeout_ms: 300000    # how long one agent turn may take. default 300000.
 launch_guard: warn         # refuse|warn|off. default warn. (#38, §10)
-ack_scope: lead            # lead|anyone. default lead: whose direct mention needs `Got it:` (#60, §6.2b)
+ack_scope: lead            # lead|anyone|off. default lead: whose direct mention needs `Got it:` (#60, §6.2b)
 dispatch_scope: anyone     # anyone|lead. default anyone: whose mention may start a turn (D18)
 
 lead:                      # D5. required.
@@ -165,9 +165,9 @@ export interface RoomConfig {
   max_hops: number;              // default 12
   turn_timeout_ms: number;       // default 300000
   launch_guard?: "refuse" | "warn" | "off";  // default warn
-  ack_scope: "lead" | "anyone";  // default lead: whose direct mention needs `Got it:`
+  ack_scope: "lead" | "anyone" | "off";  // default lead: whose direct mention needs `Got it:` (#98)
   dispatch_scope: "anyone" | "lead"; // default anyone: whose mention may start a turn
-  lead: AgentSpec;
+  lead?: AgentSpec;              // #98: omitted, the human directs the room (§6.2c)
   agents: AgentSpec[];
 }
 
@@ -373,7 +373,10 @@ acknowledgement — the first is not addressed to one agent, the second is a boo
 
 **Whose mention counts is configurable** (`ack_scope`, default `lead`): `lead` means a direct mention
 from the lead or the supervisor (the human) needs the acknowledgement, and a peer's hand-off is
-ordinary work; `anyone` makes every agent's direct mention need one. The value reaches the agents
+ordinary work; `anyone` makes every agent's direct mention need one; `off` owes none, and the social
+contract states no rule at all rather than one the turn loop does not enforce (#98). In a room with
+no lead (§6.2c) the prose says "the human directing this room" where it used to say "the lead", so a
+deference rule never points at a participant that does not exist. The value reaches the agents
 too — the social contract states the rule in the same scope the turn loop enforces (§9.1).
 
 The acknowledgement carries **no `@handle`**: the router cannot distinguish a quotation from a
@@ -384,6 +387,18 @@ Enforcement is the turn loop's, not the prompt's: after a dispatch triggered by 
 reply whose first line does not match `/^Got it:\s+\S/` appends one room notice naming the agent
 (`@dev1 answered a direct message without "Got it: …" — a silent pickup is indistinguishable from a
 miss`). The words in the room stay the agent's own; the room never acknowledges on its behalf.
+
+### 6.2c A room with no lead (#98)
+
+`lead` is optional. Omitted, the room has no coordinator agent: nothing is dispatched at boot, and a
+room file that sets `task:` without a lead is refused, because a boot directive addresses the lead.
+The lead block is absent from every prompt and the definition-of-done line is announced only when the
+room states a bar, so an agent is never told it is measured against "(none specified)". `@lead`
+resolves to nobody and is reported as an unknown handle. `wrapUp` spends no wrap-up turn; the
+concluding turns it used to derive still queue and the hop cap still halts. No agent's `DONE` ends a
+chain, because a sign-off belongs to the lead and a room with none has no such agent. A room with no
+lead and no agents is refused. A room that states a lead takes exactly the path it took before this
+existed (D51).
 
 ### 6.3 Hop cap & finish-up nudge (D6)
 

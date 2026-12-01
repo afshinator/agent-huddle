@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { performance } from "node:perf_hooks";
-import type { LoadedConfig } from "./config";
+import { leadIdOrNull, type LoadedConfig } from "./config";
 import type { MessageKind, RoomMessage } from "./messages";
 import type { ChainState } from "./state";
 import type { RoomStore } from "./store";
@@ -82,8 +82,10 @@ export function hasAck(text: string | null): boolean {
 function needsAck(cfg: LoadedConfig, kind: SubmitKind, targets: readonly string[], text: string, sender: string): boolean {
   if (kind === "startup_task") return false;
   if (targets.length !== 1 || mentionsBroadcast(text)) return false;
+  if (cfg.config.ack_scope === "off") return false;
   if (cfg.config.ack_scope === "anyone") return true;
-  return sender === "supervisor" || sender === cfg.config.lead.id;
+  const leadId = leadIdOrNull(cfg.config);
+  return sender === "supervisor" || (leadId !== null && sender === leadId);
 }
 
 export type SubmitKind = "user" | "startup_task";
@@ -268,9 +270,10 @@ export class TurnLoop {
     // D6: no mention activates nobody. The startup task is a boot directive, not a
     // chat message, so it addresses the lead — even when it names agents (#57): the
     // named agents receive it as context, and the lead decides who works.
+    const leadId = leadIdOrNull(this.cfg.config);
     const initialTargets =
       pinnedTargets ??
-      (kind === "startup_task" ? [this.cfg.config.lead.id] : initialResolution.targets);
+      (kind === "startup_task" && leadId !== null ? [leadId] : initialResolution.targets);
     let pending: PendingTurn[] = initialTargets.map(
       (agentId) => ({
         agentId,
@@ -287,7 +290,9 @@ export class TurnLoop {
         chain,
         "notice",
         "room",
-        `no agent addressed; ${this.cfg.allAgents.length} agents have the message as context`,
+        leadIdOrNull(this.cfg.config) === null
+          ? `brief — nobody was addressed; all ${this.cfg.allAgents.length} agents have it as context`
+          : `no agent addressed; ${this.cfg.allAgents.length} agents have the message as context`,
         0,
       );
       return this.finish(chain, "completed");
@@ -419,10 +424,11 @@ export class TurnLoop {
     // for. `anyone` (the default) keeps every mention a dispatch. A mention of the author is a
     // note to others, not a dispatch to itself.
     const leadOnly = this.cfg.config.dispatch_scope === "lead";
-    const leadId = this.cfg.config.lead.id;
+    const leadId = leadIdOrNull(this.cfg.config);
     // Under `lead` a reply from anyone else always reports upward: the lead is the router, so a
-    // report that forgets to write "@lead" must not leave the chain silent (live run, #68).
-    const reportUp = leadOnly && agentId !== leadId ? [leadId] : [];
+    // report that forgets to write "@lead" must not leave the chain silent (live run, #68). A room
+    // with no lead has nobody to report to, so every mention is routed on its own terms (#98).
+    const reportUp = leadOnly && leadId !== null && agentId !== leadId ? [leadId] : [];
     const nextIds = silent
       ? []
       : [
@@ -530,12 +536,16 @@ export class TurnLoop {
       maxHops: this.cfg.config.max_hops,
     });
 
-    const leadId = this.cfg.config.lead.id;
-    const nudge = await this.dispatch(chain, leadId, wrapUpPrompt(this.cfg.config.max_hops), false);
-    if (nudge === null) return this.finish(chain, this.isStopping() ? "cancelled" : "halted");
-    this.noteSilentReply(chain, leadId, nudge.lastText);
-    if (this.isDone(leadId, nudge.lastText) && chain.unreportedAgentIds.length === 0) {
-      return this.finish(chain, "completed");
+    const leadId = leadIdOrNull(this.cfg.config);
+    // #98: nobody to ask for a wrap-up means no wrap-up turn. The concluding turns it used to
+    // queue are still derived from who was dispatched, so the room spends nothing extra.
+    if (leadId !== null) {
+      const nudge = await this.dispatch(chain, leadId, wrapUpPrompt(this.cfg.config.max_hops), false);
+      if (nudge === null) return this.finish(chain, this.isStopping() ? "cancelled" : "halted");
+      this.noteSilentReply(chain, leadId, nudge.lastText);
+      if (this.isDone(leadId, nudge.lastText) && chain.unreportedAgentIds.length === 0) {
+        return this.finish(chain, "completed");
+      }
     }
 
     const others = chain.dispatchedAgentIds.filter((id) => id !== leadId);
@@ -627,7 +637,9 @@ export class TurnLoop {
   }
 
   private isDone(agentId: string, text: string | null): boolean {
-    return agentId === this.cfg.config.lead.id && hasDoneSignal(text);
+    // #98: `DONE` is the lead's line, and a room with no lead has no agent it could belong to. The
+    // null comparison carries that by itself, so there is no separate guard to keep in step with it.
+    return agentId === leadIdOrNull(this.cfg.config) && hasDoneSignal(text);
   }
 
   /** D8: every agent not targeted by this message still ingests it as context. */
@@ -684,7 +696,7 @@ export class TurnLoop {
     text: string,
     hop: number,
   ): Promise<void> {
-    const leadId = this.cfg.config.lead.id;
+    const leadId = leadIdOrNull(this.cfg.config);
     const msg: RoomMessage = {
       id: this.newId(),
       ts: this.now(),
@@ -695,7 +707,7 @@ export class TurnLoop {
       mentions: extractMentions(text, this.cfg),
       chainId: chain.chainId,
       hop,
-      ...(from === leadId && hasDoneSignal(text) ? { doneSignal: true } : {}),
+      ...(leadId !== null && from === leadId && hasDoneSignal(text) ? { doneSignal: true } : {}),
     };
     await this.store.appendMessage(msg);
   }

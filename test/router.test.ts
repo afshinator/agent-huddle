@@ -138,4 +138,34 @@ describe("extractMentions", () => {
       expect(isMentionOnly("@testing-library/react")).toBe(false);
     });
   });
+
+  describe("a room with no lead (#98)", () => {
+    const leadless = (): LoadedConfig => {
+      const dev1 = { id: "dev1", handle: "@dev1", role: "dev" };
+      return {
+        config: {
+          name: "r",
+          room_dir: "/r",
+          max_hops: 12,
+          turn_timeout_ms: 300_000,
+          ack_scope: "lead",
+          dispatch_scope: "anyone",
+          agents: [dev1],
+        },
+        sourcePath: "/r/room.yaml",
+        allAgents: [dev1],
+        agentById: new Map([[dev1.id, dev1]]),
+      };
+    };
+
+    test("@lead is an unknown handle when nobody carries it", () => {
+      const resolution = resolveMentions("@lead check this", leadless());
+      expect(resolution.targets).toEqual([]);
+      expect(resolution.unknownHandles).toEqual(["@lead"]);
+    });
+
+    test("a peer's handle still resolves in the same room", () => {
+      expect(resolveMentions("@dev1 look", leadless()).targets).toEqual(["dev1"]);
+    });
+  });
 });
