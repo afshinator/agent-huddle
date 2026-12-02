@@ -1196,6 +1196,13 @@ able to say the ceiling was reached, and a room's other notices are free prose. 
 settle and the ticket had to: the round line that names the last speaker and the turn count is printed by the
 coordinator, which is where the spend figures already live, so the line and the cost read as one event.
 
+**Amendment (#105).** The ceiling is exact: the value bounds dispatched turns, so a wave that does not fit in
+what is left of it is cut, and the agents that do not fit are dropped without being dispatched. The first
+implementation checked at the wave head and let a queued wave finish, so a room set to stop after a given
+number of turns dispatched more and then reported the larger number in the same notice — a setting that
+disagrees with its own report, in front of the human it exists to protect. The decision set the number; this is
+what was built to honour it.
+
 ## D50 — A debate ends on a reply that addresses nobody, and that is a prompt rule
 
 **Context.** Termination here is mechanical: a reply that mentions no agent ends the chain, which is what makes

@@ -447,15 +447,18 @@ The seam hides this mechanism, so the Q3 pivot (lazy catch-up) is a one-implemen
 
 ---
 
-### 6.6b The unattended ceiling (#101)
+### 6.6b The unattended ceiling (#101, exact since #105)
 
 A room may set `unattended_turns`. The room counts dispatched turns since the human's last message —
 reset wherever a supervisor message is written, which includes a line that arrives through `interject`
-and a pane line, and not a boot task, whose author is the room. At the head of the next pending wave, once
-that count has reached or exceeded the configured value, the room dispatches nothing in that wave, records
-one notice carrying the count and the phrase **turns since you last spoke**, prints one round line naming
-the last speaker and the turns it took, and stays open: nothing is asked of the agents, no concluding turn
-is bought, and the human's next line resets the count and the conversation continues with its context intact.
+and a pane line, and not a boot task, whose author is the room. The value is a bound on dispatched turns,
+not on waves: a wave that does not fit in what is left of it is **cut**, and the agents that do not fit
+are dropped without being dispatched, so they are owed neither an acknowledgement nor a report. Once the
+count has reached the value, the room dispatches nothing further, records one notice carrying the count and
+the phrase **turns since you last spoke**, prints one round line naming the last speaker and the turns it
+took, and stays open: nothing is asked of the agents, no concluding turn is bought, and the human's next
+line resets the count and the conversation continues with its context intact. The notice therefore carries
+the number the room was configured with, rather than one it overshot to.
 
 The ceiling is checked **before** the hop cap, at the same place both refuse a dispatch. Both can be due
 on one dispatch; the ceiling is the one that reports, because it is the brake that names what the human

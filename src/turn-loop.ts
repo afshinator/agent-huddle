@@ -425,13 +425,14 @@ export class TurnLoop {
         pending.push(...this.pendingInput);
         this.pendingInput = [];
       }
-      // The ceiling is checked before the hop cap (#101). Both refuse here, and the ceiling is the
-      // brake that names what the human cares about; it also buys no concluding turn, where `wrapUp`
-      // does.
+      // The ceiling is checked before the hop cap (#101, and exact since #105). Both refuse here, and the
+      // ceiling is the brake that names what the human cares about; it also buys no concluding turn, where
+      // `wrapUp` does. The budget is what is left of it, and a wave that does not fit is cut rather than
+      // dispatched past the limit: the value is a promise about how many turns the room spends without the
+      // human, and a room that keeps spending after it reads as one that ignored the setting.
       const ceiling = this.cfg.config.unattended_turns;
-      if (ceiling !== undefined && this.unattendedTurns >= ceiling) {
-        return this.ceilingReached(chain, ceiling);
-      }
+      const budget = ceiling === undefined ? Number.POSITIVE_INFINITY : ceiling - this.unattendedTurns;
+      if (budget <= 0) return this.ceilingReached(chain, ceiling!);
       if (chain.hopCount >= this.cfg.config.max_hops) {
         return this.wrapUp(chain);
       }
@@ -454,16 +455,21 @@ export class TurnLoop {
               ackRequired: items.some((i) => i.ackRequired),
             },
       );
+      // The ceiling cuts the wave: the agents that do not fit were named by a message the room had already
+      // accepted, and they are dropped rather than dispatched, so nothing is owed an acknowledgement or a
+      // report for a turn that never ran (#105).
+      const dispatchedWave = wave.slice(0, budget);
+      const cut = dispatchedWave.length < wave.length;
 
       const settledWave = await Promise.all(
-        wave.map((item) => this.dispatch(chain, item.agentId, item.text, true, { from: item.from, at: item.at })),
+        dispatchedWave.map((item) => this.dispatch(chain, item.agentId, item.text, true, { from: item.from, at: item.at })),
       );
       const replies: string[] = [];
       let finished = false;
       // #94: every reply in the wave is routed before a `DONE` is honoured. A wave settles in order, and
       // the lead's turn can come before a peer's, so breaking on the lead's `DONE` signed off a peer whose
       // mention-only reply had not been looked at yet.
-      for (const [index, item] of wave.entries()) {
+      for (const [index, item] of dispatchedWave.entries()) {
         const settled = settledWave[index] ?? null;
         if (settled === null) return this.finish(chain, this.isStopping() ? "cancelled" : "halted");
         const { next, done, reply } = await this.routeReply(chain, item.agentId, item.ackRequired, settled);
@@ -474,6 +480,9 @@ export class TurnLoop {
       // A `DONE` completes only when nobody in the wave left a report outstanding (#94): the sign-off is
       // on the reports the room has, and a peer's mention-only turn is not one.
       if (finished && chain.unreportedAgentIds.length === 0) return this.finish(chain, "completed");
+      // A cut wave means the budget is spent: the room stops here rather than waiting for a next wave it
+      // would refuse, so the human reads one notice with the count they set (#105).
+      if (cut) return this.ceilingReached(chain, ceiling!);
       // One context push per wave, not one per reply: the agents left out of this wave are told what
       // the whole wave said, including anyone it just started. Pushing per reply told each of them the
       // same thing twice.

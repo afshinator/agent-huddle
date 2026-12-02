@@ -1413,6 +1413,28 @@ describe("the unattended ceiling (#101)", () => {
     );
   });
 
+  test("a wave that does not fit is cut, so the count lands on the value rather than past it (#105)", async () => {
+    await harness(
+      async ({ loop, pi, msgs }) => {
+        // One message naming both agents, with a ceiling of one turn: the wave is two, so one turn fits and
+        // the other agent is never dispatched. Dispatching both would spend a turn the human did not budget.
+        pi.script("dev1", [{ lastText: "@dev2 the ceiling is a budget, not a suggestion" }]);
+        const result = await loop.submit("@dev1 @dev2 decide which of you is wrong");
+
+        expect(result.ceiling).toBeDefined();
+        expect(result.ceiling?.turns).toBe(1);
+        const messages = await msgs();
+        expect(messages.filter((m) => m.kind === "agent")).toHaveLength(1);
+        // The number the notice carries is the number that was set: no overshoot, so the setting and the
+        // report cannot disagree in front of the human.
+        expect(messages.filter((m) => m.kind === "notice").map((m) => m.text)).toEqual([
+          "1 turns since you last spoke (unattended_turns=1) — waiting for you",
+        ]);
+      },
+      { agents: devs, leadless: true, unattendedTurns: 1 },
+    );
+  });
+
   test("a room without the key runs the same debate to max_hops, as today", async () => {
     await harness(
       async ({ loop, pi }) => {

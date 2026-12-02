@@ -67,11 +67,11 @@ rg -n 'turns since you last spoke|round closed' _run/011-roundtable2/room.log
 # · round closed after 7 turns · last word @advocate
 ```
 
-The second firing reports **7 against a ceiling of 6**, and that is the mechanism rather than a defect
-worth hiding: the ceiling is checked at the wave head, so a wave that queues two dispatches carries the
-count past the limit before anything reads it. The brake holds — nothing dispatched after either notice —
-but the number it reports can exceed the value it was set to, and the round line's `N` is the figure to
-quote.
+The second firing reports a count past the ceiling, and that was the behaviour at the time: the check ran at
+the wave head, so a wave that queued more than one dispatch carried the count past the limit before anything
+read it. The brake held — nothing dispatched after either notice — but the number it reported could exceed
+the value the template set. `#105` made the ceiling exact, so a wave that does not fit is now cut; this note
+describes the room as it ran, which is why the two notices disagree with each other and with the current spec.
 
 The silence after the first notice was not an ending: the human's `@clerk` line at 16:16:11 resumed the
 room, which is what "waiting for you, not finished" means in practice. `@clerk` had said nothing between

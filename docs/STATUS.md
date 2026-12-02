@@ -51,9 +51,9 @@ the path it took before this existed.
 **A room the human can lead live.** Three switches make a room a conversation rather than a job, each
 reached by configuration and none of them a default: `interject: on` lets a line typed while the room is
 talking join the wave already running instead of queueing behind it, steering every agent whose turn is
-in flight; `unattended_turns: <n>` bounds how many turns the room dispatches without the human, and the
-check runs at the next pending wave head — so a wave already queued finishes, and the count it then reads
-can sit past the value — where the room dispatches nothing further, records one notice and one round line
+in flight; `unattended_turns: <n>` bounds how many turns the room dispatches without the human — a wave
+that does not fit is cut, so the agents that do not fit are dropped rather than dispatched — and at the value
+the room dispatches nothing further, records one notice carrying that number and one round line
 naming the last speaker, and stays open; and a `DONE` typed at the terminal closes a
 room with no lead, after the wave in flight settles, recorded as a message so the transcript says what
 ended it. The ceiling is checked before the hop cap, so when both are due the ceiling reports and no
