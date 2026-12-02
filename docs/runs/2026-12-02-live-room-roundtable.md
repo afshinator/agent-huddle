@@ -80,8 +80,8 @@ anyone` dispatches anyone mentioned, and it was not mentioned. Its prompt held i
 seconds after being addressed:
 
 ```bash
-bun -e 'const l=(await Bun.file("_run/011-roundtable2/messages.jsonl").text()).trim().split("\n").map(JSON.parse); const call=l.find(m=>m.kind==="user"&&m.text.includes("@clerk")); const reply=l.find(m=>m.kind==="agent"&&m.handle==="@clerk"); console.log("silent for", (new Date(call.ts)-new Date(l[0].ts))/1000, "s before the call; answered in", (new Date(reply.ts)-new Date(call.ts))/1000, "s")'
-# silent for 286.724 s before the call; answered in 12.027 s
+bun -e 'const l=(await Bun.file("_run/011-roundtable2/messages.jsonl").text()).trim().split("\n").map(JSON.parse); const call=l.find(m=>m.kind==="user"&&m.text.includes("@clerk")); const reply=l.find(m=>m.kind==="agent"&&m.handle==="@clerk"); console.log("silent for", Math.round((new Date(call.ts)-new Date(l[0].ts))/1000), "s before the call; answered in", Math.round((new Date(reply.ts)-new Date(call.ts))/1000), "s")'
+# silent for 287 s before the call; answered in 12 s
 ```
 
 The round's last reply addressed nobody, at 16:17:49:
