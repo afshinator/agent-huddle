@@ -1425,6 +1425,9 @@ describe("the unattended ceiling (#101)", () => {
         expect(result.ceiling?.turns).toBe(1);
         const messages = await msgs();
         expect(messages.filter((m) => m.kind === "agent")).toHaveLength(1);
+        // The dropped agent was never prompted. A reply count alone cannot show that: an implementation that
+        // dispatched both and recorded one reply would pass it, so the calls themselves are the assertion.
+        expect(pi.calls.filter((c) => c.op === "prompt").map((c) => c.agentId)).toEqual(["dev1"]);
         // The number the notice carries is the number that was set: no overshoot, so the setting and the
         // report cannot disagree in front of the human.
         expect(messages.filter((m) => m.kind === "notice").map((m) => m.text)).toEqual([
