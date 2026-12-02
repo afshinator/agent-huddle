@@ -75,6 +75,7 @@ async function harness(
     leadless?: boolean;
     unattendedTurns?: number;
     debate?: boolean;
+    interject?: boolean;
   },
   fn: (h: Harness) => Promise<void>,
 ): Promise<void> {
@@ -84,6 +85,7 @@ async function harness(
   try {
     const config = makeConfig(dir, opts);
     if (opts.unattendedTurns !== undefined) config.config.unattended_turns = opts.unattendedTurns;
+    if (opts.interject === true) config.config.interject = true;
     if (opts.turnTimeoutMs !== undefined) config.config.turn_timeout_ms = opts.turnTimeoutMs;
     const store = new RoomStore(dir);
     const pi = new FakePiAgentClient();
@@ -1627,6 +1629,33 @@ describe("the input strip (#108)", () => {
 
         const status = await readFile(join(dir, "input-status"), "utf8");
         expect(status).toContain("queued behind 1 run");
+      });
+    } finally {
+      if (saved === undefined) delete process.env.HERDR_PANE_ID;
+      else process.env.HERDR_PANE_ID = saved;
+    }
+  });
+
+  test("a line that joins the running wave says so too", async () => {
+    const saved = process.env.HERDR_PANE_ID;
+    process.env.HERDR_PANE_ID = "w1:p1";
+    try {
+      await harness({ leadless: true, interject: true }, async ({ coordinator, pi, dir }) => {
+        // A reply that names the peer keeps the wave open long enough to steer it.
+        // A held turn keeps the chain open, so the steer has something to join and the case does not depend
+        // on how fast the fake settles.
+        pi.script("dev1", [{ lastText: "@dev1 still working on it", hold: true }]);
+        await coordinator.boot();
+        const run = coordinator.submit("@dev1 start");
+        await waitUntil(() => pi.calls.some((call) => call.op === "prompt"), 2000);
+        // While the turn is in flight, the human's next line is a steer, not a new chain.
+        const joined = await coordinator.interject("@dev1 and check the second case");
+        expect(joined).toBe(true);
+        pi.release("dev1", "both cases checked");
+        await run;
+
+        const status = await readFile(join(dir, "input-status"), "utf8");
+        expect(status).toContain("joined the running wave");
       });
     } finally {
       if (saved === undefined) delete process.env.HERDR_PANE_ID;

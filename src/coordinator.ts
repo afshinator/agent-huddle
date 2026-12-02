@@ -476,7 +476,10 @@ export class Coordinator {
    * meant for; a caller that gets `false` back has nothing running and should submit normally.
    */
   async interject(text: string, targets?: readonly string[]): Promise<boolean> {
-    return this.loop.interject(text, targets);
+    const joined = await this.loop.interject(text, targets);
+    // The strip says what happened to the line: joined the wave, or nothing was running to join (#108).
+    this.noteInput(joined ? "joined the running wave" : "nothing running; sending as a new line");
+    return joined;
   }
 
   /**

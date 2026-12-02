@@ -31,12 +31,18 @@ async function main(): Promise<void> {
   const store = new RoomStore(config.config.room_dir);
   const telemetry = new JsonlTelemetry(join(config.config.room_dir, "telemetry.jsonl"));
   const pi = new RealPiAgentClient({ roomDir: config.config.room_dir, debug });
-  const panes = process.env.HERDR_ENV === "1" ? new HerdrPaneManagerReal({ cwd: process.cwd() }) : null;
+  // The strip is only planned when one will actually be opened: a TTY in a herdr pane, where the human's
+  // keystrokes have a pane of their own to live in (#108).
+  const wantsInputStrip = process.stdin.isTTY === true && (process.env.HERDR_PANE_ID ?? "") !== "";
+  const panes =
+    process.env.HERDR_ENV === "1"
+      ? new HerdrPaneManagerReal({ cwd: process.cwd(), inputStrip: wantsInputStrip })
+      : null;
   // Typing moved to the input strip, so this pane is output only: its echo is what printed the human's
   // line a second time (#108). Restored on every exit path, including the Ctrl-C one, because a terminal
   // left silent is a terminal whose next command nobody can see.
   const restoreEcho =
-    panes !== null && process.stdin.isTTY === true
+    panes !== null && wantsInputStrip
       ? silenceEcho((args) => {
           try {
             execFileSync("stty", args, { stdio: [process.stdin, "ignore", "ignore"] });
@@ -69,10 +75,14 @@ async function main(): Promise<void> {
   });
   process.once("SIGINT", () => {
     debug("signal SIGINT");
+    // Echo comes back before anything is awaited: a shutdown that stalls must not leave the terminal
+    // silent while the human is still looking at it (#108).
+    restoreEcho?.();
     void shutdown();
   });
   process.once("SIGTERM", () => {
     debug("signal SIGTERM");
+    restoreEcho?.();
     void shutdown();
   });
 

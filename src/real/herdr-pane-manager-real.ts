@@ -2,7 +2,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import type { HerdrPaneManager, PaneId, PaneLayoutReport, PaneSpec } from "../seams/herdr-pane-manager";
 import { errorMessage } from "../errors";
-import { chooseLayout, sliceRatios, INPUT_ROWS } from "../layout";
+import { chooseLayout, sliceRatios, INPUT_ROWS, MIN_CHAT_ROWS } from "../layout";
 
 const execFileP = promisify(execFile);
 
@@ -25,6 +25,12 @@ export class HerdrPaneManagerReal implements HerdrPaneManager {
       herdrBin?: string;
       cwd?: string;
       direction?: "right" | "down";
+      /**
+       * Whether the room will ask for the human's input strip (#108). The plan reserves its rows, so a
+       * tab that has room for the agents but not for the strip is refused at layout rather than carved
+       * into a strip that eats the transcript.
+       */
+      inputStrip?: boolean;
     } = {},
   ) {}
 
@@ -53,11 +59,21 @@ export class HerdrPaneManagerReal implements HerdrPaneManager {
    */
   async openInputPane(spec: PaneSpec): Promise<PaneId> {
     const before = await this.readLayout();
-    const keep = (before.area.height - INPUT_ROWS) / before.area.height;
-    if (before.area.height - INPUT_ROWS < 1) {
-      throw new Error(`herdr pane layout: ${before.area.height} rows cannot hold an input strip`);
+    const room = before.panes.find((pane) => pane.paneId === before.chatPaneId);
+    if (room === undefined) {
+      throw new Error("herdr pane layout: the room pane is not in the measured layout");
     }
-    const paneId = await this.splitPane(before.chatPaneId, "down", keep);
+    // The strip comes out of the room pane's own height, not the tab's: in the top-chat layout the room
+    // pane is a share of the tab, and a ratio computed from the tab would take rows from the transcript
+    // the plan never agreed to give (#108).
+    const chatHeight = room.rect.height;
+    if (chatHeight - INPUT_ROWS < MIN_CHAT_ROWS) {
+      throw new Error(
+        `herdr pane layout: the room pane is ${chatHeight} rows; an input strip of ${INPUT_ROWS} ` +
+          `leaves fewer than the ${MIN_CHAT_ROWS} a readable transcript needs`,
+      );
+    }
+    const paneId = await this.splitPane(before.chatPaneId, "down", (chatHeight - INPUT_ROWS) / chatHeight);
     try {
       if (spec.command && spec.command.length > 0) await this.run(paneId, spec.command);
       await this.rename(paneId, spec.title);
@@ -115,6 +131,9 @@ export class HerdrPaneManagerReal implements HerdrPaneManager {
       width: before.area.width,
       height: before.area.height,
       count,
+      // The plan reserves the strip, so a tab whose chat cannot spare its rows is refused here rather than
+      // carved into something unreadable (#108).
+      inputRows: this.opts.inputStrip === true ? INPUT_ROWS : 0,
     });
     if (plan === null) {
       throw new Error(
