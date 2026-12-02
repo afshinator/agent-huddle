@@ -407,7 +407,7 @@ describe("The run's cost summary (§76)", () => {
     });
   });
 
-  test("a block says what it added, so two blocks in a row are not the same numbers twice (#102)", async () => {
+  test("two dispatching lines print no block between them, and one after them (#106)", async () => {
     await harness({ leadless: true, color: false }, async ({ coordinator, pi, out }) => {
       pi.script("dev1", [{ lastText: "first" }]);
       pi.setSessionStats("dev1", {
@@ -425,10 +425,14 @@ describe("The run's cost summary (§76)", () => {
       });
       await coordinator.submit("@dev1 two");
 
+      // Nothing in the middle of the conversation: a cost report interrupts the reading it is meant to inform.
+      expect(out.join("")).not.toContain("── spend ──");
+
+      await coordinator.shutdown();
       const printed = out.join("");
-      // Running totals repeat; the added figure is what tells the human which block was which.
-      expect(printed).toContain("── spend ── +100 tokens since the last block");
-      expect(printed).toContain("── spend ── +150 tokens since the last block");
+      expect(printed.match(/── spend ──/g) ?? []).toHaveLength(1);
+      // And it reports the session, not the last chain: the running total of both turns.
+      expect(printed).toContain("total  250 tokens");
     });
   });
   test("each agent's tokens and cost are printed once the chain is done", async () => {
@@ -442,8 +446,12 @@ describe("The run's cost summary (§76)", () => {
 
       await coordinator.boot();
 
+      // The report is the end of the session's (#106): after boot there is no block yet.
+      expect(out.join("")).not.toContain("── spend ──");
+      await coordinator.shutdown();
+
       const text = out.join("");
-      expect(text).toContain("── spend ──");
+      expect(text.match(/── spend ──/g) ?? []).toHaveLength(1);
       expect(text).toContain("1500 tokens");
       expect(text).toContain("$0.12");
       // and the same numbers land in a file, because a pane's scrollback is not a record
@@ -462,6 +470,7 @@ describe("The run's cost summary (§76)", () => {
       });
 
       await coordinator.boot();
+      await coordinator.shutdown();
 
       expect(out.join("")).toContain("unknown");
     });
@@ -1484,11 +1493,9 @@ describe("the human's DONE closes a room with no lead (#99)", () => {
     });
   });
 
-  test("the close adds no second spend block and records the line that closed the room (#102)", async () => {
+  test("the close records the line that closed the room, and the session's cost prints once at the end (#106)", async () => {
     await harness({ leadless: true }, async ({ coordinator, pi, out, store }) => {
       pi.script("dev1", [{ lastText: "done" }]);
-      // Before the turn, not after: the block prints when the chain finishes, so stats set afterwards
-      // produced an empty summary and no block at all.
       pi.setSessionStats("dev1", {
         tokens: { input: 1, output: 2, cacheRead: 0, cacheWrite: 0, total: 3 },
         cost: null,
@@ -1497,9 +1504,10 @@ describe("the human's DONE closes a room with no lead (#99)", () => {
       await coordinator.submit("@dev1 go");
 
       await coordinator.closeRoom("DONE");
+      // The close queues; the report belongs to the shutdown both ways of ending a room go through.
+      expect(out.join("")).not.toContain("── spend ──");
+      await coordinator.shutdown();
 
-      // The whole run, not the tail: the duplicated block was one from the last submit and one from the
-      // close, identical because nothing was spent in between.
       const printed = out.join("");
       expect(printed.match(/── spend ──/g) ?? []).toHaveLength(1);
       expect(printed).toContain("cost unknown");
@@ -1555,7 +1563,7 @@ describe("the human's DONE closes a room with no lead (#99)", () => {
 });
 
 describe("the unattended ceiling in a room (#101)", () => {
-  test("prints one round line naming the last word, then what it cost", async () => {
+  test("prints one round line naming the last word, and no cost block mid-conversation (#106)", async () => {
     await harness({ leadless: true, unattendedTurns: 2, debate: true }, async ({ coordinator, pi, out }) => {
       pi.script("dev1", [{ lastText: "@dev2 what do you think" }]);
       pi.script("dev2", [{ lastText: "@dev1 I disagree" }]);
@@ -1570,8 +1578,8 @@ describe("the unattended ceiling in a room (#101)", () => {
       const printed = out.join("");
       // Clocked like every other room line: printed bare it was the one line in the pane without a time (#102).
       expect(printed).toMatch(/\d\d:\d\d:\d\d \[room\] · round closed after \d+ turns · last word @dev2/);
-      // The round line comes before the block that carries the cost, so the two read as one event.
-      expect(printed.indexOf("round closed")).toBeLessThan(printed.indexOf("── spend ──"));
+      // The ceiling stops the room; the cost of the session is a separate event, at the end (#106).
+      expect(printed).not.toContain("── spend ──");
     });
   });
 

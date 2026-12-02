@@ -388,7 +388,7 @@ export class Coordinator {
     await this.openInputPane();
     this.printLayout();
     const result = await startRoom(this.config, this.loop);
-    if (result !== null) await this.printSpend();
+    // No block here: the report is the end of the session's, printed once by `shutdown` (#106).
     // The status is already the one the chain's last notify set (updateChainState), including halted.
     this.inbox.start();
     await this.persistState();
@@ -416,9 +416,7 @@ export class Coordinator {
 
       const result = await this.loop.submit(text, "user", targets);
       if (result.ceiling !== undefined) await this.printRoundClose(result.ceiling);
-      // Nothing dispatched means nothing was bought: a block of zero rows after a line nobody acted on is
-      // noise, and it printed after every message in a room where the human leads (#102).
-      if (result.hopCount > 0) await this.printSpend();
+      // Nothing printed here: the spend block is the session's, not the chain's (#106).
       // No status write here: the chain's last notify already set it from the same outcome.
       for (const agent of Object.values(this.roomState?.agents ?? {})) {
         if (agent.status === "busy") agent.status = "idle";
@@ -503,6 +501,9 @@ export class Coordinator {
   async shutdown(): Promise<void> {
     this.debug("room stop start");
     this.stopping = true;
+    // The session's cost, once, before the panes go: this is the only place it prints (#106), and both ways a
+    // room ends — a typed `DONE` and a signal — come through here.
+    if (!this.spendPrinted) await this.printSpend();
     // The input strip is the room's own pane: it goes with the room, before the agents' panes do, so a
     // prompt is never left accepting lines nothing reads (#108).
     if (this.inputPaneId !== null && this.panes) {
@@ -827,7 +828,7 @@ export class Coordinator {
   }
 
   /** Cumulative tokens at the previous block: what the next one reports as added (#102). */
-  private lastSpendTokens = 0;
+  private spendPrinted = false;
 
   private async printSpend(): Promise<void> {
     const rows: Array<{ agentId: string; handle: string; tokens: number; cost: number | null; toolCalls: number }> = [];
@@ -854,11 +855,10 @@ export class Coordinator {
     const known = costs.filter((c): c is number => c !== null);
     const sum = known.reduce((a, b) => a + b, 0);
     const total = known.length === 0 ? "unknown" : `$${sum < 0.01 ? sum.toFixed(4) : sum.toFixed(2)}`;
-    // What this block adds over the last one: the rows below are running totals, so consecutive blocks read
-    // as the same numbers printed again unless the block says what changed (#102).
-    const added = tokens - this.lastSpendTokens;
-    this.lastSpendTokens = tokens;
-    this.printLine(added > 0 ? `── spend ── +${added} tokens since the last block` : "── spend ──");
+    // One block, at the end of the session: the rows are running totals, so a block per chain printed the same
+    // figures again and again in the middle of a conversation (#106).
+    this.spendPrinted = true;
+    this.printLine("── spend ──");
     for (const r of rows) {
       // A run under a cent is not free: $0.0036 printed as $0.00 reads as "no cost" (#76).
       const cost = r.cost === null ? "cost unknown" : `$${r.cost < 0.01 ? r.cost.toFixed(4) : r.cost.toFixed(2)}`;

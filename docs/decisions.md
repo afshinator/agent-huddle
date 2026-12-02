@@ -539,6 +539,11 @@ acting on, and before this the record could not tell them apart because only too
 and a stale table would print a confident wrong number. Also rejected: blocking the summary on a
 provider that never answers; a five-second race leaves it out.
 
+**Amendment (#106):** the block prints once, when the session ends, on both paths a room can end. It used to
+print after every chain, in the middle of a conversation, with rows that are running totals — so the same figures
+arrived repeatedly at the moment a human was reading a reply. Per turn, `src/timings.ts` answers from
+`telemetry.jsonl`; the pane has the one number that matters for a whole run.
+
 ## D23 — Gate 1 asks both verifiers at once, and a prefix is a name, not an address (b675953)
 
 **Amendment (b675953):** gate 1 is one message to `@dev1` and `@reviewer`, not one then the other. The

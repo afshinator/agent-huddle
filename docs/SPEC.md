@@ -591,18 +591,19 @@ total, because a total repeated per turn says nothing about any single turn. A g
 no event in it, ending in `settle timeout`, is the only real stall, and it is the case the room now
 survives.
 
-When a chain finishes the room prints what it cost, per agent, and writes the same numbers to
-`summary.json`. A line that dispatched no turn — nobody addressed, so nobody acted — prints no block:
-the numbers would all be zero, which reports a spend that did not happen (#102):
+When the session ends the room prints what it cost, per agent, and writes the same numbers to
+`summary.json`. Once: both ways a room ends — a typed `DONE` and a signal — go through the same shutdown, so
+there is one block, at the end, and nothing in the middle of the conversation where a cost report interrupts the
+reading it is meant to inform (#106):
 
 ```
-── spend ── +<tokens since the last block>
-  @lead  <turn tokens> · <$cost> · <tool calls>
+── spend ──
+  @lead  <tokens> · <$cost> · <tool calls>
   total  <tokens> · <$cost>
 ```
 
-The rows are running totals, so two blocks in a row would print the same numbers twice; the header says
-what this block added, which is the only way to read which exchange cost what (#102).
+The rows are the session's totals, which is what makes one block enough; per turn, `bun src/timings.ts <run>`
+answers what each turn spent, from `telemetry.jsonl` rather than from the pane.
 
 A provider that reports no cost prints `cost unknown` and the total prints `unknown`: a room must not
 claim a run was free because its provider stayed quiet. A cost under a cent prints four decimals —
