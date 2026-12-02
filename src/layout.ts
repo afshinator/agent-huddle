@@ -27,6 +27,14 @@ export const TARGET_ASPECT = 3.0;
 /** Share of the tab the chat pane keeps when the agent region is carved from it. */
 export const CHAT_SHARE = 0.5;
 
+/**
+ * Rows reserved at the bottom of the chat pane for the line the human types (#108).
+ *
+ * Three: a prompt, the line being written, and the status note that says what happened to the last
+ * one. Two rows shows a prompt and a status but no room to type; four is a pane with empty lines in it.
+ */
+export const INPUT_ROWS = 3;
+
 export interface Rect {
   x: number;
   y: number;
@@ -37,6 +45,8 @@ export interface Rect {
 export interface LayoutPlan {
   orientation: "above" | "beside";
   chat: Rect;
+  /** The strip inside the chat region where the human types, when one was asked for (#108). */
+  input: Rect | null;
   panes: Rect[];
   columns: number;
   rows: number;
@@ -104,6 +114,8 @@ export function chooseLayout(input: {
   minChatRows?: number;
   targetAspect?: number;
   chatShare?: number;
+  /** Rows the chat region must give up for the human's input strip; 0 for a room with no panes. */
+  inputRows?: number;
 }): LayoutPlan | null {
   const width = input.width;
   const height = input.height;
@@ -111,6 +123,7 @@ export function chooseLayout(input: {
   const minChatCols = input.minChatCols ?? MIN_CHAT_COLS;
   const minChatRows = input.minChatRows ?? MIN_CHAT_ROWS;
   const chatShare = input.chatShare ?? CHAT_SHARE;
+  const inputRows = input.inputRows ?? 0;
 
   let best: { plan: LayoutPlan; score: number } | null = null;
 
@@ -118,6 +131,8 @@ export function chooseLayout(input: {
     const chatHeight = orientation === "above" ? Math.round(height * chatShare) : height;
     const chatWidth = orientation === "beside" ? Math.round(width * chatShare) : width;
     if (chatWidth < minChatCols || chatHeight < minChatRows) continue;
+    // The strip comes out of the chat region, so the transcript has to keep its floor with it gone.
+    if (inputRows > 0 && chatHeight - inputRows < minChatRows) continue;
 
     const region: Rect =
       orientation === "above"
@@ -134,6 +149,12 @@ export function chooseLayout(input: {
           orientation === "above"
             ? { x: 0, y: 0, width, height: chatHeight }
             : { x: 0, y: 0, width: chatWidth, height },
+        input:
+          inputRows > 0
+            ? orientation === "above"
+              ? { x: 0, y: chatHeight - inputRows, width, height: inputRows }
+              : { x: chatWidth - inputRows, y: 0, width: inputRows, height }
+            : null,
         panes: rects,
         columns,
         rows,

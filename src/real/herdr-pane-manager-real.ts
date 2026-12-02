@@ -2,7 +2,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import type { HerdrPaneManager, PaneId, PaneLayoutReport, PaneSpec } from "../seams/herdr-pane-manager";
 import { errorMessage } from "../errors";
-import { chooseLayout, sliceRatios } from "../layout";
+import { chooseLayout, sliceRatios, INPUT_ROWS } from "../layout";
 
 const execFileP = promisify(execFile);
 
@@ -30,6 +30,7 @@ export class HerdrPaneManagerReal implements HerdrPaneManager {
 
   /** Agent panes assigned to slots 1..n, in geometric order, once the region is laid out. */
   private assignment: PaneId[] | null = null;
+  private inputPaneId: PaneId | null = null;
   /** What the tab gave, for the room's banner (#59). */
   private report: PaneLayoutReport | null = null;
 
@@ -43,8 +44,32 @@ export class HerdrPaneManagerReal implements HerdrPaneManager {
     return this.opts.cwd ?? process.cwd();
   }
 
-  async openAgentPane(spec: PaneSpec): Promise<PaneId> {
-    const paneId = await this.paneFor(spec.slot ?? 1, spec.slots ?? 1);
+  /**
+   * Carve the human's input strip from the bottom of the chat pane (#108).
+   *
+   * Called after the agent panes exist, so the strip lands directly under the transcript and above the
+   * agents. `herdr pane split --ratio r` leaves `r` with the pane being split, so the room keeps everything
+   * but the strip.
+   */
+  async openInputPane(spec: PaneSpec): Promise<PaneId> {
+    const before = await this.readLayout();
+    const keep = (before.area.height - INPUT_ROWS) / before.area.height;
+    if (before.area.height - INPUT_ROWS < 1) {
+      throw new Error(`herdr pane layout: ${before.area.height} rows cannot hold an input strip`);
+    }
+    const paneId = await this.splitPane(before.chatPaneId, "down", keep);
+    try {
+      if (spec.command && spec.command.length > 0) await this.run(paneId, spec.command);
+      await this.rename(paneId, spec.title);
+      this.inputPaneId = paneId;
+      return paneId;
+    } catch (e) {
+      await this.tryClose(paneId);
+      throw e;
+    }
+  }
+
+  async openAgentPane(spec: PaneSpec): Promise<PaneId> {    const paneId = await this.paneFor(spec.slot ?? 1, spec.slots ?? 1);
     try {
       if (spec.command && spec.command.length > 0) {
         await this.run(paneId, spec.command);
@@ -57,8 +82,7 @@ export class HerdrPaneManagerReal implements HerdrPaneManager {
     }
   }
 
-  async tailLog(paneId: PaneId, logFile: string): Promise<void> {
-    await this.run(paneId, ["tail", "-f", logFile]);
+  async tailLog(paneId: PaneId, logFile: string): Promise<void> {    await this.run(paneId, ["tail", "-f", logFile]);
   }
 
   async readOutput(paneId: PaneId): Promise<string> {

@@ -1586,3 +1586,51 @@ describe("the unattended ceiling in a room (#101)", () => {
       expect(pi.calls.filter((c) => c.op === "prompt").length).toBeGreaterThan(2);    });
   });
 });
+
+describe("the input strip (#108)", () => {
+  test("the room opens one strip, runs the relay into its own pane, and closes it on stop", async () => {
+    const saved = process.env.HERDR_PANE_ID;
+    process.env.HERDR_PANE_ID = "w1:p1";
+    try {
+      await harness({ leadless: true }, async ({ coordinator, panes, dir }) => {
+        await coordinator.boot();
+
+        const inputs = panes.calls.filter((call) => call.op === "input");
+        expect(inputs).toHaveLength(1);
+        const spec = inputs[0]!.payload as { id: string; title: string; command: string[] };
+        expect(spec.title).toContain("input");
+        // bash, because the relay's line editing is `read -e`.
+        expect(spec.command[0]).toBe("bash");
+        // The relay targets the pane the coordinator runs in, not a guessed one.
+        const script = await readFile(join(dir, "input.sh"), "utf8");
+        expect(script).toContain("herdr pane run 'w1:p1' \"$line\"");
+
+        await coordinator.shutdown();
+        expect(panes.calls.filter((call) => call.op === "close").map((call) => call.paneId)).toContain("input");
+      });
+    } finally {
+      if (saved === undefined) delete process.env.HERDR_PANE_ID;
+      else process.env.HERDR_PANE_ID = saved;
+    }
+  });
+
+  test("a line typed while a run is in flight says so in the strip, from state not timing", async () => {
+    const saved = process.env.HERDR_PANE_ID;
+    process.env.HERDR_PANE_ID = "w1:p1";
+    try {
+      await harness({ leadless: true }, async ({ coordinator, pi, dir }) => {
+        pi.script("dev1", [{ lastText: "working" }]);
+        await coordinator.boot();
+        const first = coordinator.submit("@dev1 go");
+        const second = coordinator.submit("@dev1 and then this");
+        await Promise.all([first, second]);
+
+        const status = await readFile(join(dir, "input-status"), "utf8");
+        expect(status).toContain("queued behind 1 run");
+      });
+    } finally {
+      if (saved === undefined) delete process.env.HERDR_PANE_ID;
+      else process.env.HERDR_PANE_ID = saved;
+    }
+  });
+});

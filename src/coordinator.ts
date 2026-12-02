@@ -9,7 +9,7 @@ import { startRoom } from "./startup";
 import type { PiAgentClient, SessionStats } from "./seams/pi-agent-client";
 import { AgentStream } from "./agent-stream";
 import { PaneInbox } from "./pane-inbox";
-import { paneScript } from "./pane-command";
+import { inputScript, paneScript } from "./pane-command";
 import type { HerdrPaneManager } from "./seams/herdr-pane-manager";
 import type { Telemetry } from "./telemetry";
 import { errorMessage } from "./errors";
@@ -17,8 +17,7 @@ import type { Debug } from "./debug";
 import { guardMessage, guardWarning, inspectLaunchDir, LaunchGuardError } from "./launch-guard";
 import type { RoomMessage } from "./messages";
 import type { ChainState, RoomState, RoomStatus } from "./state";
-import { ChatStream, roomLine } from "./chat-stream";
-import { colorOf, markMentions, markOf, plainName } from "./colors";
+import { ChatStream, roomLine } from "./chat-stream";import { colorOf, markMentions, markOf, plainName } from "./colors";
 import { stampNow } from "./stamp";
 import { TurnTrace } from "./turn-trace";
 
@@ -134,6 +133,10 @@ export class Coordinator {
   private bootRun: Promise<unknown> = Promise.resolve();
   /** Chains and boot runs currently running, for a test that ends before its room does. */
   private inFlight = 0;
+  /** The pane the human types in, when the room opened one (#108). Null means type in the transcript. */
+  private inputPaneId: string | null = null;
+  /** Where the coordinator records what happened to a typed line, for the input pane to tail. */
+  private inputStatusPath: string | null = null;
   private readonly debug: Debug;
 
   constructor(deps: CoordinatorDeps) {
@@ -372,6 +375,7 @@ export class Coordinator {
       await this.persistState();
     }
 
+    await this.openInputPane();
     this.printLayout();
     const result = await startRoom(this.config, this.loop);
     if (result !== null) await this.printSpend();
@@ -392,6 +396,8 @@ export class Coordinator {
       const who = targets !== undefined && targets.length > 0 ? ` for ${(targets as string[]).map((id) => this.config.agentById.get(id)?.handle ?? id).join(", ")}` : "";
       const head = text.replace(/\s+/g, " ").slice(0, 60);
       this.stdout.write(roomLine("room", stampNow(), `· queued behind ${waiting} run${waiting === 1 ? "" : "s"}${who}: ${head}${text.length > 60 ? "…" : ""}\n`, (h) => this.colourFor(h)));
+      // The same fact, in the strip the human typed into: their line was received and is waiting (#108).
+      this.noteInput(`queued behind ${waiting} run${waiting === 1 ? "" : "s"}`);
     }
     const run = this.submitQueue.then(async () => {
       this.roomStatus = "active"; // the submit's own turn starts now, before any chain event lands (not a mapping)
@@ -484,6 +490,16 @@ export class Coordinator {
   async shutdown(): Promise<void> {
     this.debug("room stop start");
     this.stopping = true;
+    // The input strip is the room's own pane: it goes with the room, before the agents' panes do, so a
+    // prompt is never left accepting lines nothing reads (#108).
+    if (this.inputPaneId !== null && this.panes) {
+      try {
+        await this.panes.close(this.inputPaneId);
+      } catch (error: unknown) {
+        this.telemetry.log("warn", "input pane close failed", { error: errorMessage(error) });
+      }
+      this.inputPaneId = null;
+    }
     this.inbox.stop();
     // Start every stop in one tick, then wait: Ctrl-C sends SIGINT to the children in
     // this process group as well, and the coordinator's handler runs first (measured:
@@ -858,6 +874,49 @@ export class Coordinator {
   }
 
   /** What the tab gave, measured: a shape nobody can read is then visible, not guessed (#59). */
+  /**
+   * The strip the human types in (#108), when the room has panes and the human's terminal is where the
+   * coordinator runs. The room pane keeps the transcript; typing moves to this pane, which forwards each
+   * line to the room pane's stdin through herdr.
+   *
+   * Failure here is not a failed boot: a room without an input strip is the room that existed before it,
+   * and the human can still type into the transcript. The note says which one they got.
+   */
+  private async openInputPane(): Promise<void> {
+    if (!this.panes?.openInputPane) return;
+    const roomPane = process.env.HERDR_PANE_ID;
+    if (roomPane === undefined || roomPane === "") return;
+    const statusPath = join(this.config.config.room_dir, "input-status");
+    const scriptPath = join(this.config.config.room_dir, "input.sh");
+    try {
+      await writeFile(statusPath, "", "utf8");
+      await writeFile(scriptPath, inputScript({ roomPane, status: statusPath }), "utf8");
+      // `bash`, not `sh`: `read -e` is what gives the strip line editing (arrow keys, history).
+      this.inputPaneId = await this.panes.openInputPane({
+        id: "input",
+        title: "› input",
+        command: ["bash", scriptPath],
+      });
+      this.inputStatusPath = statusPath;
+    } catch (error: unknown) {
+      this.telemetry.log("warn", "input pane unavailable", { error: errorMessage(error) });
+      this.printLine(`input: no separate input strip (${errorMessage(error)}) - type in this pane`);
+    }
+  }
+
+  /**
+   * What happened to a line the human typed, in the input strip (#108).
+   *
+   * State, never timing: the coordinator already knows whether a line queued behind a run, joined the wave
+   * or was refused, so the strip reads that from a fact rather than guessing from a pause.
+   */
+  private noteInput(text: string): void {
+    if (this.inputStatusPath === null) return;
+    void appendFile(this.inputStatusPath, `${text}\n`, "utf8").catch((error: unknown) => {
+      this.telemetry.log("warn", "input status write failed", { error: errorMessage(error) });
+    });
+  }
+
   private printLayout(): void {
     if (!this.panes) return;
     const report = this.panes.layoutReport?.() ?? null;

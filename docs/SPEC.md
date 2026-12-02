@@ -523,7 +523,9 @@ Layout (agent panes created at boot, via `herdr pane split` / `run` / `rename`; 
 
 ```
 ┌─────────────────────────────────────────────────────┐
-│ pane "room"   : coordinator terminal (stream + input)│
+│ pane "room"   : coordinator terminal (transcript only)│
+├─────────────────────────────────────────────────────┤
+│ pane "input"  : the human types here                  │
 ├──────────────────────────┬──────────────────────────┤
 │ pane "@dev1"             │ pane "@dev2"              │
 │  (tail agent log)        │  (tail agent log)         │
@@ -532,6 +534,12 @@ Layout (agent panes created at boot, via `herdr pane split` / `run` / `rename`; 
 │                          │  (tail agent log)         │
 └──────────────────────────┴──────────────────────────┘
 ```
+
+The input strip (#108) takes `INPUT_ROWS` from the bottom of the chat region, after the agent panes
+exist, so it lands under the transcript and above them. Echo is turned off in the room pane — its
+terminal is output only, and the human's line is the room's own `[supervisor]` record rather than two
+copies of the same keystrokes — and restored on every exit path, a signal included, because a terminal
+left silent does not echo the next command anybody types in it.
 
 The drawing above is an illustration, not a promise: the actual shape follows the tab. The manager
 reads `herdr pane layout --current` for the tab's size in cells and asks `src/layout.ts`

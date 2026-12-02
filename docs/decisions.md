@@ -1288,3 +1288,27 @@ may expect every agent to have, which now has to be stated in the template. The 
 the operator's config directory existing; on a machine with no `auth.json` the room still boots and fails at the
 provider, which is the honest failure but a later one than a missing binary.
 
+## D53 — The human types in a pane of their own, and the transcript is output only
+
+**Context.** The room pane is one terminal: it prints the transcript and reads the human's keystrokes. That meant
+the human typed inside the thing they were reading, the terminal echoed it, and the room printed the same line
+again as `[supervisor] …` — two renderings of one message, and a transcript that could not be read while writing
+(#108).
+
+**Decision.** The pane keeps the transcript and nothing else. A strip at the bottom of the chat region takes the
+typed line, forwards it with `herdr pane run` into the room pane's stdin — the path a keystroke already took — and
+echo is turned off in the room pane, restored on every exit path. What happened to a line (queued behind a run,
+joined the wave) reaches the strip as a note the coordinator writes and the strip tails, so it is state read from
+the room, not a guess from a pause.
+
+**Rejected.** Leaving typing where it was and accepting the double render: it is the complaint, not a workaround
+for it. A fifo or a socket between the two panes: `herdr pane run` is text plus Enter in one measured call, and an
+in-process reader keeps one owner of the queue-versus-join decision. Inferring delivery status from how long the
+transcript takes to change: it reads a slow provider as a refusal. And a full-screen TUI in the room pane: the
+agents' panes are separate terminals, so the room is already a layout, not a frame buffer.
+
+**Cost.** One more pane, and `INPUT_ROWS` rows of transcript. The relay is a shell loop, so its line editing is
+the shell's (`read -e`) rather than a richer editor, and history dies with the pane. `stty -echo` is a terminal
+state the process must give back — a crash that skips the restore leaves that pane silent, which is why the
+restore is registered on exit rather than at the end of a happy path.
+

@@ -1,4 +1,5 @@
 #!/usr/bin/env bun
+import { execFileSync } from "node:child_process";
 import { createInterface } from "node:readline";
 import { join } from "node:path";
 import { loadConfig } from "./config";
@@ -6,6 +7,7 @@ import { RoomStore } from "./store";
 import { JsonlTelemetry } from "./telemetry";
 import { RealPiAgentClient } from "./real/pi-agent-client-real";
 import { HerdrPaneManagerReal } from "./real/herdr-pane-manager-real";
+import { silenceEcho } from "./terminal";
 import { Coordinator } from "./coordinator";
 import { createShutdown } from "./shutdown";
 import { LaunchGuardError } from "./launch-guard";
@@ -30,6 +32,20 @@ async function main(): Promise<void> {
   const telemetry = new JsonlTelemetry(join(config.config.room_dir, "telemetry.jsonl"));
   const pi = new RealPiAgentClient({ roomDir: config.config.room_dir, debug });
   const panes = process.env.HERDR_ENV === "1" ? new HerdrPaneManagerReal({ cwd: process.cwd() }) : null;
+  // Typing moved to the input strip, so this pane is output only: its echo is what printed the human's
+  // line a second time (#108). Restored on every exit path, including the Ctrl-C one, because a terminal
+  // left silent is a terminal whose next command nobody can see.
+  const restoreEcho =
+    panes !== null && process.stdin.isTTY === true
+      ? silenceEcho((args) => {
+          try {
+            execFileSync("stty", args, { stdio: [process.stdin, "ignore", "ignore"] });
+          } catch {
+            // Not every terminal answers stty; the room runs either way.
+          }
+        })
+      : null;
+  if (restoreEcho !== null) process.on("exit", restoreEcho);
   // The room's transcript, beside the JSONL record: the pane's scrollback is not a record
   // and closing the pane used to lose the run (#59).
   const roomLog = createRoomLog(join(config.config.room_dir, "room.log"));

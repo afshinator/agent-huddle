@@ -2,6 +2,7 @@ import { test, expect, describe } from "bun:test";
 import {
   chooseLayout,
   sliceRatios,
+  INPUT_ROWS,
   MIN_CHAT_COLS,
   MIN_CHAT_ROWS,
   MIN_PANE_COLS,
@@ -99,5 +100,23 @@ describe("chooseLayout", () => {
       expect(plan.chat.height).toBeGreaterThanOrEqual(MIN_CHAT_ROWS);
       expect(plan.panes).toHaveLength(count);
     }
+  });
+
+  test("an input strip sits at the bottom of the chat region and costs it rows (#108)", () => {
+    const wide = chooseLayout({ width: 181, height: 57, count: 3, inputRows: INPUT_ROWS });
+    expect(wide).not.toBeNull();
+    const plan = wide!;
+    expect(plan.input).not.toBeNull();
+    // Bottom edge of the chat region, same width, exactly the rows asked for.
+    expect(plan.input!.height).toBe(INPUT_ROWS);
+    expect(plan.input!.y + plan.input!.height).toBe(plan.chat.y + plan.chat.height);
+    expect(plan.input!.width).toBe(plan.chat.width);
+    // The transcript keeps its floor with the strip taken out of it.
+    expect(plan.chat.height - plan.input!.height).toBeGreaterThanOrEqual(MIN_CHAT_ROWS);
+  });
+
+  test("a tab too short for the strip and a readable transcript has no strip rather than a squeezed one", () => {
+    // No answer at all is the honest reply: the caller then says the tab is too small.
+    expect(chooseLayout({ width: 181, height: 40, count: 3, inputRows: INPUT_ROWS, minChatRows: 40 })).toBeNull();
   });
 });
