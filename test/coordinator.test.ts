@@ -407,6 +407,30 @@ describe("The run's cost summary (§76)", () => {
     });
   });
 
+  test("the block is a stop-time snapshot, and says so when a turn was still running (#106)", async () => {
+    await harness({ leadless: true, color: false }, async ({ coordinator, pi, out }) => {
+      // A held turn: the agent RPC is alive and answering, and the turn has not settled, which is the only
+      // shape a signal can arrive in.
+      pi.script("dev1", [{ lastText: "still thinking", hold: true }]);
+      pi.setSessionStats("dev1", {
+        tokens: { input: 7, output: 3, cacheRead: 0, cacheWrite: 0, total: 10 },
+        cost: null,
+        toolCalls: 1,
+      });
+      const run = coordinator.submit("@dev1 go");
+      await waitUntil(() => pi.calls.some((call) => call.op === "prompt"), 2000);
+
+      await coordinator.shutdown();
+      await run.catch(() => undefined);
+
+      const printed = out.join("");
+      expect(printed.match(/── spend ──/g) ?? []).toHaveLength(1);
+      expect(printed).toContain("10 tokens");
+      // The contract, stated where a human reads the number: it was taken while the agents could still answer.
+      expect(printed).toContain("stopped with a turn in flight");
+    });
+  });
+
   test("two dispatching lines print no block between them, and one after them (#106)", async () => {
     await harness({ leadless: true, color: false }, async ({ coordinator, pi, out }) => {
       pi.script("dev1", [{ lastText: "first" }]);

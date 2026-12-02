@@ -501,9 +501,13 @@ export class Coordinator {
   async shutdown(): Promise<void> {
     this.debug("room stop start");
     this.stopping = true;
-    // The session's cost, once, before the panes go: this is the only place it prints (#106), and both ways a
-    // room ends — a typed `DONE` and a signal — come through here.
+    // The session's cost, once, and taken here on purpose: the figures come from the agents' own RPC, which
+    // is alive now and gone once they are stopped, so reading after the children go would read nothing at all
+    // (#106). A turn still in flight is the cost of this ordering, and the room says so rather than pretending
+    // the total is final.
+    const midTurn = this.inFlight > 0;
     if (!this.spendPrinted) await this.printSpend();
+    if (midTurn && this.spendPrinted) this.printLine("· stopped with a turn in flight - its last usage may be missing");
     // The input strip is the room's own pane: it goes with the room, before the agents' panes do, so a
     // prompt is never left accepting lines nothing reads (#108).
     if (this.inputPaneId !== null && this.panes) {

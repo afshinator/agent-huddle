@@ -603,7 +603,9 @@ reading it is meant to inform (#106):
 ```
 
 The rows are the session's totals, which is what makes one block enough; per turn, `bun src/timings.ts <run>`
-answers what each turn spent, from `telemetry.jsonl` rather than from the pane.
+answers what each turn spent, from `telemetry.jsonl` rather than from the pane. The total is read from the agents
+while they can still answer — their RPC is what reports it and it is gone once they stop — so a room stopped
+mid-turn prints one line saying so: `· stopped with a turn in flight - its last usage may be missing`.
 
 A provider that reports no cost prints `cost unknown` and the total prints `unknown`: a room must not
 claim a run was free because its provider stayed quiet. A cost under a cent prints four decimals —
