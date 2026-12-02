@@ -1257,3 +1257,27 @@ tests only by constructing the room that asks for it, which is more test setup t
 need. And the golden copies are maintained files: they rebaseline only when a room's configuration is meant to
 change, and a rebaseline that comes with no explanation is the same defect the check exists to catch.
 
+## D52 — A room's agents run under a config of the room's own, not the operator's
+
+**Context.** Each agent is spawned as a `pi` child, and `pi` reads the operator's config directory: extensions
+included. The first live run of the roundtable room recorded two `tool bash failed` notices that came from an
+extension on one machine — it classifies a turn as a question when the human's line ends in `?` and refuses
+mutating tools — so the clerk could not investigate on exactly the turns it was asked a question. Nothing in the
+room's template or prompts produced that; it was the host's harness arriving through the spawn.
+
+**Decision.** The spawn passes `PI_CODING_AGENT_DIR=<room_dir>/agents/pi-config/`, a directory this repo writes
+before the first agent starts: an empty `settings.json`, plus `auth.json`, `models.json` and `models-store.json`
+symlinked from the operator's config so the room still authenticates and still knows its model catalogue.
+Extensions, packages and skills are absent by construction.
+
+**Rejected.** `--no-extensions` alone: measured on a real spawn, it did not disable a settings-configured
+extension — the same prompt was refused with the same message. Copying the operator's whole config directory and
+filtering one key: it would silently inherit the next thing the operator configures. Copying credentials rather
+than linking them: a room directory is gitignored scratch that outlives nothing, and a stale token in it would
+present as a room that cannot authenticate.
+
+**Cost.** A room no longer inherits anything the operator configures for their own work — including tools they
+may expect every agent to have, which now has to be stated in the template. The symlinks make the room depend on
+the operator's config directory existing; on a machine with no `auth.json` the room still boots and fails at the
+provider, which is the honest failure but a later one than a missing binary.
+

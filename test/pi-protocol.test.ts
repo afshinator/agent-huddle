@@ -176,6 +176,13 @@ describe("RealPiAgentClient child environment", () => {
       expect(env).toContain("PI_TEST_INTEGRATION=0");
       // panes are the room's own business, so the herdr gate passes through untouched
       expect(env).toContain("HERDR_ENV=1");
+      // #104: a scoped config of its own, and that config carries no extensions — operator extensions are
+      // settings-configured, so `--no-extensions` alone left one of them refusing a room agent's tool call.
+      const scoped = /PI_CODING_AGENT_DIR=(.*)/.exec(env)?.[1]?.trim();
+      expect(scoped).toBeDefined();
+      const settings = JSON.parse(await Bun.file(join(scoped!, "settings.json")).text()) as Record<string, unknown>;
+      expect(settings.extensions).toBeUndefined();
+      expect(settings.packages).toBeUndefined();
     } finally {
       if (saved.integration === undefined) delete process.env.PI_TEST_INTEGRATION;
       else process.env.PI_TEST_INTEGRATION = saved.integration;

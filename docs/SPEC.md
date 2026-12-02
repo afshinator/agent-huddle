@@ -480,6 +480,13 @@ pi --mode rpc \
 - `--session-id <id>` pins a stable, resumable session across restarts (D3/D7).
 - `--system-prompt` + `--append-system-prompt` carry role + social contract (§5).
 - Working directory = the project `cwd` (so agents share the workspace the human launched in).
+- `PI_CODING_AGENT_DIR` points at `<room_dir>/agents/pi-config/`, a config directory this repo writes
+  before the first spawn: an empty `settings.json`, and the operator's `auth.json`, `models.json` and
+  `models-store.json` symlinked in so the room can authenticate. Extensions, packages and skills are
+  deliberately absent (#104). Operator extensions are settings-configured, so `--no-extensions` does not
+  remove them — measured on a real spawn, where a question-ended prompt still hit a guard extension and
+  refused an agent's `bash` — and a room whose tool access depends on whose machine booted it cannot produce
+  reproducible evidence.
 
 ### 7.2 RPC protocol usage
 
