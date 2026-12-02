@@ -1171,12 +1171,11 @@ going may be reading the transcript rather than watching the room.
 constant in `src/config.ts` and set per room. It is opt-in: a room that sets no ceiling has none, which is every
 room today. The count only means something a second time while D47's interjection is on — with a human line
 still resetting the chain, the hop cap already bounds an unattended run, and the two would measure the same
-thing. At the count the coordinator dispatches nothing,
-appends
-one notice carrying the count and the spend, and leaves the room open: the agents keep their sessions, the
-transcript keeps growing, and the human's next line resets the count and the debate continues with its context
-intact. It is not a chain halt and not a wrap-up: nothing is asked of the agents and no concluding turn is
-bought.
+thing. At the head of the next pending wave, once the count has reached or exceeded the configured value,
+the coordinator dispatches nothing in that wave and appends one notice carrying the count. It leaves the room
+open: the agents keep their sessions, the transcript keeps growing, and the human's next line resets the count
+and the debate continues with its context intact. It is not a chain halt and not a wrap-up: nothing is asked of
+the agents and no concluding turn is bought.
 
 **Rejected:** a spend ceiling (a provider may report no cost at all, and `unknown` cannot be compared to a
 limit); a wall-clock ceiling (a turn may legitimately take minutes, so time measures the provider, not the room);
