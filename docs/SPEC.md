@@ -539,7 +539,9 @@ The input strip (#108) takes `INPUT_ROWS` from the bottom of the chat region, af
 exist, so it lands under the transcript and above them. Echo is turned off in the room pane — its
 terminal is output only, and the human's line is the room's own `[supervisor]` record rather than two
 copies of the same keystrokes — and restored on every exit path, a signal included, because a terminal
-left silent does not echo the next command anybody types in it.
+left silent does not echo the next command anybody types in it. The strip is polled while the room runs:
+if it dies, echo comes back and the room says once that typing has moved to the transcript (#109). A
+strip that cannot be opened fails the boot instead, since there is nothing to fall back to.
 
 The drawing above is an illustration, not a promise: the actual shape follows the tab. The manager
 reads `herdr pane layout --current` for the tab's size in cells and asks `src/layout.ts`

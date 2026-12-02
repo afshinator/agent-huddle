@@ -1312,3 +1312,9 @@ the shell's (`read -e`) rather than a richer editor, and history dies with the p
 state the process must give back — a crash that skips the restore leaves that pane silent, which is why the
 restore is registered on exit rather than at the end of a happy path.
 
+**Amendment (#109).** The strip can die under a live room, and nothing watched it. It is now polled while the
+room runs; when the pane is gone the room turns echo back on, says so once, and reading resumes from the
+transcript's own stdin — the room that existed before the strip. Failing the boot was rejected here: a room
+mid-conversation is worth keeping, and the pre-strip path is a working one. A strip that cannot be *opened* is
+still fatal, because then there is nothing to fall back to and echo is already off.
+

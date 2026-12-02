@@ -110,6 +110,20 @@ export class HerdrPaneManagerReal implements HerdrPaneManager {
     await this.exec(["pane", "close", paneId]);
   }
 
+  /**
+   * Whether the pane still exists (#109). `pane layout --pane` refuses for an id herdr no longer has, which
+   * is the cheapest question the CLI answers about a single pane — `pane read` on a dead id also fails, but
+   * reading a pane to ask whether it exists is a side effect this does not need.
+   */
+  async hasPane(paneId: PaneId): Promise<boolean> {
+    try {
+      await this.exec(["pane", "layout", "--pane", paneId]);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   /** The pane this slot occupies, laying the agent region out on first use. */
   private async paneFor(slot: number, slots: number): Promise<PaneId> {
     if (this.assignment === null) await this.layoutAgentPanes(slots);

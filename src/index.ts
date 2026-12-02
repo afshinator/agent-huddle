@@ -62,6 +62,8 @@ async function main(): Promise<void> {
     telemetry,
     panes,
     debug,
+    // If the strip dies under a live room, echo comes back so the transcript can take typing again (#109).
+    ...(restoreEcho !== null ? { restoreEcho } : {}),
     stdout: roomLog,
     // The coordinator cannot see a terminal through a wrapped stdout, so the caller decides (#67).
     color: colorEnabled(process.env, process.stdout.isTTY === true),

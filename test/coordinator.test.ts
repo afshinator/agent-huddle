@@ -76,6 +76,7 @@ async function harness(
     unattendedTurns?: number;
     debate?: boolean;
     interject?: boolean;
+    restoreEcho?: () => void;
   },
   fn: (h: Harness) => Promise<void>,
 ): Promise<void> {
@@ -104,6 +105,9 @@ async function harness(
       ...(opts.now ? { now: opts.now } : {}),
       ...(opts.cwd ? { cwd: opts.cwd } : { cwd: dir }),
       inboxPollMs: 5,
+      // The strip watcher runs on a timer; tests drive it fast and supply the echo restore they can see.
+      inputWatchMs: 5,
+      ...(opts.restoreEcho ? { restoreEcho: opts.restoreEcho } : {}),
       ...(opts.agentStream ? { agentStream: opts.agentStream } : {}),
       ...(opts.inboxRead ? { inboxRead: opts.inboxRead } : {}),
       ...(opts.roomLogPath ? { roomLogPath: opts.roomLogPath } : {}),
@@ -1645,6 +1649,28 @@ describe("the input strip (#108)", () => {
         // Echo is already off in the room pane when this runs, so a fallback that says "type here" would be
         // asking the human to type where nothing shows (#108).
         await expect(coordinator.boot()).rejects.toThrow(/input pane unavailable/);
+      });
+    } finally {
+      if (saved === undefined) delete process.env.HERDR_PANE_ID;
+      else process.env.HERDR_PANE_ID = saved;
+    }
+  });
+
+  test("a strip that dies under a live room gives typing back to the transcript (#109)", async () => {
+    const saved = process.env.HERDR_PANE_ID;
+    process.env.HERDR_PANE_ID = "w1:p1";
+    try {
+      let restored = 0;
+      await harness({ leadless: true, restoreEcho: () => void (restored += 1) }, async ({ coordinator, panes, out }) => {
+        await coordinator.boot();
+        // The pane goes away the way a killed shell takes it: closed, with the room still running.
+        await panes.close("input");
+        await waitUntil(() => out.join("").includes("type in this pane"), 2000);
+
+        expect(restored).toBe(1);
+        expect(out.join("")).toContain("the strip is gone");
+        // And the room is still a room: the next line dispatches.
+        expect(coordinator.workInFlight()).toBe(false);
       });
     } finally {
       if (saved === undefined) delete process.env.HERDR_PANE_ID;

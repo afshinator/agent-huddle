@@ -88,6 +88,10 @@ export interface CoordinatorDeps {
   inboxRead?: (path: string) => Promise<string>;
   /** Lifecycle trace; `AH_DEBUG=1` in the CLI wires it (#55). Silent by default. */
   debug?: Debug;
+  /** Puts the terminal back the way it was. Called when the input strip dies under the room (#109). */
+  restoreEcho?: () => void;
+  /** How often the room checks that the strip still exists. Tests drive it down; the room does not care. */
+  inputWatchMs?: number;
 }
 
 /**
@@ -137,6 +141,10 @@ export class Coordinator {
   private inputPaneId: string | null = null;
   /** Where the coordinator records what happened to a typed line, for the input pane to tail. */
   private inputStatusPath: string | null = null;
+  /** Watches the strip while the room runs: a pane that dies silently takes the human's only input (#109). */
+  private inputWatch: ReturnType<typeof setInterval> | null = null;
+  private readonly restoreEcho: (() => void) | null = null;
+  private readonly inputWatchMs: number;
   private readonly debug: Debug;
 
   constructor(deps: CoordinatorDeps) {
@@ -147,6 +155,8 @@ export class Coordinator {
     this.panes = deps.panes ?? null;
     this.cwd = deps.cwd ?? process.cwd();
     this.stdout = deps.stdout ?? process.stdout;
+    this.restoreEcho = deps.restoreEcho ?? null;
+    this.inputWatchMs = deps.inputWatchMs ?? 2000;
     this.roomLogPath = deps.roomLogPath;
     this.color = deps.color;
     this.chat = new ChatStream(
@@ -496,6 +506,7 @@ export class Coordinator {
     // The input strip is the room's own pane: it goes with the room, before the agents' panes do, so a
     // prompt is never left accepting lines nothing reads (#108).
     if (this.inputPaneId !== null && this.panes) {
+      this.stopInputWatch();
       try {
         await this.panes.close(this.inputPaneId);
       } catch (error: unknown) {
@@ -901,6 +912,7 @@ export class Coordinator {
         command: ["bash", scriptPath],
       });
       this.inputStatusPath = statusPath;
+      this.watchInputPane();
     } catch (error: unknown) {
       // Fatal, not a fallback: the room pane's echo is already off by the time this runs, so "type in this
       // pane" would be a silent input surface — the one failure the strip exists to prevent (#108). Failing
@@ -908,6 +920,45 @@ export class Coordinator {
       this.telemetry.log("error", "input pane unavailable", { error: errorMessage(error) });
       throw new Error(`input pane unavailable: ${errorMessage(error)} - the room cannot take input without it`);
     }
+  }
+
+  /**
+   * Watch the strip while the room runs (#109).
+   *
+   * The room pane's echo is off, so a strip that disappears takes the human's only input surface and leaves
+   * no trace. The fallback is the room that existed before the strip: echo back on, one line saying where to
+   * type, and the transcript's own stdin resumes being the channel — which keeps a working conversation
+   * working instead of killing it because a pane died.
+   */
+  private watchInputPane(): void {
+    if (this.inputPaneId === null || !this.panes?.hasPane) return;
+    const paneId = this.inputPaneId;
+    this.inputWatch = setInterval(() => {
+      void this.panes?.hasPane?.(paneId).then(
+        (alive) => {
+          if (!alive) this.inputPaneGone();
+        },
+        () => {
+          // A manager that cannot answer is not evidence the pane died; asking again is free.
+        },
+      );
+    }, this.inputWatchMs);
+    // A poll must not hold the process open on its own: shutdown clears it, and an exit should not wait.
+    this.inputWatch.unref?.();
+  }
+
+  private inputPaneGone(): void {
+    this.stopInputWatch();
+    this.inputPaneId = null;
+    this.inputStatusPath = null;
+    this.restoreEcho?.();
+    this.printLine("input: the strip is gone - echo restored, type in this pane");
+    this.telemetry.log("warn", "input pane vanished");
+  }
+
+  private stopInputWatch(): void {
+    if (this.inputWatch !== null) clearInterval(this.inputWatch);
+    this.inputWatch = null;
   }
 
   /**

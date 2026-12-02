@@ -33,6 +33,8 @@ export interface HerdrPaneManager {
   openAgentPane(spec: PaneSpec): Promise<PaneId>;       // one per agent
   /** The strip the human types in (#108). Absent on a manager that has no room for one. */
   openInputPane?(spec: PaneSpec): Promise<PaneId>;
+  /** Whether a pane this manager opened still exists (#109). Absent: the room cannot tell. */
+  hasPane?(paneId: PaneId): Promise<boolean>;
   layoutReport?(): PaneLayoutReport | null;             // measured shape, once panes exist
   tailLog(paneId: PaneId, logFile: string): Promise<void>;
   readOutput(paneId: PaneId): Promise<string>;          // herdr pane read; tests assert
@@ -106,6 +108,12 @@ export class FakeHerdrPaneManager implements HerdrPaneManager {
 
   async readOutput(paneId: PaneId): Promise<string> {
     return this.requirePane(paneId).output;
+  }
+
+  /** A pane the fake closed is gone; nothing else ever removes one (#109). */
+  async hasPane(paneId: PaneId): Promise<boolean> {
+    const pane = this.panes.get(paneId);
+    return pane !== undefined && !pane.closed;
   }
 
   async close(paneId: PaneId): Promise<void> {
