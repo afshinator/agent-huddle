@@ -400,6 +400,31 @@ describe("The run's cost summary (§76)", () => {
       expect(printed).not.toContain("── spend ──");
     });
   });
+
+  test("a block says what it added, so two blocks in a row are not the same numbers twice (#102)", async () => {
+    await harness({ leadless: true, color: false }, async ({ coordinator, pi, out }) => {
+      pi.script("dev1", [{ lastText: "first" }]);
+      pi.setSessionStats("dev1", {
+        tokens: { input: 100, output: 0, cacheRead: 0, cacheWrite: 0, total: 100 },
+        cost: null,
+        toolCalls: 1,
+      });
+      await coordinator.submit("@dev1 one");
+
+      pi.script("dev1", [{ lastText: "second" }]);
+      pi.setSessionStats("dev1", {
+        tokens: { input: 250, output: 0, cacheRead: 0, cacheWrite: 0, total: 250 },
+        cost: null,
+        toolCalls: 1,
+      });
+      await coordinator.submit("@dev1 two");
+
+      const printed = out.join("");
+      // Running totals repeat; the added figure is what tells the human which block was which.
+      expect(printed).toContain("── spend ── +100 tokens since the last block");
+      expect(printed).toContain("── spend ── +150 tokens since the last block");
+    });
+  });
   test("each agent's tokens and cost are printed once the chain is done", async () => {
     await harness({ task: "do the work", color: false }, async ({ coordinator, pi, out, dir }) => {
       pi.script("lead", [{ lastText: "Got it: start\nDONE" }]);
@@ -1537,7 +1562,8 @@ describe("the unattended ceiling in a room (#101)", () => {
       await coordinator.submit("@dev1 decide whether the cache ships");
 
       const printed = out.join("");
-      expect(printed).toMatch(/· round closed after \d+ turns · last word @dev2/);
+      // Clocked like every other room line: printed bare it was the one line in the pane without a time (#102).
+      expect(printed).toMatch(/\d\d:\d\d:\d\d \[room\] · round closed after \d+ turns · last word @dev2/);
       // The round line comes before the block that carries the cost, so the two read as one event.
       expect(printed.indexOf("round closed")).toBeLessThan(printed.indexOf("── spend ──"));
     });

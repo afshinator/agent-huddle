@@ -789,8 +789,15 @@ export class Coordinator {
       ceiling.lastSpeakerId === null
         ? "nobody"
         : this.config.agentById.get(ceiling.lastSpeakerId)?.handle ?? ceiling.lastSpeakerId;
-    this.printLine(`· round closed after ${ceiling.turns} turns · last word ${who}`);
+    // Same shape as every other room line, clock included: printed bare it was the only line in the pane
+    // without a time, and in a transcript of two agents arguing the time is how order is read (#102).
+    this.stdout.write(
+      roomLine("room", stampNow(), `· round closed after ${ceiling.turns} turns · last word ${who}\n`, (h) => this.colourFor(h)),
+    );
   }
+
+  /** Cumulative tokens at the previous block: what the next one reports as added (#102). */
+  private lastSpendTokens = 0;
 
   private async printSpend(): Promise<void> {
     const rows: Array<{ agentId: string; handle: string; tokens: number; cost: number | null; toolCalls: number }> = [];
@@ -813,12 +820,15 @@ export class Coordinator {
     }
     if (rows.length === 0) return;
 
-    const tokens = rows.reduce((n, r) => n + r.tokens, 0);
-    const costs = rows.map((r) => r.cost);
+    const tokens = rows.reduce((n, r) => n + r.tokens, 0);    const costs = rows.map((r) => r.cost);
     const known = costs.filter((c): c is number => c !== null);
     const sum = known.reduce((a, b) => a + b, 0);
     const total = known.length === 0 ? "unknown" : `$${sum < 0.01 ? sum.toFixed(4) : sum.toFixed(2)}`;
-    this.printLine("── spend ──");
+    // What this block adds over the last one: the rows below are running totals, so consecutive blocks read
+    // as the same numbers printed again unless the block says what changed (#102).
+    const added = tokens - this.lastSpendTokens;
+    this.lastSpendTokens = tokens;
+    this.printLine(added > 0 ? `── spend ── +${added} tokens since the last block` : "── spend ──");
     for (const r of rows) {
       // A run under a cent is not free: $0.0036 printed as $0.00 reads as "no cost" (#76).
       const cost = r.cost === null ? "cost unknown" : `$${r.cost < 0.01 ? r.cost.toFixed(4) : r.cost.toFixed(2)}`;

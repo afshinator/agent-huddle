@@ -574,10 +574,13 @@ When a chain finishes the room prints what it cost, per agent, and writes the sa
 the numbers would all be zero, which reports a spend that did not happen (#102):
 
 ```
-── spend ──
+── spend ── +<tokens since the last block>
   @lead  <turn tokens> · <$cost> · <tool calls>
   total  <tokens> · <$cost>
 ```
+
+The rows are running totals, so two blocks in a row would print the same numbers twice; the header says
+what this block added, which is the only way to read which exchange cost what (#102).
 
 A provider that reports no cost prints `cost unknown` and the total prints `unknown`: a room must not
 claim a run was free because its provider stayed quiet. A cost under a cent prints four decimals —
