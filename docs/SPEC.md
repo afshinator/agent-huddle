@@ -294,6 +294,8 @@ Each agent spawns with two prompt layers:
 ```
 You are {handle} in the shared room "{roomName}".
 Every room message is shown to you as context.
+Everything you write is shown to every agent in the room; there is no private channel.
+A message that mentions nobody is context for everyone and starts nobody's turn.
 - If a message mentions you ({handle}), respond from your lane: {role}.
 - If a message mentions only other agents, read it and stay quiet — do not reply.
 - If the lead addresses you directly, respond from your lane.

@@ -51,6 +51,8 @@ describe("buildSocialContract", () => {
     expect(buildSocialContract(dev1, cfg())).toBe(
       'You are @dev1 in the shared room "tiny-factory".\n' +
         "Every room message is shown to you as context.\n" +
+        "Everything you write is shown to every agent in the room; there is no private channel.\n" +
+        "A message that mentions nobody is context for everyone and starts nobody's turn.\n" +
         "- If a message mentions you (@dev1), respond from your lane: Implement features and tests..\n" +
         "- If a message mentions only other agents, read it and stay quiet — do not reply.\n" +
         "- If the lead addresses you directly, respond from your lane.\n" +

@@ -57,6 +57,11 @@ export function buildSocialContract(agent: AgentSpec, config: LoadedConfig): str
   const lines = [
     `You are ${agent.handle} in the shared room "${roomName}".`,
     "Every room message is shown to you as context.",
+    // #107: the contract said what the agent receives and never what it sends, so a mention could be read
+    // as a private aside. Both halves of the room's shape are stated here rather than left to a template's
+    // prose, which only some rooms carry.
+    "Everything you write is shown to every agent in the room; there is no private channel.",
+    "A message that mentions nobody is context for everyone and starts nobody's turn.",
     `- If a message mentions you (${agent.handle}), respond from your lane: ${agent.role}.`,
     "- If a message mentions only other agents, read it and stay quiet — do not reply.",
     `- If ${boss} addresses you directly, respond from your lane.`,
