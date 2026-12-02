@@ -1,6 +1,6 @@
-# Status — v1.1
+# Status — v1.2
 
-Version: **v1.1** · 2026-11-20 · code at commit `0bcb9b3` · spec: [`SPEC.md`](SPEC.md) · decisions:
+Version: **v1.2** · 2026-12-02 · code at commit `1519d20` · spec: [`SPEC.md`](SPEC.md) · decisions:
 [`decisions.md`](decisions.md) · evidence: [`runs/`](runs/), [`rca/`](rca/)
 
 Capabilities listed here are backed by a test or a live run. Each claim names its evidence: a run note
@@ -48,14 +48,25 @@ neither a lead nor an agent. `ack_scope: off` is the matching switch for the hum
 acknowledgement is owed and the social contract states none. A room that states a lead takes exactly
 the path it took before this existed.
 
+**A room the human can lead live.** Three switches make a room a conversation rather than a job, each
+reached by configuration and none of them a default: `interject: on` lets a line typed while the room is
+talking join the wave already running instead of queueing behind it, steering every agent whose turn is
+in flight; `unattended_turns: <n>` bounds how many turns the room dispatches without the human, and at
+the count — which resets on the human's own line — it dispatches nothing further, records one notice
+and one round line naming the last speaker, and stays open; and a `DONE` typed at the terminal closes a
+room with no lead, after the wave in flight settles, recorded as a message so the transcript says what
+ended it. The ceiling is checked before the hop cap, so when both are due the ceiling reports and no
+concluding turn is bought. `rooms/templates/roundtable/` is the room that uses all four.
+
 **Mentions decide who acts, nothing else.** `@agent` dispatches those agents, `@all` dispatches
 everyone, `no mention activates nobody` — the message is still delivered to every agent as context, so
 information can be shared without starting work. The startup `task:` is the one exception: it targets
 the lead. A reply's mention of **its own author** is ignored.
 
 **Bounded, observable chains.** Hops count against `max_hops`; at the cap the lead gets one wrap-up
-prompt and each dispatched specialist one concluding turn, then a `hop_limit_reached` halt. The chain
-completes only on the lead's line that is exactly `DONE`. Agent failure, abort or a dead child halts
+prompt and each dispatched specialist one concluding turn, then a `hop_limit_reached` halt. An agent's
+line that is exactly `DONE` signs off the chain only where a lead exists; a room with no lead has no such
+sign-off, and the human's own `DONE` closes it instead. Agent failure, abort or a dead child halts
 with a `notice` and marks the agent `error`.
 
 **Two input channels, one conversation.** The coordinator's terminal is the room: its stdin takes
@@ -106,6 +117,11 @@ started.
 | Prep room repairs a ticket and the same command boots the resolver room on the repaired body, with no second launch | `2026-11-25-prep-and-claims-runs` |
 | Prep room refuses a ticket whose ask has no observable end state, publishing nothing | `2026-11-25-prep-and-claims-runs` |
 | A room ends without `DONE` when its own gate is red — the lead declines to certify | `2026-11-25-prep-and-claims-runs` |
+| A line typed into a leadless room mid-debate joins the wave already running — the ask and the interjection share one chain id — instead of starting a chain of its own | `2026-12-02-live-room-roundtable` |
+| Two agents argue from the decision alone, a third stays silent until addressed and then answers from the record, and the debate ends on a reply that names nobody | `2026-12-02-live-room-roundtable` |
+| The unattended ceiling stops dispatch and prints the notice and round line, and the human's next line resumes the room with its context intact | `2026-12-02-live-room-roundtable` |
+| The human's `DONE` closes a room with no lead, recorded as the final message, with no spend block of its own | `2026-12-02-live-room-roundtable` |
+| A room opens idle with no ask, prints no brief, and dispatches nothing until the human speaks | `2026-12-02-live-room-roundtable` |
 
 ## Proven against the real thing (`test:live`, and probes)
 
@@ -180,6 +196,13 @@ started.
 | `@lead` is an unknown handle in a room nobody leads, while a peer's handle still resolves | `test/router.test.ts`, #98, D48 |
 | A leadless snapshot writes no `lead` and replays to the same roster; every committed snapshot that has one still replays | `test/room-run.test.ts`, `test/run-snapshot-replay.test.ts`, #98, D48 |
 | A message that addresses nobody in a leadless room reads as `brief —`, an agent's `DONE` marks no sign-off, and the hop cap spends no wrap-up turn | `test/turn-loop.test.ts`, #98, D48 |
+| Every shipped room resolves to a committed golden config, and a change to a default shows up as a golden diff rather than as a silent behaviour change; the goldens cover every room and nothing that is not one | `test/config-golden.test.ts`, `test/fixtures/config-golden/`, #96, D51 |
+| A committed run snapshot replays to the same resolved config, so a past run's collateral is read rather than re-derived | `test/run-snapshot-replay.test.ts`, `test/fixtures/run-snapshots/`, #96 |
+| One function owns the `handle (HH:MM:SS):` form — the wave and the dispatch path both call it, so a duplicated template fails the case even when the output matches; the label was seen in a room in `2026-12-02-live-room-roundtable` | `test/turn-loop.test.ts` (structural: source grep), #97 |
+| The human's `DONE` closes a room with no lead after the wave in flight settles, is recorded as a message, and adds no spend block; a room with a lead never closes that way | `test/coordinator.test.ts`, #99, D48 |
+| A line typed while a wave runs joins it instead of queueing, reaches every agent whose turn is in flight, and a failed steer is a notice rather than the end of the chain | `test/turn-loop.test.ts`, `test/coordinator.test.ts`, #100, D47 |
+| The unattended ceiling is checked before the hop cap, counts dispatched turns since the human's last line, resets on a submitted, interjected or pane line and not on a boot task, and a room that sets no ceiling runs exactly as before | `test/turn-loop.test.ts`, `test/coordinator.test.ts`, `test/config.test.ts`, #101, D49 |
+| A room that sets no interjection and no ceiling resolves to the config it resolved to before the keys existed, and a run's resolved snapshot carries both when the room sets them | `test/config-golden.test.ts`, `test/room-run.test.ts`, #96, #100, #101, D51 |
 
 ## Not proven
 
@@ -252,6 +275,15 @@ started.
 - **The tool-substitution rules are enforced outside this repo.** `sed -n` file slices, heredoc file writes,
   interpreter rewrites and `git add -A` are refused by a user-level agent extension, so a clone gets the rules
   in `AGENTS.md` without the check.
+
+## v1.1 (superseded 2026-12-02, commit `1519d20`)
+
+v1.1's claims and their evidence are unchanged in [`runs/`](runs/) and were carried forward above. One
+v1.1 behaviour was replaced:
+
+| v1.1 | v1.2 | Why |
+|---|---|---|
+| The chain completes only on the lead's line that is exactly `DONE` | an agent's `DONE` signs off a chain only where a lead exists; in a room with no lead it marks no sign-off, and the human's own `DONE` closes the room | the authority moved with the lead becoming optional, and a room the human runs needs a way for the human to end it (D48, #98, #99) |
 
 ## v1 (superseded 2026-11-20, commit `2cc434a`)
 
