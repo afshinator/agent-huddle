@@ -1,6 +1,7 @@
-# Status — v1.2
+# Status — v1.3
 
-Version: **v1.2** · 2026-12-02 · code at commit `1519d20` · spec: [`SPEC.md`](SPEC.md) · decisions:
+Version: **v1.3** · 2026-12-02 · code at commit `5fd63bd` (the last commit touching `src/` or `test/`:
+`git log -1 --format=%h -- src test`) · spec: [`SPEC.md`](SPEC.md) · decisions:
 [`decisions.md`](decisions.md) · evidence: [`runs/`](runs/), [`rca/`](rca/)
 
 Capabilities listed here are backed by a test or a live run. Each claim names its evidence: a run note
@@ -58,6 +59,21 @@ naming the last speaker, and stays open; and a `DONE` typed at the terminal clos
 room with no lead, after the wave in flight settles, recorded as a message so the transcript says what
 ended it. The ceiling is checked before the hop cap, so when both are due the ceiling reports and no
 concluding turn is bought. `rooms/templates/roundtable/` is the room that uses all four.
+
+**The human types in a pane of their own.** With panes, the room pane carries the transcript and nothing else:
+a strip at the bottom of the chat region takes the typed line and hands it to the room's stdin through `herdr`, so
+the room keeps one reader and the queue-versus-join decision stays where it was. The room pane's terminal echo is
+turned off — the human's line is the room's own `[supervisor]` record, not two copies of one keystroke — and put
+back on every exit path, signal included. What happened to a line (queued behind a run, joined the wave) reaches
+the strip as a note the coordinator writes and the strip tails, so it is state rather than a guess from a pause.
+If the strip disappears under a live room, echo comes back, one line says so and typing returns to the
+transcript; a strip that cannot be opened at all fails the boot, because there is nothing to fall back to (#108,
+#109, D53).
+
+**A room's agents run under the room's config, not the operator's.** Each agent spawns with
+`PI_CODING_AGENT_DIR` pointing at a config directory this repo writes: an empty `settings.json` with the
+operator's credentials and model catalogue symlinked in, and no extensions, packages or skills. A run's tool
+access is therefore the room's decision rather than whatever the host has installed (#104, D52).
 
 **Mentions decide who acts, nothing else.** `@agent` dispatches those agents, `@all` dispatches
 everyone, `no mention activates nobody` — the message is still delivered to every agent as context, so
@@ -123,6 +139,7 @@ started.
 | The unattended ceiling stops dispatch and prints the notice and round line, and the human's next line resumes the room with its context intact | `2026-12-02-live-room-roundtable` |
 | The human's `DONE` closes a room with no lead, recorded as the final message, with no spend block of its own | `2026-12-02-live-room-roundtable` |
 | A room opens idle with no ask, prints no brief, and dispatches nothing until the human speaks | `2026-12-02-live-room-roundtable` |
+| The input strip sits under the transcript at the height the plan reserved, a line typed there reaches the room once with no terminal echo, a queued or joined line says which in the strip, and killing the strip restores echo and hands typing back while the room keeps running | `2026-12-02-input-strip` |
 
 ## Proven against the real thing (`test:live`, and probes)
 
@@ -167,7 +184,13 @@ started.
 | A turn that times out hands on what it streamed, so the agent it named is still dispatched | `test/turn-loop.test.ts`, D20 |
 | An acknowledgement prints when the turn starts working, not when it ends | `test/chat-stream.test.ts`, `test/coordinator.test.ts`, D21 |
 | Per-turn timing readout: first token, tool time, longest gap and what preceded it | `test/timings.test.ts`, `test/coordinator.test.ts`, `test/pi-protocol.test.ts`, D22 |
-| Per-agent tokens and cost printed at the end, `unknown` where the provider is silent | `test/coordinator.test.ts`, D22 |
+| Per-agent tokens and cost printed once, when the session ends — not after a chain, and not mid-conversation — `unknown` where the provider is silent, and one line saying a stop mid-turn may have missed its last usage | `test/coordinator.test.ts`, D22, #106 |
+| A room's agents spawn under a config directory of the room's own: `PI_CODING_AGENT_DIR` is in the child's environment, and the `settings.json` it names carries no `extensions` and no `packages`, so an operator's extension cannot gate a room's tools | `test/pi-protocol.test.ts`, D52, #104 |
+| The input strip is `INPUT_ROWS` at the bottom of the chat region in both layouts, and the relay sends each line to the room pane with one `herdr pane run` | `test/layout.test.ts`, `test/pane-command.test.ts`, D53, #108 |
+| Echo is turned off in the room pane and restored by a guard that is idempotent, so a close and a signal cannot toggle the terminal twice | `test/terminal.test.ts`, #108 |
+| The strip's status note is the coordinator's own knowledge — queued behind a run, or joined the wave — never an inference from how long the transcript takes to change | `test/coordinator.test.ts`, #108, #109 |
+| A strip that dies mid-run restores echo, prints one line and hands typing back to the transcript while the room and its agents keep running | `test/coordinator.test.ts`, #109 |
+| A strip that cannot be opened fails the boot instead of leaving a silent input surface | `test/coordinator.test.ts`, #108 |
 | `… said go. DONE` ends the chain; `almost DONE` does not, and an empty reply owes no ack | `test/turn-loop.test.ts`, D21 |
 | A turn's messages print on their own lines even when the provider streams them glued | `test/chat-stream.test.ts`, `test/pi-protocol.test.ts`, D20 |
 | A turn's settled text is every assistant message it contains, and a message boundary starts a new room line | `test/pi-protocol.test.ts` (two stubs) |
@@ -238,6 +261,16 @@ started.
   pane, are proven by test only.
 
 ## Known limits
+
+- **The input strip is watched by asking herdr whether its pane still exists**, not by watching a process: a
+  pane whose shell died but whose id herdr still lists reads as alive, and that shape is untested (#109). The
+  relay has the same blind spot from the other side — after an abnormal room death it keeps typing into the
+  room pane's shell (#108).
+- **The cost block is a stop-time snapshot.** It is read from the agents' RPC while they can still answer,
+  because that is the only source and it dies with them, so a long in-flight turn may be undercounted; the room
+  says so in one line rather than presenting the number as final (#106).
+- **`stty -echo` is terminal state the room must give back.** The restore is registered on exit and on a
+  signal; a crash that skips both leaves that pane silent, and nothing in the room can put it back (#108).
 
 - **An agent cannot run the live adapter tests from inside a room.** Every `pi` child is spawned with
   `PI_TEST_INTEGRATION=0` (#58), so a `bun test` inside a room skips the `herdr`/`pi` integration
