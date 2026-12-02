@@ -1,6 +1,6 @@
 # The live room — roundtable, run 011 (`_run/011-roundtable2`)
 
-Date: 2026-12-02 · base commit `09174e7` on `design/live-room` · one run, one provider set · worktree
+Date: 2026-12-02 · base commit `bffd8c5` on `design/live-room` · one run, one provider set · worktree
 `../agent-huddle-011-roundtable2`, detached · ask: none, typed live.
 
 This is the episode `#102` needs: a room with no lead, no ask and no definition of done, in which the
@@ -44,10 +44,18 @@ bun -e 'const l=(await Bun.file("_run/011-roundtable2/messages.jsonl").text()).t
 # 00:16:11 dab3 "@clerk did they agree on anything?"
 ```
 
-Two chains carried four turns before the first notice, and the interjection shares `8195` with the line
-that started it. The first run of this room did not: all six of its lines had chain ids of their own,
-because the resolved config carried neither `interject` nor `unattended_turns` — that defect and its fix
-are `#102`'s own commit history.
+Two chains carried the turns before the first notice, and the interjection shares `8195` with the line that
+started it:
+
+```bash
+bun -e 'const l=(await Bun.file("_run/011-roundtable2/messages.jsonl").text()).trim().split("\n").map(JSON.parse); const by={}; for (const m of l) if (m.kind==="agent") by[m.chainId.slice(0,4)]=(by[m.chainId.slice(0,4)]??0)+1; console.log(JSON.stringify(by))'
+# {"8195":2,"34c1":6,"dab3":7}
+```
+
+`8195` carried two agent turns and ended when the human interjected; `34c1` carried six and ended at the
+first ceiling notice. The first run of this room did not look like this: all six of its supervisor lines
+had chain ids of their own, because the resolved config carried neither `interject` nor
+`unattended_turns` — that defect and its fix are `#102`'s own commit history.
 
 The ceiling fired twice, and both firings name the count and the speaker:
 
@@ -66,16 +74,29 @@ but the number it reports can exceed the value it was set to, and the round line
 quote.
 
 The silence after the first notice was not an ending: the human's `@clerk` line at 16:16:11 resumed the
-room, which is what "waiting for you, not finished" means in practice. `@clerk` had said nothing for four
-and a half minutes before that line, and nothing in the config would have stopped it — `dispatch_scope:
-anyone` dispatches anyone mentioned, and it was not mentioned. Its prompt held it out.
+room, which is what "waiting for you, not finished" means in practice. `@clerk` had said nothing between
+the room's first line and that call, and nothing in the config would have stopped it — `dispatch_scope:
+anyone` dispatches anyone mentioned, and it was not mentioned. Its prompt held it out, and it answered 12
+seconds after being addressed:
 
-The round ended on its own once, at 16:17:49, on a reply that addressed nobody:
+```bash
+bun -e 'const l=(await Bun.file("_run/011-roundtable2/messages.jsonl").text()).trim().split("\n").map(JSON.parse); const call=l.find(m=>m.kind==="user"&&m.text.includes("@clerk")); const reply=l.find(m=>m.kind==="agent"&&m.handle==="@clerk"); console.log("silent for", (new Date(call.ts)-new Date(l[0].ts))/1000, "s before the call; answered in", (new Date(reply.ts)-new Date(call.ts))/1000, "s")'
+# silent for 286.724 s before the call; answered in 12.027 s
+```
+
+The round's last reply addressed nobody, at 16:17:49:
 
 ```bash
 rg -n 'Decision reached' _run/011-roundtable2/room.log
 # 16:17:49 [advocate] Decision reached. The ceiling (`unattended_turns`) lives in the template …
 ```
+
+What this establishes is the shape and no more: the reply names no handle, which is D50's rule, and the
+line is followed one second later by the second ceiling notice. This episode therefore cannot say the
+round ended *because* of D50 rather than because the same wave hit the ceiling — both were due at once,
+and the ceiling is the brake that reports. The claim the run supports is "the concluding reply supplies
+D50's no-mention shape" or the chain terminates; that the termination was D50's would need an episode
+whose ceiling is high enough not to fire, which this one does not provide.
 
 And the human's `DONE` is the last thing in the record, as a message rather than a vanished keystroke:
 
@@ -117,3 +138,8 @@ value. The third agent's silence is a prompt holding it out, not a router exclus
 distinguish "was briefed and stayed quiet" from "had nothing to say" beyond the fact that it answered
 correctly when finally addressed. Human-shaped decisions the room made along the way — whether a ceiling
 belongs to a template or a run — are the agents' conclusions, not this repo's.
+
+And one thing this run explicitly cannot separate: the concluding reply named nobody and the ceiling was
+due in the same wave, so the round's own end and the brake's are indistinguishable here. D50's rule is
+shown in the reply's shape, not in the chain's termination; a run with a ceiling high enough not to fire
+would be needed to say which stopped it.
