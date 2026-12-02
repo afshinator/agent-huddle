@@ -65,6 +65,17 @@ describe("chooseLayout", () => {
     expect(plan.panes[0]!.width).toBeGreaterThanOrEqual(MIN_PANE_COLS);
   });
 
+  test("the strip is the bottom of the chat region in the beside layout too (#108)", () => {
+    // The carve splits the room pane downwards whatever side the agents are on, so a side strip would be a
+    // shape the plan promised and the code never made.
+    const plan = chooseLayout({ width: 220, height: 40, count: 2, inputRows: INPUT_ROWS })!;
+    expect(plan.orientation).toBe("beside");
+    expect(plan.input).not.toBeNull();
+    expect(plan.input!.height).toBe(INPUT_ROWS);
+    expect(plan.input!.width).toBe(plan.chat.width);
+    expect(plan.input!.y + plan.input!.height).toBe(plan.chat.y + plan.chat.height);
+  });
+
   test("a short wide tab puts the agents beside the chat, because a top chat would be a letterbox", () => {
     // 30 rows cannot give the chat 24 rows and leave usable panes below it, so the chat
     // moves to the left and keeps its full height

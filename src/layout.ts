@@ -151,9 +151,10 @@ export function chooseLayout(input: {
             : { x: 0, y: 0, width: chatWidth, height },
         input:
           inputRows > 0
-            ? orientation === "above"
-              ? { x: 0, y: chatHeight - inputRows, width, height: inputRows }
-              : { x: chatWidth - inputRows, y: 0, width: inputRows, height }
+            ? // Always the bottom of the chat region, whatever side the agents are on: the strip is carved by
+              // splitting the room pane downwards, so a rect that described a side strip would be geometry the
+              // carve never makes (#108).
+              { x: 0, y: chatHeight - inputRows, width: chatWidth, height: inputRows }
             : null,
         panes: rects,
         columns,

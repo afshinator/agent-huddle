@@ -1636,6 +1636,22 @@ describe("the input strip (#108)", () => {
     }
   });
 
+  test("a strip that cannot open fails the boot instead of leaving a silent input surface", async () => {
+    const saved = process.env.HERDR_PANE_ID;
+    process.env.HERDR_PANE_ID = "w1:p1";
+    try {
+      await harness({ leadless: true }, async ({ coordinator, panes }) => {
+        panes.failOn("input", new Error("no room for a strip"));
+        // Echo is already off in the room pane when this runs, so a fallback that says "type here" would be
+        // asking the human to type where nothing shows (#108).
+        await expect(coordinator.boot()).rejects.toThrow(/input pane unavailable/);
+      });
+    } finally {
+      if (saved === undefined) delete process.env.HERDR_PANE_ID;
+      else process.env.HERDR_PANE_ID = saved;
+    }
+  });
+
   test("a line that joins the running wave says so too", async () => {
     const saved = process.env.HERDR_PANE_ID;
     process.env.HERDR_PANE_ID = "w1:p1";

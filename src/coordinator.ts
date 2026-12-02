@@ -882,8 +882,8 @@ export class Coordinator {
    * coordinator runs. The room pane keeps the transcript; typing moves to this pane, which forwards each
    * line to the room pane's stdin through herdr.
    *
-   * Failure here is not a failed boot: a room without an input strip is the room that existed before it,
-   * and the human can still type into the transcript. The note says which one they got.
+   * Failure here is fatal rather than a fallback: the room pane's echo is off before this runs, so a room
+   * that cannot open the strip has no visible place to type (#108).
    */
   private async openInputPane(): Promise<void> {
     if (!this.panes?.openInputPane) return;
@@ -902,8 +902,11 @@ export class Coordinator {
       });
       this.inputStatusPath = statusPath;
     } catch (error: unknown) {
-      this.telemetry.log("warn", "input pane unavailable", { error: errorMessage(error) });
-      this.printLine(`input: no separate input strip (${errorMessage(error)}) - type in this pane`);
+      // Fatal, not a fallback: the room pane's echo is already off by the time this runs, so "type in this
+      // pane" would be a silent input surface — the one failure the strip exists to prevent (#108). Failing
+      // boot is loud and reversible: the exit hook puts echo back on the way out.
+      this.telemetry.log("error", "input pane unavailable", { error: errorMessage(error) });
+      throw new Error(`input pane unavailable: ${errorMessage(error)} - the room cannot take input without it`);
     }
   }
 
