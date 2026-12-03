@@ -43,12 +43,13 @@ out({ id: "cli:ok", result: {} });
 
 async function withStub(
   fn: (h: { manager: HerdrPaneManagerReal; log: () => Promise<string[][]> }) => Promise<void>,
+  chatHeight = "25",
 ): Promise<void> {
   const dir = await mkdtemp(join(tmpdir(), "ah-pane-"));
   const stub = join(dir, "herdr");
   const log = join(dir, "argv.log");
   const counter = join(dir, "counter");
-  await writeFile(stub, STUB.replace("${CHAT_HEIGHT}", "25"), "utf8");
+  await writeFile(stub, STUB.replace("${CHAT_HEIGHT}", chatHeight), "utf8");
   await chmod(stub, 0o755);
   await writeFile(log, "", "utf8");
   process.env.STUB_LOG = log;
@@ -121,5 +122,21 @@ describe("HerdrPaneManagerReal layout", () => {
         manager.openAgentPane({ id: "a", title: "@a", slot: 1, slots: 12 }),
       ).rejects.toThrow(/cannot hold 12 agent panes/);
     });
+  }, 20_000);
+
+  test("the input strip is the one split that keeps focus (#112)", async () => {
+    // The room pane's echo is off by the time the strip exists, so a strip that does not hold focus is a
+    // room whose keystrokes land in a pane that prints nothing. Every other split must stay unfocused, or
+    // the agents' panes steal the cursor while the human reads.
+    await withStub(async ({ manager, log }) => {
+      await manager.openInputPane({ id: "input", title: "› input", command: ["bash", "/tmp/input.sh"] });
+      const strip = (await log()).find((c) => c[0] === "pane" && c[1] === "split");
+      expect(strip).not.toContain("--no-focus");
+    }, "49");
+    await withStub(async ({ manager, log }) => {
+      await manager.openAgentPane({ id: "a", title: "@a", slot: 1, slots: 2 });
+      const agent = (await log()).find((c) => c[0] === "pane" && c[1] === "split");
+      expect(agent).toContain("--no-focus");
+    }, "49");
   }, 20_000);
 });

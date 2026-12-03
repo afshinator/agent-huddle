@@ -1325,3 +1325,8 @@ transcript's own stdin — the room that existed before the strip. Failing the b
 mid-conversation is worth keeping, and the pre-strip path is a working one. A strip that cannot be *opened* is
 still fatal, because then there is nothing to fall back to and echo is already off.
 
+**Amendment (#112).** The strip was opened as a split that kept no focus, while the room pane kept it and echo
+was off there — so the human's keystrokes landed in the one pane that prints nothing. The strip is now the only
+split that takes focus, and `test/herdr-pane-layout.test.ts` asserts both halves: the strip omits `--no-focus` and
+an agent pane still passes it.
+

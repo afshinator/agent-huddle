@@ -73,7 +73,12 @@ export class HerdrPaneManagerReal implements HerdrPaneManager {
           `leaves fewer than the ${MIN_CHAT_ROWS} a readable transcript needs`,
       );
     }
-    const paneId = await this.splitPane(before.chatPaneId, "down", (chatHeight - INPUT_ROWS) / chatHeight);
+    const paneId = await this.splitPane(
+      before.chatPaneId,
+      "down",
+      (chatHeight - INPUT_ROWS) / chatHeight,
+      true,
+    );
     try {
       if (spec.command && spec.command.length > 0) await this.run(paneId, spec.command);
       await this.rename(paneId, spec.title);
@@ -248,13 +253,20 @@ export class HerdrPaneManagerReal implements HerdrPaneManager {
   }
 
   /** Split `target`; the ratio is what that pane keeps. */
-  private async splitPane(target: PaneId, direction: "down" | "right", ratio: number): Promise<PaneId> {
+  private async splitPane(
+    target: PaneId,
+    direction: "down" | "right",
+    ratio: number,
+    // Only the input strip takes focus: it is where the human types, and the room pane's echo is off by the
+    // time it exists. An agent pane that takes focus moves the cursor out of the strip mid-sentence (#112).
+    focus = false,
+  ): Promise<PaneId> {
     const stdout = await this.exec([
       "pane", "split", target,
       "--direction", direction,
       "--ratio", ratio.toFixed(4),
       "--cwd", this.cwd,
-      "--no-focus",
+      ...(focus ? [] : ["--no-focus"]),
     ]);
     let rec: unknown;
     try {
