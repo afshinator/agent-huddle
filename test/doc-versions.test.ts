@@ -23,8 +23,9 @@ describe("the docs agree about the version", () => {
     expect({ readme: readmeVersion() }).toEqual({ readme: statusVersion() });
   });
 
-  test("each file states exactly one current version", () => {
-    // A second sentence claiming a different version is the same defect one line further down.
+  test("each canonical version statement appears once", () => {
+    // A second README sentence, or a second `Version:` line, claiming a different version is the same
+    // defect one line further down. STATUS's H1 is a separate statement and is deliberately not counted.
     expect([...read("README.md").matchAll(/\b(v\d+(?:\.\d+)+) is implemented\b/g)]).toHaveLength(1);
     expect([...read("docs/STATUS.md").matchAll(/^Version: \*\*/gm)]).toHaveLength(1);
   });
