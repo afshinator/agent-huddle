@@ -30,11 +30,16 @@ const scanMaintainedDocs = (files: readonly string[]): string[] =>
   );
 
 describe("docs point at things that exist", () => {
-  test("every file:line reference in decisions.md and STATUS.md resolves", () => {
-    // `finance-hub:`-prefixed pointers are cross-repo and cannot be checked from this tree.
+  test("every file:line reference in decisions.md, STATUS.md, AGENTS.md and the retros resolves", () => {
+    // `finance-hub:`-prefixed pointers are cross-repo and cannot be checked from this tree. A retro is a
+    // dated record, so a pointer that stops resolving fails here rather than rotting quietly — the fix is
+    // to write the search, not the line.
     const pointer = /\b(?:(finance-hub):)?((?:src|rooms|test|docs)\/[\w./-]+\.(?:ts|sh|md)):(\d+)(?:-(\d+))?\b/g;
+    const retros = readdirSync(repo + "docs/retro")
+      .filter((name) => name.endsWith(".md"))
+      .map((name) => `docs/retro/${name}`);
     const bad: string[] = [];
-    for (const doc of ["docs/decisions.md", "docs/STATUS.md"]) {
+    for (const doc of ["docs/decisions.md", "docs/STATUS.md", "AGENTS.md", ...retros]) {
       for (const [, otherRepo, file, from, to] of read(doc).matchAll(pointer)) {
         if (otherRepo !== undefined) continue;
         if (!existsSync(repo + file)) {
