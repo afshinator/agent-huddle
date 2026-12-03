@@ -30,10 +30,12 @@ export const CHAT_SHARE = 0.5;
 /**
  * Rows reserved at the bottom of the chat pane for the line the human types (#108).
  *
- * Three: a prompt, the line being written, and the status note that says what happened to the last
- * one. Two rows shows a prompt and a status but no room to type; four is a pane with empty lines in it.
+ * Four: a banner, the status note that says what happened to the last line, and two rows for the line being
+ * written — a wrapped sentence stays readable at one row, and two is where a real instruction fits (#113).
+ * The banner and the status share the pane because a prompt with no instructions is the state this strip was
+ * built to end.
  */
-export const INPUT_ROWS = 3;
+export const INPUT_ROWS = 4;
 
 export interface Rect {
   x: number;
