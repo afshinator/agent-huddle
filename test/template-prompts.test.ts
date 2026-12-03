@@ -26,6 +26,7 @@ const EXEMPT: Record<string, string> = {
   "docs-audit": "an inventory of docs, no ticket claims; it already carries its own two-minute budget",
   "ticket-prep": "repairs a ticket's claims block before a resolver room starts; it writes no code and no ask",
   roundtable: "a conversation with no lead, no ask and no gate: it decides nothing and reports nothing to a checker",
+  "dev-room": "two devs and a reviewer in a live conversation the human leads: it dispatches no ask and answers to no checker",
 };
 
 const CHECKERS = ["dev1.md", "reviewer.md"];

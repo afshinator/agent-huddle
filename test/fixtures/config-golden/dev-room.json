@@ -1,0 +1,110 @@
+{
+  "source": "rooms/templates/dev-room/template.yaml",
+  "room": {
+    "name": "dev-room",
+    "room_dir": "rooms/dev-room",
+    "max_hops": 12,
+    "turn_timeout_ms": 900000,
+    "launch_guard": "warn",
+    "ack_scope": "off",
+    "dispatch_scope": "anyone",
+    "interject": true,
+    "unattended_turns": 6,
+    "agents": [
+      {
+        "id": "dev1",
+        "handle": "@dev1",
+        "role": "Make the change the human asked for, in the worktree, with the test that would fail without it. Name the files you touched.",
+        "system_prompt_file": "rooms/templates/dev-room/prompts/dev1.md",
+        "provider": "commandcode",
+        "model": "deepseek/deepseek-v4.1-flash",
+        "thinking": "high",
+        "tools": [
+          "read",
+          "grep",
+          "bash",
+          "write",
+          "edit"
+        ]
+      },
+      {
+        "id": "dev2",
+        "handle": "@dev2",
+        "role": "Work the same problem from the other side: find what dev1's change breaks, then fix the part of it that is wrong.",
+        "system_prompt_file": "rooms/templates/dev-room/prompts/dev2.md",
+        "provider": "commandcode",
+        "model": "gpt-5.6-luna",
+        "thinking": "high",
+        "tools": [
+          "read",
+          "grep",
+          "bash",
+          "write",
+          "edit"
+        ]
+      },
+      {
+        "id": "reviewer",
+        "handle": "@reviewer",
+        "role": "Read the diff and run the check yourself. Name the defect, the file and the line, or say the change holds. Never edits a file.",
+        "system_prompt_file": "rooms/templates/dev-room/prompts/reviewer.md",
+        "provider": "commandcode",
+        "model": "deepseek/deepseek-v4-pro",
+        "thinking": "high",
+        "tools": [
+          "read",
+          "grep",
+          "bash"
+        ]
+      }
+    ]
+  },
+  "agents": [
+    {
+      "id": "dev1",
+      "handle": "@dev1",
+      "role": "Make the change the human asked for, in the worktree, with the test that would fail without it. Name the files you touched.",
+      "system_prompt_file": "rooms/templates/dev-room/prompts/dev1.md",
+      "provider": "commandcode",
+      "model": "deepseek/deepseek-v4.1-flash",
+      "thinking": "high",
+      "tools": [
+        "read",
+        "grep",
+        "bash",
+        "write",
+        "edit"
+      ]
+    },
+    {
+      "id": "dev2",
+      "handle": "@dev2",
+      "role": "Work the same problem from the other side: find what dev1's change breaks, then fix the part of it that is wrong.",
+      "system_prompt_file": "rooms/templates/dev-room/prompts/dev2.md",
+      "provider": "commandcode",
+      "model": "gpt-5.6-luna",
+      "thinking": "high",
+      "tools": [
+        "read",
+        "grep",
+        "bash",
+        "write",
+        "edit"
+      ]
+    },
+    {
+      "id": "reviewer",
+      "handle": "@reviewer",
+      "role": "Read the diff and run the check yourself. Name the defect, the file and the line, or say the change holds. Never edits a file.",
+      "system_prompt_file": "rooms/templates/dev-room/prompts/reviewer.md",
+      "provider": "commandcode",
+      "model": "deepseek/deepseek-v4-pro",
+      "thinking": "high",
+      "tools": [
+        "read",
+        "grep",
+        "bash"
+      ]
+    }
+  ]
+}
