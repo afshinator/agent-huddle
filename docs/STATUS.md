@@ -337,3 +337,6 @@ Bump the version line on a release. Keep the previous version's claims — move 
 describe the code into a `## v<N>` section with what replaced them, rather than deleting them silently.
 Attach a run note, a live test, or a test file to every capability added. A capability without any of
 those belongs under **Not proven**.
+
+`README.md` states the current version too, in its opening paragraph, and `test/doc-versions.test.ts`
+fails when the two disagree — bump both in the same commit or the gate stops you.
