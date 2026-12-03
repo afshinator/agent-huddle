@@ -3,7 +3,7 @@
 Pointers, not rules. Anything a script or test can enforce lives there instead.
 
 - **Gate:** `bun run check` (typecheck then tests). Live adapter tests are skipped by default and CI sets `PI_TEST_INTEGRATION=0`; run them with `bun run test:live`.
-- **Spec:** `docs/SPEC.md`. §9 is the per-seam failure grammar (what rejects, when, idempotency, listener behaviour). §10 is error handling and recovery. §12 is how to write a DoD bullet.
+- **Spec:** `docs/SPEC.md`. §9 is the per-seam failure grammar (what rejects, when, idempotency, listener behaviour). §10 is error handling and recovery. §12.1 is how to write a DoD bullet.
 - **What v1 actually does, and what it cannot:** `docs/STATUS.md` — capabilities with the run or test behind each, then the limits.
 - **Decisions:** `docs/decisions.md` — one entry per choice whose *reason* is not visible in the code, numbered D1 upward, each with the rejected alternative and the accepted cost. Read it before changing a seam, the store, the `DONE` rule, or a boot-time ordering. History is cited by commit sha, not issue number: the numbers in the 2026-11-21 commit messages above this repo's issue range (`#79`–`#86`) never existed as issues here, and `#78` now names an unrelated ticket.
 - **Why v1 produced 27 findings:** `docs/rca/2026-11-20-v1-defects.md`, with the six ranked process changes.

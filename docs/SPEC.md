@@ -835,13 +835,17 @@ export interface Telemetry {
 
 Each ticket is one fresh context window, ships a working increment, and depends only on earlier tickets. Tests use the fakes; the final ticket swaps in real `pi`/`herdr`. The per-slice ticket files (`docs/tickets/T1..T19`) were deleted once every slice landed; this table and the tests it names are the record, and the reasons behind the slices are in `decisions.md`.
 
-**How to write a DoD bullet** (post-RCA rule; a bullet that says "persists state" cannot fail):
+### 12.1 How to write a DoD bullet
+
+A bullet that says "persists state" cannot fail, so it cannot be a criterion. Post-RCA rules:
 
 - Name the **exit paths and state**, not the capability.
   - Not: "persist `RoomState`". Instead: "`startedAt` and each agent's `pid`/`sessionDir` are identical across boot, submit, halt, shutdown, and after re-reading the file".
   - Not: "atomic write". Instead: "a partial final line reads as N complete messages plus one skipped".
 - Every seam method the ticket implements needs its failure case in the DoD (rejects / returns / hangs), because §9's failure table is the contract.
 - Fakes must be able to fail: a DoD that needs a rejection names the fake's failure knob (`failOn`) or the ticket adds one.
+- **A criterion is written after the command that decides it has been run.** One invented from the shape of the fix encodes the author's assumption, which is the one thing a criterion exists to test.
+- **A claim about an artefact is written from a read of it, not from what its author believes they did.** A close that says "the docs moved with it" is a claim about two files; only a read of both settles it.
 
 | # | Ticket | Deliverable (DoD) | Depends on |
 |---|---|---|---|

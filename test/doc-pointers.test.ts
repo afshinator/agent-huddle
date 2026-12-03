@@ -93,6 +93,17 @@ describe("docs point at things that exist", () => {
     expect(bad).toEqual([]);
   });
 
+  test("every section pointer AGENTS.md makes names a heading in SPEC.md", () => {
+    // "§12.1 is how to write a DoD bullet" is only a pointer if that heading exists. A renamed heading is
+    // otherwise silent, which is how this one spent its life aimed at a section about ticket slices.
+    const headings = [...read("docs/SPEC.md").matchAll(/^#{2,4} (\d+(?:\.\d+)?)[.\s]/gm)].map(([, num]) => num);
+    const bad = [...read("AGENTS.md").matchAll(/§(\d+(?:\.\d+)?)/g)]
+      .map(([, num]) => num)
+      .filter((num) => !headings.includes(num))
+      .map((num) => `AGENTS.md points at §${num}, which is not a heading in SPEC.md`);
+    expect(bad).toEqual([]);
+  });
+
   test("every commit sha the docs cite is a commit in this repo", () => {
     // A sha is the durable form of "the work behind this paragraph". All-digit tokens are values, not shas.
     const bad: string[] = [];
