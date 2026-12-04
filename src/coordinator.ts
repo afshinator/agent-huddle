@@ -18,7 +18,7 @@ import type { Debug } from "./debug";
 import { guardMessage, guardWarning, inspectLaunchDir, LaunchGuardError } from "./launch-guard";
 import type { RoomMessage } from "./messages";
 import type { ChainState, RoomState, RoomStatus } from "./state";
-import { ChatStream, roomLine } from "./chat-stream";import { colorOf, markMentions, markOf, plainName } from "./colors";
+import { ChatStream, roomLine } from "./chat-stream";import { colorOf, markMentions, markOf, plainName, speakerStyle } from "./colors";
 import { stampNow } from "./stamp";
 import { TurnTrace } from "./turn-trace";
 
@@ -1100,8 +1100,9 @@ export class Coordinator {
   private colourFor(handle: string): string | null {
     if (!this.color) return null;
     const agent = this.config.allAgents.find((a) => a.handle === handle);
-    if (!agent) return null;
-    const slot = this.config.allAgents.indexOf(agent);
-    return colorOf(agent.id, slot);
+    // An agent is styled by its identity, the human and the room by their name; both payloads come from
+    // `src/colors.ts`, so no call site here spells a colour or a bold (#114).
+    if (agent === undefined) return speakerStyle(handle);
+    return colorOf(agent.id, this.config.allAgents.indexOf(agent));
   }
 }

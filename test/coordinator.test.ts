@@ -5,8 +5,7 @@ import { execFile } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Coordinator, FAILURE_LEVEL, roomStatusOf, type FailureOp } from "../src/coordinator";
-import { colorOf } from "../src/colors";
-import { RoomStore } from "../src/store";
+import { colorOf, STAMP_RGB, stripAnsi } from "../src/colors";import { RoomStore } from "../src/store";
 import { RecordingTelemetry } from "./recording-telemetry";
 import { FakePiAgentClient } from "../src/seams/pi-agent-client";
 import { FakeHerdrPaneManager } from "../src/seams/herdr-pane-manager";
@@ -522,9 +521,10 @@ describe("What a room message is allowed to look like (§room)", () => {
 
       const text = out.join("");
       // The room speaks as itself, with a clock and a `·` marker: attributable, and still not a
-      // participant's message (#65).
-      expect(text).toMatch(/\d\d:\d\d:\d\d \[room\] · @lead answered a direct message without "Got it: …"/);
-      expect(text).not.toMatch(/\d\d:\d\d:\d\d \[lead\] @lead answered/);
+      // participant's message (#65). Styling is #114's business, so the claim is read off the plain text.
+      const plain = stripAnsi(text);
+      expect(plain).toMatch(/\d\d:\d\d:\d\d \[room\] · @lead answered a direct message without "Got it: …"/);
+      expect(plain).not.toMatch(/\d\d:\d\d:\d\d \[lead\] @lead answered/);
     });
   }, 20_000);
 });
@@ -549,8 +549,26 @@ describe("Agent colours in the room (#66)", () => {
     });
   }, 20_000);
 
-  test("a pane title carries a coloured mark, since it cannot carry an escape", async () => {
-    await harness({ task: "do the work", color: true }, async ({ coordinator, pi, panes }) => {
+  // #114: the supervisor and the room are speakers too. Their styles are fixed by name, and the clock
+  // beside each line keeps its own colour, so nothing about a speaker's style lands on the time.
+  test("the supervisor and the room are styled by name, and dev2 by identity", async () => {
+    await harness({ leadless: true, debate: true, color: true }, async ({ coordinator, pi, out }) => {
+      pi.script("dev2", [{ lastText: "nothing to report" }]);
+      await coordinator.boot();
+      await coordinator.submit("@dev2 say hi");
+      // A line that addresses nobody prints the room's own notice, the other speaker in the transcript.
+      await coordinator.submit("just thinking out loud");
+
+      const text = out.join("");
+      const clock = `\\u001b\\[38;2;${STAMP_RGB.join(";")}m\\d{2}:\\d{2}:\\d{2}\\u001b\\[0m`;
+      // Bold teal on the tag, the clock's own grey on the clock: the style is the speaker's, not the line's.
+      expect(text).toMatch(new RegExp(`${clock} \\u001b\\[1;38;2;0;168;168m\\[supervisor\\]\\u001b\\[0m`));
+      expect(text).toMatch(new RegExp(`${clock} \\u001b\\[1m\\[room\\]\\u001b\\[0m`));
+      expect(text).toContain(`\u001b[${colorOf("dev2", 2)}m[dev2]\u001b[0m`);
+    });
+  }, 20_000);
+
+  test("a pane title carries a coloured mark, since it cannot carry an escape", async () => {    await harness({ task: "do the work", color: true }, async ({ coordinator, pi, panes }) => {
       pi.script("lead", [{ lastText: "Got it: start\nDONE" }]);
       await coordinator.boot();
 

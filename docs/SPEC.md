@@ -640,7 +640,10 @@ subject (#70) — it is **inverted** instead, so `@reviewer verify this` reads a
 word (#77, 1715407). Only handles the room knows are styled, and only where the `@` starts a word. The agent panes cannot carry an escape — herdr prints a pane title as text — so each title starts with a
 coloured mark instead (`🟨 @lead`), taken from the same table in `src/colors.ts`. `output.log` is a file
 and stays plain. The table lives in
-`src/colors.ts` and nowhere else (#66). Colours are 24-bit RGB so they do not
+`src/colors.ts` and nowhere else (#66), together with the two speakers that are not agents: the human's
+`[supervisor]` tag is bold teal and the room's own `[room]` tag is bold and uncoloured, fixed by name and
+never by a roster slot, and a named agent keeps its colour and mark wherever the roster puts it (#114). A
+speaker's style is on the tag: the clock beside it keeps its own colour and carries no bold. Colours are 24-bit RGB so they do not
 change with the reader's terminal theme. `AH_COLOR=1` forces colour, `AH_COLOR=0` or `NO_COLOR` disables
 it, and the default is colour when the room's stdout is a terminal — decided by `src/index.ts`, because
 the coordinator receives a wrapped `stdout` and cannot see one (#67) — so a piped run and the test
