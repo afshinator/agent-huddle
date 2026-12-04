@@ -1743,3 +1743,131 @@ describe("the input strip (#108)", () => {
     }
   });
 });
+
+// #117: an agent whose tool call cannot find the room's own directory is not making an agent mistake. The
+// room cannot dispatch, cannot push context, cannot report; it can only spend turns printing failures, and
+// the human has to notice. One notice, then no more dispatch until the directory is back.
+describe("a room whose working directory is gone (#117)", () => {
+  const GONE = (dir: string) => `Working directory does not exist: ${dir} Cannot execute bash commands.`;
+
+  async function withWorkDir(fn: (work: string) => Promise<void>): Promise<void> {
+    const work = await mkdtemp(join(tmpdir(), "ah-work-"));
+    try {
+      await fn(work);
+    } finally {
+      await rm(work, { recursive: true, force: true });
+    }
+  }
+
+  test("a tool failure on the vanished directory says so once and stops dispatching", async () => {
+    await withWorkDir(async (work) => {
+      await harness({ task: "do the work", cwd: work }, async ({ coordinator, pi, store }) => {
+        pi.script("lead", [{ hold: true }]);
+        pi.script("dev1", [{ lastText: "Got it: taking it" }]);
+        const boot = coordinator.boot();
+        await waitUntil(() => pi.calls.some((c) => c.op === "prompt"), 2000);
+
+        await rm(work, { recursive: true, force: true });
+        pi.toolFailed("lead", "bash", GONE(work));
+        // The turn still ends, and it names dev1: nothing may be dispatched to it.
+        pi.release("lead", "@dev1 take it from here");
+        await boot;
+
+        const msgs = (await store.readMessages()).messages;
+        const gone = msgs.filter((m) => m.text.includes("working directory is gone"));
+        expect(gone).toHaveLength(1);
+        expect(gone[0]!.text).toContain(work);
+        expect(pi.calls.filter((c) => c.op === "prompt").map((c) => c.agentId)).toEqual(["lead"]);
+      });
+    });
+  }, 20_000);
+
+  test("the notice appears once, not once per failing call", async () => {
+    await withWorkDir(async (work) => {
+      await harness({ task: "do the work", cwd: work }, async ({ coordinator, pi, store }) => {
+        pi.script("lead", [{ hold: true }]);
+        const boot = coordinator.boot();
+        await waitUntil(() => pi.calls.some((c) => c.op === "prompt"), 2000);
+
+        await rm(work, { recursive: true, force: true });
+        pi.toolFailed("lead", "bash", GONE(work), { toolCallId: "call-a" });
+        pi.toolFailed("lead", "bash", GONE(work), { toolCallId: "call-b" });
+        // An ordinary failure afterwards must not add a second room-level line either.
+        pi.toolFailed("lead", "grep", GONE(work), { toolCallId: "call-c" });
+        pi.release("lead", "nothing to report");
+        await boot;
+
+        const msgs = (await store.readMessages()).messages;
+        expect(msgs.filter((m) => m.text.includes("working directory is gone"))).toHaveLength(1);
+      });
+    });
+  }, 20_000);
+
+  test("a room whose directory exists is untouched by the same message", async () => {
+    await withWorkDir(async (work) => {
+      await harness({ task: "do the work", cwd: work }, async ({ coordinator, pi, store }) => {
+        pi.script("lead", [{ hold: true }]);
+        pi.script("dev1", [{ lastText: "Got it: done" }]);
+        const boot = coordinator.boot();
+        await waitUntil(() => pi.calls.some((c) => c.op === "prompt"), 2000);
+
+        // The message without the condition: an agent's own cwd, or a stale path in its text.
+        pi.toolFailed("lead", "bash", GONE(work));
+        pi.release("lead", "@dev1 take it from here");
+        await boot;
+
+        const msgs = (await store.readMessages()).messages;
+        expect(msgs.filter((m) => m.text.includes("working directory is gone"))).toHaveLength(0);
+        expect(pi.calls.filter((c) => c.op === "prompt").map((c) => c.agentId)).toEqual(["lead", "dev1"]);
+      });
+    });
+  }, 20_000);
+
+  test("a vanished directory does not make an ordinary tool failure a room fault", async () => {
+    await withWorkDir(async (work) => {
+      await harness({ task: "do the work", cwd: work }, async ({ coordinator, pi, store }) => {
+        pi.script("lead", [{ hold: true }]);
+        pi.script("dev1", [{ lastText: "Got it: done" }]);
+        const boot = coordinator.boot();
+        await waitUntil(() => pi.calls.some((c) => c.op === "prompt"), 2000);
+
+        await rm(work, { recursive: true, force: true });
+        pi.toolFailed("lead", "bash", "the tool call was not executed");
+        pi.release("lead", "@dev1 take it from here");
+        await boot;
+
+        const msgs = (await store.readMessages()).messages;
+        expect(msgs.filter((m) => m.text.includes("working directory is gone"))).toHaveLength(0);
+        expect(pi.calls.filter((c) => c.op === "prompt").map((c) => c.agentId)).toEqual(["lead", "dev1"]);
+      });
+    });
+  }, 20_000);
+
+  test("the next human line reports the directory again, and resumes once it is back", async () => {
+    await withWorkDir(async (work) => {
+      await harness({ task: "do the work", cwd: work }, async ({ coordinator, pi, store }) => {
+        pi.script("lead", [{ hold: true }, { lastText: "back at work" }]);
+        const boot = coordinator.boot();
+        await waitUntil(() => pi.calls.some((c) => c.op === "prompt"), 2000);
+
+        await rm(work, { recursive: true, force: true });
+        pi.toolFailed("lead", "bash", GONE(work));
+        pi.release("lead", "nothing to report");
+        await boot;
+
+        // Still gone: the human is told again, and nothing is dispatched.
+        const before = pi.calls.filter((c) => c.op === "prompt").length;
+        const stuck = await coordinator.submit("@lead try again");
+        expect(stuck.status).toBe("halted");
+        expect(pi.calls.filter((c) => c.op === "prompt")).toHaveLength(before);
+        expect((await store.readMessages()).messages.filter((m) => m.text.includes("working directory is gone"))).toHaveLength(2);
+
+        // Back: the room resumes without a restart.
+        await mkdir(work, { recursive: true });
+        const resumed = await coordinator.submit("@lead try again");
+        expect(resumed.status).toBe("completed");
+        expect(pi.calls.filter((c) => c.op === "prompt").length).toBeGreaterThan(before);
+      });
+    });
+  }, 20_000);
+});

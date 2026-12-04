@@ -1379,3 +1379,27 @@ The retry is not opt-in, which is where it departs from D51's letter. A room can
 cutting a stream, and the alternative on offer was to keep charging the human a typed line for a transport
 event; the bound is opt-in because it does change what a room waits for, and no room's config could express the
 retry as a choice it makes.
+
+## D55 — A room that loses its own directory says so once and stops dispatching
+
+**Context.** A live room's worktree was removed by the human's own instruction, from inside the room. Every
+later bash call from every agent answered `Working directory does not exist`, every context push failed the
+same way, and the room kept dispatching: the turns after that point could not run a command, could not report,
+and cost hops until the cap. A missing-directory failure is not a statement about the agent's work.
+
+**Decision.** The coordinator reads a harness tool failure as a room-level fault when two things are true: the
+failure carries the harness's `Working directory does not exist`, and the directory the room is running in is
+gone. Then one notice naming the directory, the room's status becomes `halted`, and the turn loop stops
+building waves. A human line typed while the directory is missing is answered with that same line and nothing
+dispatched; once the directory is back the next line runs with no restart.
+
+**Rejected:** a periodic check of the room's own directory. It fires in rooms whose work is fine — an agent
+running commands against a path of its own, a human cleaning up a sibling tree — and it is a timer whose period
+is a number nobody chose. The pair is the signal: the harness said this directory is missing, and it is the one
+the room is in. Also rejected: killing the turn in flight when the fault is noticed. There is no abort on that
+path, and the turn's own words are worth more than the seconds saved.
+
+**Cost.** The detection is on the payload of a tool failure, so a harness that reports the condition in a
+different wording does not trigger it, and a directory that exists but is the wrong tree — a sibling worktree,
+a stale checkout — is invisible to the room and remains the human's first line to catch. Both are the shape of
+the bug: the room cannot tell what it cannot run.

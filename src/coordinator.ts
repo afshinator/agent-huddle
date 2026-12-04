@@ -1,4 +1,5 @@
 import { appendFile, mkdir, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { DEFAULT_LAUNCH_GUARD } from "./config";
 import type { AgentSpec, LoadedConfig } from "./config";
@@ -109,6 +110,8 @@ export class Coordinator {
   private readonly loop: TurnLoop;
   private readonly panes: HerdrPaneManager | null;
   private readonly cwd: string;
+  /** The directory the room lost, once it has lost one: it is named once and dispatch stays off (#117). */
+  private cwdFault: string | null = null;
   private readonly stdout: { write(s: string): void };
   private readonly roomLogPath?: string;
   /** Agent prose as it arrives, so the room reads like a chat rather than minutes (#63). */
@@ -310,6 +313,9 @@ export class Coordinator {
                 event.result ?? "the harness gave no reason",
                 `tool_failed:${agent.id}:${event.toolCallId ?? event.name}`,
               );
+              // #117: the same failure, read as a room-level one when the directory it names is the
+              // directory the room is running in.
+              void this.noteMissingCwd(event.result ?? "");
             }
             return;
           }
@@ -411,6 +417,20 @@ export class Coordinator {
       this.noteInput(`queued behind ${waiting} run${waiting === 1 ? "" : "s"}`);
     }
     const run = this.submitQueue.then(async () => {
+      // #117: a room that lost its directory holds every line until it is back. The same notice again, once
+      // per line rather than once per turn, and nothing dispatched in between.
+      if (this.cwdFault !== null) {
+        if (existsSync(this.cwdFault)) {
+          this.cwdFault = null;
+          this.loop.resumeDispatching();
+        } else {
+          await this.appendRoomFault(
+            `the room's working directory is gone: ${this.cwdFault} — still gone, so dispatch stays stopped. ` +
+              `Run this line again once the directory is back.`,
+          );
+          return { chainId: "", status: "halted" as const, hopCount: 0 };
+        }
+      }
       this.roomStatus = "active"; // the submit's own turn starts now, before any chain event lands (not a mapping)
       for (const agent of Object.values(this.roomState?.agents ?? {})) agent.status = "busy";
       await this.persistState();
@@ -658,8 +678,7 @@ export class Coordinator {
   }
 
   /** The room's own note, so the lead reads the failure in the transcript it already watches. */
-  private async noteHarnessFailure(agentId: string, text: string): Promise<void> {
-    const chain = this.roomState?.chain;
+  private async noteHarnessFailure(agentId: string, text: string): Promise<void> {    const chain = this.roomState?.chain;
     if (chain?.status !== "active" && chain?.status !== "wrap_up") return;
     await this.store.appendMessage({
       id: crypto.randomUUID(),
@@ -672,6 +691,44 @@ export class Coordinator {
       chainId: chain.chainId,
       hop: chain.hopCount,
     });
+  }
+
+  /**
+   * #117: an agent's tool call that cannot find the room's own directory is not an agent mistake.
+   *
+   * In that state the room cannot dispatch, cannot push context and cannot report; every later turn is
+   * spent printing the same failure, and the human has to notice. The check is the pair — the message the
+   * harness reported and the directory the room is running in — so an agent quoting that message about some
+   * other path, or an ordinary tool failure in a vanished tree, changes nothing. One notice, once.
+   */
+  private async noteMissingCwd(reason: string): Promise<void> {
+    if (this.cwdFault !== null) return;
+    if (!/Working directory does not exist/i.test(reason)) return;
+    if (existsSync(this.cwd)) return;
+    this.cwdFault = this.cwd;
+    this.loop.stopDispatching();
+    await this.appendRoomFault(
+      `the room's working directory is gone: ${this.cwd} — the room cannot run a command, push context or ` +
+        `report until it is back. Dispatch stopped; the next line asks again.`,
+    );
+  }
+
+  /** The room's own line in `messages.jsonl` for a fault no chain owns (#117). */
+  private async appendRoomFault(text: string): Promise<void> {
+    const chain = this.roomState?.chain;
+    await this.store.appendMessage({
+      id: crypto.randomUUID(),
+      ts: this.now(),
+      kind: "notice",
+      from: "room",
+      handle: "room",
+      text,
+      mentions: [],
+      chainId: chain?.chainId ?? "",
+      hop: chain?.hopCount ?? 0,
+    });
+    this.roomStatus = "halted"; // the room raised this fault itself, so no chain outcome exists (not a mapping)
+    await this.persistState();
   }
 
   private async handleAgentError(agentId: string, error: Error): Promise<void> {

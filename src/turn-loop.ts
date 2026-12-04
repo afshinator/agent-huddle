@@ -207,6 +207,8 @@ export class TurnLoop {
   private readonly trace: TurnTrace;
   /** Agents with a turn in flight right now: what a human line is steered into (#100). */
   private readonly active = new Set<string>();
+  /** Set when the room lost the directory its agents inherit; no further wave is dispatched (#117). */
+  private faulted = false;
   /** Lines that arrived with a chain running but no turn in flight, drained at the next wave (#100). */
   private pendingInput: PendingTurn[] = [];
   /** The chain a line joins when it is interjected, or null when the room is idle. */
@@ -274,6 +276,21 @@ export class TurnLoop {
   /** Whether a line typed while the room works may join the wave in flight (#100). */
   interjecting(): boolean {
     return this.cfg.config.interject === true;
+  }
+
+  /**
+   * Stop at the next wave head, because the room has lost something no turn can work around (#117).
+   *
+   * The turn in flight still settles — nothing here kills an agent mid-turn — but nothing after it is
+   * dispatched. The caller has already said why: one notice, once, and not one per turn that fails.
+   */
+  stopDispatching(): void {
+    this.faulted = true;
+  }
+
+  /** The fault is gone: the next line dispatches as it always did (#117). */
+  resumeDispatching(): void {
+    this.faulted = false;
   }
 
   /**
@@ -374,8 +391,7 @@ export class TurnLoop {
     );
   }
 
-  /** One chain: dispatch the initial targets, then follow every reply's mentions. */
-  private async runChain(
+  /** One chain: dispatch the initial targets, then follow every reply's mentions. */  private async runChain(
     chain: ChainState,
     text: string,
     kind: SubmitKind,
@@ -469,6 +485,9 @@ export class TurnLoop {
     // agent with no turn in flight is dispatched on its own wave head, which used to require some other
     // reply to start a wave for it.
     while (pending.length > 0 || this.pendingInput.length > 0) {
+      // A room whose own directory is gone cannot run a command, push context or report (#117). The
+      // caller said so once; this is the dispatch that stops.
+      if (this.faulted) return this.finish(chain, "halted");
       // Lines that arrived between waves join here, before the next wave is built (#100), and a line that
       // named an agent with no turn in flight gets this wave to itself (#118). A queued line is a real
       // dispatch here, so it costs the hop any dispatch costs.
