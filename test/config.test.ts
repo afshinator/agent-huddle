@@ -388,4 +388,25 @@ ${LEAD}agents:
       }
     });
   });
+
+  describe("stall_timeout_ms (#119)", () => {
+    const DEVS3 = `agents:\n  - id: dev1\n    handle: "@dev1"\n    role: "Dev"`;
+
+    test("is absent by default, so a room that never asked waits exactly as it did before", async () => {
+      await withConfig(`name: r\n${LEAD}\n${DEVS3}\n`, async (p, cwd) => {
+        expect("stall_timeout_ms" in (await loadConfig(p, cwd)).config).toBe(false);
+      });
+    });
+
+    test("accepts a positive integer and refuses everything else by name", async () => {
+      await withConfig(`name: r\nstall_timeout_ms: 180000\n${LEAD}\n${DEVS3}\n`, async (p, cwd) => {
+        expect((await loadConfig(p, cwd)).config.stall_timeout_ms).toBe(180000);
+      });
+      for (const bad of ["0", "-1", "1.5", '"three"']) {
+        await withConfig(`name: r\nstall_timeout_ms: ${bad}\n${LEAD}\n${DEVS3}\n`, async (p, cwd) => {
+          await expect(loadConfig(p, cwd)).rejects.toThrow(/config\.stall_timeout_ms/);
+        });
+      }
+    });
+  });
 });

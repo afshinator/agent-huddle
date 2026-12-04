@@ -10,6 +10,7 @@
     "dispatch_scope": "anyone",
     "interject": true,
     "unattended_turns": 6,
+    "stall_timeout_ms": 180000,
     "agents": [
       {
         "id": "dev1",

@@ -191,6 +191,7 @@ export class Coordinator {
       telemetry: deps.telemetry,
       trace: this.trace,
       turnTimeoutMs: deps.config.config.turn_timeout_ms,
+      ...(deps.config.config.stall_timeout_ms !== undefined ? { stallMs: deps.config.config.stall_timeout_ms } : {}),
       onChainState: (chain) => this.updateChainState(chain),
       // A turn's timing starts at its dispatch, not at boot (#76).
       onDispatch: (agentId) => {

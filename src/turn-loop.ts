@@ -43,6 +43,14 @@ export const NUDGE_CHECK_MS = 15_000;
 export const WORK_NOTICE_MS = 60_000;
 
 /**
+ * The `errorMessage` a turn carries when the room ended it for a stall, not the provider (#119).
+ *
+ * Distinguished from a provider's text so the retry does not give a turn the room already ended a second
+ * life: a stall was waited out once, and asking again doubles the wait the human just paid.
+ */
+export const STALLED_ERROR = "stalled: the turn sent nothing";
+
+/**
  * What the room says when it stops waiting. It has to ask for text: the room records a turn's words
  * (`settled.lastText`), so an agent that answers by running a command has said nothing.
  */
@@ -161,6 +169,12 @@ export interface TurnLoopDeps {
   nudgeCheckMs?: number;
   /** How long a turn may work without printing text before the room reports it; defaults to `WORK_NOTICE_MS` (T19). */
   workNoticeMs?: number;
+  /**
+   * How long a turn may go without a single event before the room stops waiting on it (#119).
+   *
+   * Absent or 0 means no stall bound, which is every room that predates the key (D51).
+   */
+  stallMs?: number;
   /** The per-agent turn records, shared with the coordinator so one turn has one answer (#86). */
   trace?: TurnTrace;
   now?: () => string;
@@ -188,6 +202,7 @@ export class TurnLoop {
   private readonly idleNudgeMs: number;
   private readonly nudgeCheckMs: number;
   private readonly workNoticeMs: number;
+  private readonly stallMs: number;
   /** What each agent's current turn looks like: one record per agent, not four maps (#86). */
   private readonly trace: TurnTrace;
   /** Agents with a turn in flight right now: what a human line is steered into (#100). */
@@ -216,6 +231,7 @@ export class TurnLoop {
     this.idleNudgeMs = deps.idleNudgeMs ?? NUDGE_IDLE_MS;
     this.nudgeCheckMs = deps.nudgeCheckMs ?? NUDGE_CHECK_MS;
     this.workNoticeMs = deps.workNoticeMs ?? WORK_NOTICE_MS;
+    this.stallMs = deps.stallMs ?? 0;
     this.trace = deps.trace ?? new TurnTrace();
     this.now = deps.now ?? (() => new Date().toISOString());
     this.newId = deps.newId ?? (() => randomUUID());
@@ -681,6 +697,22 @@ export class TurnLoop {
       // after that tool anyway.
       if (state.openTools > 0) continue;
       const silentFor = Date.now() - state.lastEvent;
+      // #119: before asking, decide whether to stop asking. A turn that has sent nothing for the room's
+      // stall bound is ended here instead of waited on: `turn_timeout_ms` is a wall clock a human rarely
+      // sits out, and a dead stream sends no event that could trip the idle nudge's own timer.
+      if (this.stallMs > 0 && silentFor >= this.stallMs) {
+        // Nothing resolves this promise now, and it must not read as a rejected turn later.
+        pending.catch(() => {});
+        const quiet = Math.max(1, Math.round(silentFor / 1000));
+        await this.append(
+          chain,
+          "notice",
+          "room",
+          `agent ${agentId}: stalled — nothing for ${quiet}s, ending the turn`,
+          hop,
+        );
+        return { aborted: false, lastText: null, errorMessage: STALLED_ERROR };
+      }
       if (silentFor < this.idleNudgeMs) continue;
       nudged = true;
       await this.append(
@@ -793,7 +825,15 @@ export class TurnLoop {
       try {
         await this.pi.prompt(agentId, { message: labelled, streamingBehavior: "followUp" });
         const startedAt = performance.now();
-        const settled = await this.settleWithNudge(chain, agentId, hop);
+        let settled = await this.settleWithNudge(chain, agentId, hop);
+        // #119: a provider that cut the turn is a transport event, not a report. The room's rule about a
+        // turn with no report in it is right, and it was being applied to a turn that never got to speak:
+        // asking once more costs one call, and the human paid for the distinction with a typed line.
+        // Not after a stall — the room already ended that turn, and asking again doubles the wait.
+        if (settled.errorMessage !== undefined && settled.errorMessage !== STALLED_ERROR) {
+          await this.pi.prompt(agentId, { message: labelled, streamingBehavior: "followUp" });
+          settled = await this.settleWithNudge(chain, agentId, hop);
+        }
         this.telemetry.histogram("agent.settle_latency_ms", performance.now() - startedAt, { agentId, chainId: chain.chainId });
         if (settled.aborted) {
           span.setStatus("error", "aborted");

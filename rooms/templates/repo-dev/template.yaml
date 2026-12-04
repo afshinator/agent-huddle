@@ -19,6 +19,11 @@ max_hops: 12
 # This repo's gate is `bun run check`: a typecheck plus the suite. It takes minutes, so the timeout is a
 # floor rather than a ceiling.
 turn_timeout_ms: 900000
+# A turn that sends nothing is ended instead of waited on (#119). The timeout above is a floor for
+# `bun run check`, not a wait a human sits through; a provider that cuts a stream sends no event at all, and
+# a dead turn would spend the whole floor. Three minutes of complete silence, and an open tool counts as
+# work, so a long command still gets its time.
+stall_timeout_ms: 180000
 # The room runs in a linked worktree of this repo, which is exactly the case this guard leaves alone.
 launch_guard: warn
 agents:

@@ -67,6 +67,7 @@ async function harness(
     idleNudgeMs?: number;
     nudgeCheckMs?: number;
     workNoticeMs?: number;
+    stallMs?: number;
   },
 ): Promise<void> {
   const dir = await mkdtemp(join(tmpdir(), "ah-loop-"));
@@ -85,6 +86,7 @@ async function harness(
       ...(opts?.idleNudgeMs !== undefined ? { idleNudgeMs: opts.idleNudgeMs } : {}),
       ...(opts?.nudgeCheckMs !== undefined ? { nudgeCheckMs: opts.nudgeCheckMs } : {}),
       ...(opts?.workNoticeMs !== undefined ? { workNoticeMs: opts.workNoticeMs } : {}),
+      ...(opts?.stallMs !== undefined ? { stallMs: opts.stallMs } : {}),
     });
 
     for (const a of config.allAgents) await pi.spawn(a, { cwd: dir });
@@ -1651,4 +1653,87 @@ describe("the unattended ceiling (#101)", () => {
       { agents: devs, leadless: true, maxHops: 2, unattendedTurns: 2 },
     );
   });
+});
+
+// #119: a provider that cuts the stream is a transport event, not a report — the turn never got the
+// chance to say anything, so the room asks once more before it treats the turn as silent. And a turn
+// that stops moving had no rule at all: liveness notices named it and nothing acted on it.
+describe("a turn the provider cut, and a turn that stops moving (#119)", () => {
+  test("a turn the provider cut is retried once, and the retry's reply is what the chain sees", async () => {
+    await harness(async ({ loop, pi, msgs }) => {
+      pi.script("lead", [
+        { errorMessage: "Upstream stream ended before terminal chunk" },
+        { lastText: "Got it: assigned\n@dev1 tally the rows" },
+      ]);
+      pi.script("dev1", [{ lastText: "Got it: tallied\n28" }]);
+
+      const result = await loop.submit("@lead go");
+
+      expect(result.status).toBe("completed");
+      expect(pi.calls.filter((c) => c.op === "prompt").map((c) => c.agentId)).toEqual(["lead", "lead", "dev1"]);
+      const leadMsg = (await msgs()).find((m) => m.kind === "agent" && m.from === "lead");
+      expect(leadMsg?.text).toContain("tally the rows");
+      // The retry's result is the record: no empty-turn notice for the turn the provider cut.
+      expect((await msgs()).map((m) => m.text).some((t) => t.includes("the turn was empty"))).toBe(false);
+    });
+  });
+
+  test("a turn the provider cuts twice is recorded as failed, exactly as an empty turn is today", async () => {
+    await harness(async ({ loop, pi, msgs }) => {
+      pi.script("lead", [
+        { errorMessage: "503 Upstream model provider temporarily unavailable" },
+        { errorMessage: "Upstream stream ended before terminal chunk" },
+      ]);
+
+      const result = await loop.submit("@lead go");
+
+      // One retry, never a third attempt: a provider that cut twice is not asked a third time.
+      expect(pi.calls.filter((c) => c.op === "prompt").map((c) => c.agentId)).toEqual(["lead", "lead"]);
+      expect(result.status).toBe("halted");
+      const notices = (await msgs()).map((m) => m.text);
+      expect(notices).toContain("no report from @lead: the turn was empty");
+      expect(notices.some((t) => t.includes("Automatic routing has stopped"))).toBe(true);
+    });
+  });
+
+  test("a turn that stops moving is ended by the stall bound instead of being waited out", async () => {
+    await harness(
+      async ({ loop, pi, msgs }) => {
+        pi.script("lead", [{ hold: true }]);
+
+        const started = Date.now();
+        const result = await loop.submit("@lead go");
+
+        expect(Date.now() - started).toBeLessThan(5000);
+        expect(result.status).toBe("halted");
+        const notices = (await msgs()).filter((m) => m.kind === "notice").map((m) => m.text);
+        expect(notices.filter((t) => t.includes("stalled"))).toHaveLength(1);
+        expect(notices.some((t) => t.includes("no report from @lead"))).toBe(true);
+        // One turn, so the bound ended it rather than letting the room ask again.
+        expect(pi.calls.filter((c) => c.op === "prompt").map((c) => c.agentId)).toEqual(["lead"]);
+      },
+      { stallMs: 200, nudgeCheckMs: 20, idleNudgeMs: 60_000, turnTimeoutMs: 60_000 },
+    );
+  }, 20_000);
+
+  test("a turn that is slow with tool calls and no text is not ended by the stall bound", async () => {
+    await harness(
+      async ({ loop, pi, msgs }) => {
+        pi.script("lead", [{ lastText: "Got it: tallied\n28 rows", hold: true }]);
+
+        const chain = loop.submit("@lead go");
+        await waitUntil(() => pi.calls.some((c) => c.op === "prompt"), 2000);
+        // A tool in flight emits nothing while it runs: that is work, not a stall.
+        pi.toolStarted("lead");
+        await new Promise((resolve) => setTimeout(resolve, 500));
+        pi.release("lead", "Got it: tallied\n28 rows");
+
+        const result = await chain;
+        expect(result.status).toBe("completed");
+        const notices = (await msgs()).filter((m) => m.kind === "notice").map((m) => m.text);
+        expect(notices.some((t) => t.includes("stalled"))).toBe(false);
+      },
+      { stallMs: 200, nudgeCheckMs: 20, idleNudgeMs: 60_000, turnTimeoutMs: 60_000 },
+    );
+  }, 20_000);
 });

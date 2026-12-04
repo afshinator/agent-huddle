@@ -53,6 +53,7 @@ function roomForSnapshot(config: RoomConfig, roomDir: string, prompts: Map<strin
   // room silently ran defaults nobody chose. Omitted here only when the room itself left them unset.
   if (config.interject !== undefined) out.interject = config.interject;
   if (config.unattended_turns !== undefined) out.unattended_turns = config.unattended_turns;
+  if (config.stall_timeout_ms !== undefined) out.stall_timeout_ms = config.stall_timeout_ms;
   if (config.launch_guard !== undefined) out.launch_guard = config.launch_guard;
   // #98: a room with no lead writes no `lead`, and the loader accepts a snapshot either way.
   if (config.lead !== undefined) out.lead = agentForSnapshot(config.lead, prompts.get(config.lead.id) ?? null);

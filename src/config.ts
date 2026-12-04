@@ -55,6 +55,7 @@ export interface RoomConfig {
   dispatch_scope: "anyone" | "lead"; // default DEFAULT_DISPATCH_SCOPE: whose mention may start a turn (#68)
   interject?: boolean;           // #100: may a human line join the wave already running? absent = no
   unattended_turns?: number;     // #101: stop dispatching after this many turns with no human line
+  stall_timeout_ms?: number;     // #119: end a turn that sends nothing for this long; absent = wait, as before
   lead?: AgentSpec;              // #98: a room the human directs has no lead agent
   agents: AgentSpec[];
 }
@@ -82,7 +83,7 @@ const THINKING_LEVELS = new Set<string>([
 
 const ROOM_KEYS = new Set<string>([
   "name", "room_dir", "task", "definition_of_done", "max_hops", "turn_timeout_ms",
-  "launch_guard", "ack_scope", "dispatch_scope", "interject", "unattended_turns", "lead", "agents",
+  "launch_guard", "ack_scope", "dispatch_scope", "interject", "unattended_turns", "stall_timeout_ms", "lead", "agents",
 ]);
 
 /** A run file names a template and carries only what is specific to that run. */
@@ -375,6 +376,13 @@ export async function loadConfig(yamlPath: string, cwd = process.cwd()): Promise
     fail("config.unattended_turns must be a positive integer");
   }
 
+  // #119: a bound on a turn that sends nothing, never a default. Absent means the room waits, which is
+  // every room that predates this key, so nothing in a resolved config changes for them (D51).
+  const stallRaw = obj.stall_timeout_ms;
+  if (stallRaw !== undefined && (typeof stallRaw !== "number" || !Number.isInteger(stallRaw) || stallRaw < 1)) {
+    fail("config.stall_timeout_ms must be a positive integer");
+  }
+
   const dispatchScopeRaw = obj.dispatch_scope ?? DEFAULT_DISPATCH_SCOPE;
   if (typeof dispatchScopeRaw !== "string" || !DISPATCH_SCOPES.has(dispatchScopeRaw)) {
     fail(`config.dispatch_scope must be one of ${[...DISPATCH_SCOPES].join(", ")}`);
@@ -453,6 +461,7 @@ export async function loadConfig(yamlPath: string, cwd = process.cwd()): Promise
       // before this key existed (D51), and the golden configs stay unchanged (#100).
       ...(interject ? { interject } : {}),
       ...(unattendedRaw !== undefined ? { unattended_turns: unattendedRaw as number } : {}),
+      ...(stallRaw !== undefined ? { stall_timeout_ms: stallRaw as number } : {}),
       ...(lead !== undefined ? { lead } : {}),
       agents,
     },

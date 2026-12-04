@@ -1341,3 +1341,41 @@ was off there — so the human's keystrokes landed in the one pane that prints n
 split that takes focus, and `test/herdr-pane-layout.test.ts` asserts both halves: the strip omits `--no-focus` and
 an agent pane still passes it.
 
+
+## D54 — A provider that cut the stream is asked once more, and a dead turn is ended by an opt-in bound
+
+**Context.** A live room lost turns to its providers, not to its work: three seats reported a transport
+failure in one session, and each of those turns was recorded as empty. An empty turn is the room's
+strongest statement — the chain cannot be signed off on a turn with no report in it — and it was being
+made about a turn that never got to speak. The stall shape had no rule at all: a turn that sent nothing
+printed liveness notices while the human decided whether the room was broken, up to the room's
+`turn_timeout_ms`, which a room like `repo-dev` sets to the runtime of its own test gate.
+
+**Decision.** Two rules, both at the turn seam.
+
+- A settle that carries `errorMessage` is retried once, with the same message to the same agent, and the
+  retry's result is what routes. A second failure is not asked a third time: it is recorded as an empty
+  turn, exactly as before.
+- A room may set `stall_timeout_ms`. A turn that sends no event for that long is ended with one notice and
+  reads as a turn with no report. The bound is on silence, not on wall clock, and an open tool call keeps it
+  away: a long command is work, and ending it would be the bound firing on a healthy turn. Absent means the
+  room waits, which is every room that predates the key (D51). A turn the room ended for a stall is not
+  retried.
+
+**Rejected:** a retry policy (attempts, backoff, per-provider tables). One retry answers the only thing the
+evidence supports — a provider hiccup is not a fact about the work — and a knob nobody can tune without live
+data is a knob that gets set once and never revisited. Retrying a stalled turn: the bound already ended that
+wait, and asking again doubles it. Deriving the bound from `turn_timeout_ms`: that key means how long a turn
+may take, and the rooms that need a bound have set it to their slowest legitimate turn, so a fraction of it
+would be a number nobody chose.
+
+**Cost.** A provider that fails deterministically costs one extra call per turn, and the harness still prints
+its own `turn ended on a provider error` line for the attempt it spoiled — the room's retry cannot unsay a
+record the harness already wrote, and the transcript therefore shows one error line followed by a successful
+report. The bound's value is a judgement bounded by the open-tool rule: an agent that thinks for a long time
+with no tool and no text is indistinguishable from a dead stream.
+
+The retry is not opt-in, which is where it departs from D51's letter. A room cannot opt out of a provider
+cutting a stream, and the alternative on offer was to keep charging the human a typed line for a transport
+event; the bound is opt-in because it does change what a room waits for, and no room's config could express the
+retry as a choice it makes.
