@@ -29,8 +29,13 @@ export interface MentionResolution {
 }
 
 /**
- * The text with fenced blocks and inline code spans blanked to spaces, keeping every offset, so an
- * `@` inside code is not read as a handle. A lone backtick is not a span; only a closed pair is.
+ * The text with fenced blocks, inline code spans and double-quoted strings blanked to spaces, keeping
+ * every offset, so an `@` inside any of them is not read as a handle. A lone backtick is not a span and
+ * an unclosed quote is not a quote; only a closed pair is (#120).
+ *
+ * The quote is what a reply does when it repeats the room's own words back — a notice it was shown, a line
+ * the human typed — and a handle inside those words was addressed to nobody by nobody (run `012-repo-dev`).
+ * An apostrophe is left alone: it is punctuation inside a word, not a quotation.
  */
 function proseOnly(text: string): string {
   let fence: string | undefined;
@@ -46,7 +51,7 @@ function proseOnly(text: string): string {
         fence = marker;
         return " ".repeat(line.length);
       }
-      return line.replace(/`[^`]*`/g, (span) => " ".repeat(span.length));
+      return line.replace(/`[^`]*`|"[^"]*"/g, (span) => " ".repeat(span.length));
     })
     .join("\n");
 }

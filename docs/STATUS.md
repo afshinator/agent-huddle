@@ -230,6 +230,7 @@ started.
 | A room that sets no interjection and no ceiling resolves to the config it resolved to before the keys existed, and a run's resolved snapshot carries both when the room sets them | `test/config-golden.test.ts`, `test/room-run.test.ts`, #96, #100, #101, D51 |
 | A turn the provider cut is retried once and the retry's reply is the record, a second cut reads as an empty turn exactly as before with no third attempt, and a room that sets `stall_timeout_ms` ends a turn that sends nothing with one notice while an open tool call keeps the bound away and a stalled turn is not retried | `test/turn-loop.test.ts`, #119, D54 |
 | A tool failure that names the room's own vanished directory produces one notice naming it and stops dispatch, the next human line asks again while it is gone and resumes the room once it is back, and neither a room whose directory exists nor an ordinary failure in a vanished tree changes anything | `test/coordinator.test.ts`, #117, D55 |
+| A handle inside a fenced block, an inline code span or a double-quoted string is not reported as an address, an unclosed quote and an apostrophe leave the prose alone, and a handle the room can route to still dispatches wherever it is written | `test/router.test.ts`, #120 |
 
 ## Not proven
 

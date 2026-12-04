@@ -117,6 +117,25 @@ describe("extractMentions", () => {
     test("an unbalanced backtick does not swallow the rest of the line (#64)", () => {
       expect(resolveMentions("a lone ` tick and @nobody", cfg).unknownHandles).toEqual(["@nobody"]);
     });
+
+    // #120: the live shape was a reply quoting the room's own notice text — `the code already says
+    // "chain ended before @x had a turn"` — and the room reported `@x` as an address nobody carries.
+    test("a handle inside a quoted string is not an address (#120)", () => {
+      expect(resolveMentions('the code says "chain ended before @x had a turn" verbatim', cfg).unknownHandles).toEqual([]);
+      expect(resolveMentions('it printed "unknown agent mention(s): @nobody" back at us', cfg).unknownHandles).toEqual([]);
+    });
+
+    test("a quoted handle the room can route to still dispatches (#120)", () => {
+      expect(resolveMentions('I told it "@dev1 take this"', cfg).targets).toEqual(["dev1"]);
+    });
+
+    test("an unclosed quote does not swallow the rest of the line (#120)", () => {
+      expect(resolveMentions('he wrote "half a sentence and @nobody', cfg).unknownHandles).toEqual(["@nobody"]);
+    });
+
+    test("an apostrophe is not a quote (#120)", () => {
+      expect(resolveMentions("the line's own text names @nobody", cfg).unknownHandles).toEqual(["@nobody"]);
+    });
   });
 
   describe("a reply that carries no report (#94)", () => {
