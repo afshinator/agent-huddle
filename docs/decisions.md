@@ -1112,6 +1112,17 @@ describes the rooms that do not set the key. A steer goes to every agent whose t
 chosen target, because a wave can have several; and a line that arrives between waves waits for the next one
 rather than starting its own. The key is written into a resolved config only when it is set, so no golden moved.
 
+**Amendment (#118, this commit).** A line typed mid-wave that named an agent with no turn in flight was
+recorded and dispatched to nobody: `interject()` steered the turns in flight and returned, so the mention list
+it had resolved was dropped, and the transcript could not tell that apart from a line that was answered. The
+mentions the steer did not reach now wait for the next wave, and an agent already in flight is not queued twice
+— it has the steer, and one agent gets one turn at a time. Two consequences the earlier text did not state:
+the wave loop turns for a queued line even when no reply opened a wave head, and a queued dispatch is a real
+turn, so it costs the hop a dispatch costs, while the steer still costs none. A queued line the chain ends
+before dispatching is announced once, quoting the words that went nowhere, because the transcript keeps no
+other copy of them — `dropQueuedInput` in `src/turn-loop.ts` is that one place, called from `runChain`'s
+`finally`.
+
 ## D48 — The room can run without a lead, and only the human's `DONE` closes it
 
 **Context.** `lead` was a required field and the human's role was to watch. The lead owned every termination
