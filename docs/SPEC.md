@@ -765,6 +765,10 @@ The room pane is the coordinator's own terminal (the human launches the coordina
 tail (#42), so a pane never tails a path that is not there yet. Each agent pane therefore opens with one line,
 `[started] pid=<pid>`, and says nothing more until the room hands that agent a turn: `handle — working` is
 written at the start of each turn, once per turn, so an unused pane cannot be read as activity (T15, #62).
+A turn that settles cleanly ends with a bold `Turn done.` line, so the pane's last line is not `working` on a
+finished agent; a turn that was aborted, cut twice by its provider, or whose process exited carries its own
+line and never `Turn done.` (#113). The bold payload is `TURN_DONE_LINE` in `src/colors.ts`, with the other
+styled payloads.
 The name carries no sigil in a pane: `@` marks an address, and a pane addresses nobody. That file belongs to **one boot**: it
 is truncated when the agent's stream is opened, so a pane never shows an earlier boot's lifecycle
 lines (#61). `log.jsonl` stays append-only — it is the machine record and nothing tails it. The pane

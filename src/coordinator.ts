@@ -18,7 +18,7 @@ import type { Debug } from "./debug";
 import { guardMessage, guardWarning, inspectLaunchDir, LaunchGuardError } from "./launch-guard";
 import type { RoomMessage } from "./messages";
 import type { ChainState, RoomState, RoomStatus } from "./state";
-import { ChatStream, roomLine } from "./chat-stream";import { colorOf, markMentions, markOf, plainName, speakerStyle } from "./colors";
+import { ChatStream, roomLine } from "./chat-stream";import { colorOf, markMentions, markOf, plainName, speakerStyle, TURN_DONE_LINE } from "./colors";
 import { stampNow } from "./stamp";
 import { TurnTrace } from "./turn-trace";
 
@@ -366,6 +366,12 @@ export class Coordinator {
             // One call closes the turn: the stream prints the settled text itself when the turn
             // showed nothing, so the room has no fallback condition of its own (#87).
             this.chat.end(agent.id);
+            // #113: the pane's last line was `<agent> — working`, so a finished agent read as one still
+            // going. Only a clean settle counts: a cut, an abort or an exit has its own line, and calling
+            // any of them done would be the pane lying about the turn.
+            if (!r.aborted && r.errorMessage === undefined) {
+              this.watchFailure("agent pane write", agent.id, this.agentStream.line(agent.id, TURN_DONE_LINE));
+            }
             this.trace.state(agent.id).workingWritten = false;
             return;
           }

@@ -5,7 +5,7 @@ import { execFile } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Coordinator, FAILURE_LEVEL, roomStatusOf, type FailureOp } from "../src/coordinator";
-import { colorOf, STAMP_RGB, stripAnsi } from "../src/colors";import { RoomStore } from "../src/store";
+import { colorOf, STAMP_RGB, stripAnsi, TURN_DONE_LINE } from "../src/colors";import { RoomStore } from "../src/store";
 import { RecordingTelemetry } from "./recording-telemetry";
 import { FakePiAgentClient } from "../src/seams/pi-agent-client";
 import { FakeHerdrPaneManager } from "../src/seams/herdr-pane-manager";
@@ -313,6 +313,52 @@ describe("A pane says whether its agent has been used (#62)", () => {
 
       const dev1 = await readFile(join(dir, "agents", "dev1", "output.log"), "utf8");
       expect(dev1.split("\n").filter((line) => line === "dev1 — working")).toHaveLength(2);
+    });
+  }, 20_000);
+
+  // #113: the pane's last line after a turn was `<agent> — working`, so a finished agent looked like
+  // one still going. The completion line is the pane's, so the assertions read the pane stream itself.
+  test("a turn that finishes says so in the pane, after the working line", async () => {
+    await harness({ task: "do the work" }, async ({ coordinator, pi, dir }) => {
+      pi.script("lead", [{ lastText: "Got it: start\n@dev1 go" }, { lastText: "verified\nDONE" }]);
+      pi.script("dev1", [{ lastText: "Got it: go\nworked" }]);
+
+      await coordinator.boot();
+
+      const dev1 = await readFile(join(dir, "agents", "dev1", "output.log"), "utf8");
+      const lines = dev1.split("\n");
+      expect(lines).toContain("dev1 — working");
+      expect(lines).toContain(TURN_DONE_LINE);
+      expect(lines.indexOf("dev1 — working")).toBeLessThan(lines.indexOf(TURN_DONE_LINE));
+      // The bold is the whole payload in one place, so this is the token the file defines (#114's rule).
+      expect(TURN_DONE_LINE).toBe("\u001b[1mTurn done.\u001b[0m");
+    });
+  }, 20_000);
+
+  test("a turn the provider cut twice is not marked done, and its error stays visible", async () => {
+    await harness({ task: "do the work" }, async ({ coordinator, pi, dir }) => {
+      // Two cuts: the room retries a cut turn once (#119), so one cut is a retry, not a failure.
+      pi.script("lead", [
+        { lastText: null, stopReason: "error", errorMessage: "529 overloaded" },
+        { lastText: null, stopReason: "error", errorMessage: "529 overloaded" },
+      ]);
+
+      await coordinator.boot();
+
+      const lead = await readFile(join(dir, "agents", "lead", "output.log"), "utf8");
+      expect(lead).toContain("[error] turn ended on a provider error: 529 overloaded");
+      expect(lead).not.toContain(TURN_DONE_LINE);
+    });
+  }, 20_000);
+
+  test("an aborted turn is not marked done either", async () => {
+    await harness({ task: "do the work" }, async ({ coordinator, pi, dir }) => {
+      pi.script("lead", [{ aborted: true }]);
+
+      await coordinator.boot();
+
+      const lead = await readFile(join(dir, "agents", "lead", "output.log"), "utf8");
+      expect(lead).not.toContain(TURN_DONE_LINE);
     });
   }, 20_000);
 
