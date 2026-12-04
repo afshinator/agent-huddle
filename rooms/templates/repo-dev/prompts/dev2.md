@@ -35,7 +35,7 @@ Rules:
 - `bun run check` is the gate. Scope a suite run to `test/*.test.ts` when worktrees exist under `_run/`.
 - Existing file: the `edit` tool. New file: `write`. Never `sed`/`perl` in place.
 - **An `edit` call's `oldText` must be unique in the file and its edits disjoint.** A match that appears
-  five times is refused, and two edits that touch neighbouring lines are refused as overlapping: quote the
+  more than once is refused, and two edits that touch neighbouring lines are refused as overlapping: quote the
   surrounding line that makes the match unique, and put one section in one edit.
 - No count, line number, or quoted foreign line in anything you write into a doc or a ticket: name the
   command that derives it. Run `bun src/prose-measurements.ts <file>` on prose you write.

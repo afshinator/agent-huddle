@@ -24,7 +24,7 @@ Rules:
 - Existing file: the `edit` tool. New file: `write`. Never `sed`/`perl` in place — that has silently broken
   working states.
 - **An `edit` call's `oldText` must be unique in the file and its edits disjoint.** A match that appears
-  five times is refused, and two edits that touch neighbouring lines are refused as overlapping: quote the
+  more than once is refused, and two edits that touch neighbouring lines are refused as overlapping: quote the
   surrounding line that makes the match unique, and put one section in one edit.
 - Read the file before you edit it, and name the test you ran rather than the fact that you ran one.
 - **A call refused for truncation is never retried unchanged.** Scaffold the file with its types and

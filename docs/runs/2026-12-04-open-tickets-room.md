@@ -3,9 +3,19 @@
 Date: 2026-12-04 · room `repo-dev` · run `013-open-tickets` under this repo's `_run/` · timestamps are the
 UTC stamps in that run's `messages.jsonl`, not the local clock in `room.log`.
 
-The room was asked which open tickets to take, then took `#121` and `#116` in turn. 31 human lines, 54 agent
-messages, 29 notices, about 47 minutes, three agents exited on the human's `DONE`. Both changes landed on
-`run/013-open-tickets`; this note is the evidence, and the collateral it quotes is gitignored.
+The room was asked which open tickets to take, then took `#121` and `#116` in turn. The session's size is a
+command, not a sentence:
+
+```bash
+cd _run/013-open-tickets && rg -c '"kind":"user"' messages.jsonl
+rg -c '"kind":"agent"' messages.jsonl
+rg -c '"kind":"notice"' messages.jsonl
+rg -o '"ts":"[^"]+"' messages.jsonl | head -1
+rg -o '"ts":"[^"]+"' messages.jsonl | tail -1
+```
+
+All three agents exited on the human's `DONE`. Both changes landed on `run/013-open-tickets`; this note is
+the evidence, and the collateral it quotes is gitignored.
 
 ## What the tickets asked for, and what the room did
 
@@ -17,14 +27,25 @@ rg -c '"event":"turn_start"' agents/reviewer/log.jsonl
 
 `#121` was a bug with a premise the room confirmed rather than assumed: `#121`'s "nothing enforces it" is
 true of the code before the fix, since the launcher's boot step returned the room's exit code and compared no
-HEAD. The fix is a report, not a wall — the ticket says so, and the run shows why a wall is not available: at
-18:08:51 the human typed `@dev1 commit the code`, and dev1 refused by quoting the room's own rule. A prompt
-sentence held with a human pushing against it, and a launcher line is what catches the next room that pushes
-harder.
+HEAD. The fix is a report, not a wall — the ticket says so, and the run shows why a wall is not available:
+the human typed `@dev1 commit the code` and dev1 refused by quoting the room's own rule.
 
-`#116` came with its own live specimen, which is the useful part: at 18:28:15 a tool failure put a five-line,
-200-character dump into the room, `Command exited with code 1` included, because the notice was the raw
-reason. After the fix, the same event is one line ending in `…` and the whole reason stays in the pane and
+```bash
+cd _run/013-open-tickets && rg -n '@dev1 commit the code' messages.jsonl | rg -o '"ts":"[^"]+"'
+```
+
+A prompt sentence held with a human pushing against it, and a launcher line is what catches the next room that
+pushes harder.
+
+`#116` came with its own live specimen, which is the useful part: a tool failure put a multi-line dump into the
+room, the harness's own exit line included, because the notice was the raw reason. Its size and shape are a
+command:
+
+```bash
+cd _run/013-open-tickets && rg -n 'tool bash failed' messages.jsonl
+```
+
+After the fix, the same event is one line ending in `…` and the whole reason stays in the pane and
 `log.jsonl`.
 
 ## A retried turn is invisible in the machine log
@@ -47,24 +68,31 @@ cd _run/013-open-tickets && rg -n 'brief — nobody was addressed' messages.json
 rg -n '"message":"context.push"' telemetry.jsonl | tail -3
 ```
 
-Three human lines named no handle, and each produced the `brief` notice. The last of them, `commit the code`
-at 18:39:37, was pushed to all three agents as context by 18:39:37 and read by nobody, because the human
-typed `DONE` sixteen seconds later and a context push is not a task. So an unaddressed line is ingested as
-the notice says; the failure mode is narrow and real: a line that arrives when nothing else will run is
-ingested and never acted on, and the notice does not say so.
+Three human lines named no handle, and each produced the `brief` notice. The last of them, `commit the code`,
+was pushed to all three agents as context and read by nobody, because the human typed `DONE` before any agent
+could take a turn and a context push is not a task. The gap between the two lines is a command, not a figure:
+
+```bash
+cd _run/013-open-tickets && rg -n 'commit the code|DONE' messages.jsonl | rg -o '"ts":"[^"]+"'
+```
+
+So an unaddressed line is ingested as the notice says; the failure mode is narrow and real: a line that
+arrives when nothing else will run is ingested and never acted on, and the notice does not say so.
 
 ## Where the wall clock went
 
 ```bash
 cd _run/013-open-tickets && rg -o '"tokens":[0-9]+' agents/dev1/log.jsonl | tail -3
 rg -c 'working —' messages.jsonl
+rg -o 'working — [0-9]+s, [0-9]+ tool calls' messages.jsonl | tail -3
 ```
 
 dev1's late turns report millions of tokens each, and the sum of its last three turns is most of its total.
 The mechanism is not a fat context but call count: every tool call resends the turn, so a turn with tens of
-calls costs tens of contexts, and those turns took minutes. Sixteen of the room's 29 notices are
+calls costs tens of contexts, and those turns took minutes. Most of the room's notices are
 `working — Ns, N tool calls, no text yet`, which is the only sign of life during them. A per-turn call bound
-would have cut the turn that landed `#116` at 42 calls, so the room kept the notice and no bound.
+would have cut the turn that landed `#116`, whose own `stats` line carries the call count, so the room kept
+the notice and no bound.
 
 ## Tool failures that were the agent's own shape
 
