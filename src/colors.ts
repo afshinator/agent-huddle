@@ -58,15 +58,15 @@ export const PALETTE_MODE: "rgb" | "256" = "rgb";
  */
 export const STAMP_RGB: Rgb = [120, 120, 132];
 
+const RESET = "\u001b[0m";
+
 /**
  * The line an agent's pane carries when a turn finishes cleanly (#113).
  *
  * Bold, because the pane is a log: a state change has to look unlike one more `[tool]` line. It lives here
  * with the other payloads so the escape is named once and tweaked in one place.
  */
-export const TURN_DONE_LINE = "\u001b[1mTurn done.\u001b[0m";
-
-const RESET = "\u001b[0m";
+export const TURN_DONE_LINE = `\u001b[1mTurn done.${RESET}`;
 
 /** `r;g;b` in the form the escape needs, or `38;5;n` in 256-colour mode. */
 function fg(rgb: Rgb): string {

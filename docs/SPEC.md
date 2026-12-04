@@ -638,8 +638,9 @@ Every agent gets a colour, and the `[handle]` prefix of the messages it speaks i
 handle named inside somebody's text stays **uncoloured**, because colour marks the speaker and not the
 subject (#70) — it is **inverted** instead, so `@reviewer verify this` reads as an address and not as a
 word (#77, 1715407). Only handles the room knows are styled, and only where the `@` starts a word. The agent panes cannot carry an escape — herdr prints a pane title as text — so each title starts with a
-coloured mark instead (`🟨 @lead`), taken from the same table in `src/colors.ts`. `output.log` is a file
-and stays plain. The table lives in
+coloured mark instead (`🟨 @lead`), taken from the same table in `src/colors.ts`. `output.log` carries no
+speaker colour — a pane has no clock and no tag — with one exception: the bold `Turn done.` that closes a
+clean turn (#113). The table lives in
 `src/colors.ts` and nowhere else (#66), together with the two speakers that are not agents: the human's
 `[supervisor]` tag is bold teal and the room's own `[room]` tag is bold and uncoloured, fixed by name and
 never by a roster slot, and a named agent keeps its colour and mark wherever the roster puts it (#114). A
