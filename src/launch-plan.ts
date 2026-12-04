@@ -15,6 +15,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync
 import { basename, dirname, join, resolve } from "node:path";
 import {
   liveRoom,
+  movedReport,
   PREP_TEMPLATE,
   prepFirst,
   readRoomState,
@@ -244,6 +245,21 @@ export const defaultDeps = (): LaunchDeps => ({
   write: (line) => process.stderr.write(`${line}\n`),
 });
 
+/** The launcher's line when a room moved its worktree's HEAD while it ran (#121). */
+function reportMoved(worktree: string, base: string, deps: LaunchDeps): void {
+  if (base === "") return;
+  const git = (args: string[]): string => {
+    const result = deps.exec("git", ["-C", worktree, ...args], worktree);
+    return result.status === 0 ? result.stdout.trim() : "";
+  };
+  const head = git(["rev-parse", "HEAD"]);
+  const branch = git(["rev-parse", "--abbrev-ref", "HEAD"]);
+  const counted = git(["rev-list", "--count", `${base}..${head}`]);
+  const parsed = Number.parseInt(counted, 10);
+  const line = movedReport({ base, head, branch, count: Number.isNaN(parsed) ? null : parsed });
+  if (line !== null) deps.write(line);
+}
+
 /** Perform a plan. Returns the exit status the launcher exits with. */
 export function performLaunch(launch: Launch, deps: LaunchDeps): number {
   const facts: Partial<LaunchFacts> = {
@@ -426,7 +442,12 @@ export function performLaunch(launch: Launch, deps: LaunchDeps): number {
           deps.write("launch: no resolved config to boot");
           return 1;
         }
-        return deps.boot(facts.config, launch.worktree);
+        // The base the room starts on, read here rather than at the worktree step so a prep pass's
+        // commits are not counted as the room's (#121).
+        const base = deps.exec("git", ["-C", launch.worktree, "rev-parse", "HEAD"], launch.worktree);
+        const status = deps.boot(facts.config, launch.worktree);
+        reportMoved(launch.worktree, base.stdout.trim(), deps);
+        return status;
       }
     }
   };

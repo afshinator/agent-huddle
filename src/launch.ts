@@ -159,6 +159,35 @@ export function worktreeAction(input: WorktreeInput): WorktreeDecision {
   return { action: "replace", reason: "the worktree is behind, clean, and its branch is already merged" };
 }
 
+export interface MovedInput {
+  /** The worktree's HEAD immediately before the room booted. */
+  base: string;
+  /** Its HEAD after the room exited. */
+  head: string;
+  /** `git rev-parse --abbrev-ref HEAD`: `HEAD` when the worktree is detached. */
+  branch: string;
+  /** `git rev-list --count base..head`, or `null` when git could not count. */
+  count: number | null;
+}
+
+/**
+ * The one line the launcher prints when a room's worktree moved while it ran (#121).
+ *
+ * The no-commit rule is a sentence in a template's prompts and nothing enforces it, so a committing run
+ * is indistinguishable in a branch list from the human's own work. This does not prevent a commit; it
+ * makes one visible once, after the room exits, naming the branch and a count read from `base..head`
+ * rather than a fixed figure. `null` when the base did not move, so a run that only read reports nothing.
+ */
+export function movedReport(input: MovedInput): string | null {
+  if (input.base === "" || input.head === "" || input.base === input.head) return null;
+  const where = input.branch === "" || input.branch === "HEAD" ? "detached HEAD" : `branch ${input.branch}`;
+  const base = input.base.slice(0, 7);
+  const count = input.count === null ? null : `${input.count} commit${input.count === 1 ? "" : "s"}`;
+  return count === null
+    ? `launch: the worktree moved — ${where} has commits past ${base}`
+    : `launch: the worktree moved — ${where} is ${count} past ${base}`;
+}
+
 // ---------------------------------------------------------------- tickets
 
 export interface Criteria {

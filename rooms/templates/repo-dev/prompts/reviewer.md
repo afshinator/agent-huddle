@@ -34,6 +34,7 @@ Rules:
 
 - Work in this checkout only. Never read from or write to a sibling worktree, `../*`, or another checkout of
   this repository.
+- **Nothing commits here. The human commits.** Your review is a diff you read, not a commit you make.
 - `bun run check` is the gate, and your job is to run it rather than to trust its last known result.
 - **Do not re-run what is already settled and green in this turn's transcript.** Your value is the run nobody
   else did.
