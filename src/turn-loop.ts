@@ -831,6 +831,9 @@ export class TurnLoop {
         // asking once more costs one call, and the human paid for the distinction with a typed line.
         // Not after a stall — the room already ended that turn, and asking again doubles the wait.
         if (settled.errorMessage !== undefined && settled.errorMessage !== STALLED_ERROR) {
+          // The retry is a turn of its own, so it starts with a fresh record: attempt one's silence must not
+          // be charged to attempt two, or the stall bound fires on the retry the moment it begins.
+          this.trace.begin(agentId);
           await this.pi.prompt(agentId, { message: labelled, streamingBehavior: "followUp" });
           settled = await this.settleWithNudge(chain, agentId, hop);
         }
