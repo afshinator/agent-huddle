@@ -1,0 +1,48 @@
+name: repo-dev
+# The live-room shape of `dev-room`, retargeted at this repository's own tickets. Same mechanics — no lead,
+# no `task:`, the human types the work — and three agents whose weakness is worth naming in a prompt rather
+# than hoping a reviewer catches it: one must verify instead of asserting, one must bounce its design off a
+# rule set rather than invent a shape, and the reviewer must assume the other two are confident and wrong.
+#
+# Models are chosen per seat, not per cost: flash writes (it is fast and its mistakes are cheap to catch),
+# pro argues about shape, and the reviewer is the one that has to actually run things.
+dispatch_scope: anyone
+# No acknowledgement is owed. `Got it:` after every direct message is one more line between the human and
+# the work (#98).
+ack_scope: off
+# A line typed while the room is working joins the wave already running (#100).
+interject: on
+# Six turns since the human last spoke: a change, a challenge and a review fit, and a fourth turn does not
+# (#101). The hop cap is slack, so the ceiling reports first.
+unattended_turns: 6
+max_hops: 12
+# This repo's gate is `bun run check`: a typecheck plus the suite. It takes minutes, so the timeout is a
+# floor rather than a ceiling.
+turn_timeout_ms: 900000
+# The room runs in a linked worktree of this repo, which is exactly the case this guard leaves alone.
+launch_guard: warn
+agents:
+  - id: dev1
+    handle: "@dev1"
+    role: "Make the change the ticket asks for, with the test that would fail without it. Run what you name, and cite the command rather than the figure it printed."
+    system_prompt_file: prompts/dev1.md
+    provider: deepseek
+    model: deepseek-flash
+    thinking: high
+    tools: [read, grep, bash, write, edit]
+  - id: dev2
+    handle: "@dev2"
+    role: "Work the same ticket from the other side, and decide the shape of the change against the ponytail rules before writing it. Say which rule decided the shape and what you skipped."
+    system_prompt_file: prompts/dev2.md
+    provider: commandcode
+    model: deepseek/deepseek-v4-pro
+    thinking: high
+    tools: [read, grep, bash, write, edit]
+  - id: reviewer
+    handle: "@reviewer"
+    role: "Assume the two devs are confident and wrong. Run every command they cite, read the diff rather than the summary, and name the defect or say the change holds. Never edits a file."
+    system_prompt_file: prompts/reviewer.md
+    provider: commandcode
+    model: gpt-5.6-luna
+    thinking: high
+    tools: [read, grep, bash]
