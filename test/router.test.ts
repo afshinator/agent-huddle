@@ -92,7 +92,7 @@ describe("extractMentions", () => {
     expect(extractMentions("@dev1, please check.", cfg)).toEqual(["dev1"]);
   });
 
-  describe("an @-token inside code", () => {
+  describe("an @-token inside code or a quoted string", () => {
     test("a fenced CSS block is not a mention (#64)", () => {
       expect(resolveMentions("```css\n@page { margin: 0 }\n```", cfg).unknownHandles).toEqual([]);
     });
