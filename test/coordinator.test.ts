@@ -963,7 +963,13 @@ describe("Coordinator (fakes)", () => {
       await coordinator.shutdown();
 
       const closed = panes.calls.filter((c) => c.op === "close").map((c) => c.paneId).sort();
-      expect(closed).toEqual(["agent-dev1", "agent-lead"]);
+      // Derived from what the room opened rather than listed: shutdown owes a close for every pane it
+      // opened, and the strip (#108) is one of them.
+      const opened = panes.calls
+        .filter((c) => c.op === "open" || c.op === "input")
+        .map((c) => c.paneId)
+        .sort();
+      expect(closed).toEqual(opened);
     });
   });
 

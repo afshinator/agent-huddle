@@ -264,10 +264,11 @@ export class TurnLoop {
    * A human line that arrives while a chain is running (#100).
    *
    * A turn in flight takes it as a steer — the path the idle nudge already uses, which lands at the
-   * agent's next tool boundary and leaves the settle the room is waiting on intact. With a chain
-   * running but no turn in flight it waits for the next wave and is dispatched with it. Neither costs
-   * a hop: an interjection is not a turn, and counting it would spend the cap on a line that was not
-   * one. Returns false when there is nothing to join, so the caller starts a chain instead.
+   * agent's next tool boundary and leaves the settle the room is waiting on intact. A mention of an agent
+   * with no turn in flight waits for the next wave and is dispatched with it (#118). A steer costs no
+   * hop, because it is not a turn; the queued line becomes a real dispatch at the next wave head and
+   * costs the hop that dispatch would cost. Returns false when there is nothing to join, so the caller
+   * starts a chain instead.
    */
   async interject(text: string, targets?: readonly string[]): Promise<boolean> {
     const chain = this.currentChain;
@@ -295,10 +296,14 @@ export class TurnLoop {
           );
         }
       }
-      return true;
     }
 
+    // The mentions the steer did not reach wait for the next wave (#118): a line that names an agent with
+    // no turn in flight used to be recorded and dispatched to nobody, and the transcript could not tell
+    // that apart from a line that was answered. An agent already in flight is not queued — it has the
+    // steer, and one agent gets one turn at a time.
     for (const agentId of resolved) {
+      if (this.active.has(agentId)) continue;
       this.pendingInput.push({
         agentId,
         text,
@@ -307,7 +312,7 @@ export class TurnLoop {
         at: this.now(),
       });
     }
-    if (resolved.length === 0) {
+    if (running.length === 0 && resolved.length === 0) {
       await this.append(
         chain,
         "notice",
@@ -367,8 +372,34 @@ export class TurnLoop {
       return await this.runChainBody(chain, text, kind, pinnedTargets);
     } finally {
       this.currentChain = null;
-      this.pendingInput = [];
+      await this.dropQueuedInput(chain);
     }
+  }
+
+  /**
+   * A queued line whose turn never came is said out loud once, not dropped with the chain (#118).
+   *
+   * Reached from every exit that does not drain the queue: a reply's `DONE`, the end of the chain, and
+   * `haltUnreported`. The ceiling and hop-cap exits drain first and announce the stop themselves.
+   *
+   * The notice carries the line itself, not only who it named: a human who typed something and got
+   * nothing back needs to see which words the room dropped, and the transcript keeps no other copy.
+   */
+  private async dropQueuedInput(chain: ChainState): Promise<void> {
+    if (this.pendingInput.length === 0) return;
+    const handles = [...new Set(this.pendingInput.map((p) => this.handleById.get(p.agentId) ?? p.agentId))];
+    // Quoted whole, not clamped: the transcript keeps no other copy of what the human typed, and a
+    // shortened quote would make the notice say something the human never wrote.
+    const lines = [...new Set(this.pendingInput.map((p) => p.text))];
+    const quoted = lines.map((text) => `"${text}"`).join(" and ");
+    this.pendingInput = [];
+    await this.append(
+      chain,
+      "notice",
+      "room",
+      `line not dispatched: the chain ended before ${handles.join(", ")} had a turn — ${quoted}`,
+      chain.hopCount,
+    );
   }
 
   private async runChainBody(
@@ -418,9 +449,13 @@ export class TurnLoop {
     // previous one finishes. A two-verifier gate used to run in series — the second agent sat idle
     // for the whole of the first agent's turn — which is a room spending wall clock on nothing.
     // A repeat of an agent already in the wave waits for the next wave: one agent, one turn at a time.
-    while (pending.length > 0) {
-      // Lines that arrived between waves join here, before the next wave is built (#100). One hop is
-      // one dispatched turn, and an interjected line is not one, so nothing here touches `hopCount`.
+    // The loop also turns for a queued interjection with nothing else pending (#118): a line that named an
+    // agent with no turn in flight is dispatched on its own wave head, which used to require some other
+    // reply to start a wave for it.
+    while (pending.length > 0 || this.pendingInput.length > 0) {
+      // Lines that arrived between waves join here, before the next wave is built (#100), and a line that
+      // named an agent with no turn in flight gets this wave to itself (#118). A queued line is a real
+      // dispatch here, so it costs the hop any dispatch costs.
       if (this.pendingInput.length > 0) {
         pending.push(...this.pendingInput);
         this.pendingInput = [];

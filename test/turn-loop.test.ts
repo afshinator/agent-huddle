@@ -1375,6 +1375,150 @@ describe("a human line joins the wave already running (#100)", () => {
     );
   });
 
+  // #118: a steer reaches the turns in flight, and a mention of anyone else waits for the next wave.
+  // Before this, the resolved mention list was dropped: the room looked like it ignored the human.
+  test("a mention of an agent with no turn in flight is dispatched at the next wave head", async () => {
+    await harness(
+      async ({ loop, pi }) => {
+        pi.script("dev1", [{ lastText: "sketched A and B", hold: true }]);
+        pi.script("reviewer", [{ lastText: "reviewed both" }]);
+
+        const chain = loop.submit("@dev1 sketch the two options");
+        await waitUntil(() => pi.calls.some((c) => c.op === "prompt"), 2000);
+
+        expect(await loop.interject("@reviewer look at the sketch when it lands")).toBe(true);
+        pi.release("dev1", "sketched A and B");
+        const result = await chain;
+
+        const toReviewer = pi.calls
+          .filter((c) => c.op === "prompt" && c.agentId === "reviewer")
+          .map((c) => c.payload as { message: string; streamingBehavior?: string });
+        expect(toReviewer).toHaveLength(1);
+        expect(toReviewer[0]!.streamingBehavior).toBe("followUp");
+        expect(toReviewer[0]!.message).toContain("look at the sketch when it lands");
+        expect(result.status).toBe("completed");
+      },
+      { agents: [dev1, dev2, reviewer], leadless: true, interject: true },
+    );
+  });
+
+  test("a line that names only agents already in flight is a steer and starts nothing", async () => {
+    await harness(
+      async ({ loop, pi }) => {
+        pi.script("dev1", [{ lastText: "kept going", hold: true }]);
+
+        const chain = loop.submit("@dev1 start");
+        await waitUntil(() => pi.calls.some((c) => c.op === "prompt"), 2000);
+
+        expect(await loop.interject("@dev1 keep going")).toBe(true);
+        pi.release("dev1", "kept going");
+        const result = await chain;
+
+        const prompts = pi.calls
+          .filter((c) => c.op === "prompt" && c.agentId === "dev1")
+          .map((c) => c.payload as { streamingBehavior?: string });
+        expect(prompts.filter((p) => p.streamingBehavior === "followUp")).toHaveLength(1);
+        expect(prompts.filter((p) => p.streamingBehavior === "steer")).toHaveLength(1);
+        expect(result.hopCount).toBe(1);
+      },
+      { agents: [dev1, dev2, reviewer], leadless: true, interject: true },
+    );
+  });
+
+  test("a queued mention the chain ends before dispatching is one notice, not a silent drop", async () => {
+    await harness(
+      async ({ loop, pi, msgs }) => {
+        // A room with a lead, because `DONE` is the lead's line (#98): only a lead's `DONE` can end a
+        // chain before the queued mention gets its wave, which is the drop this notice speaks for.
+        pi.script("lead", [{ lastText: "closing it out", hold: true }]);
+
+        const chain = loop.submit("@lead wrap up");
+        await waitUntil(() => pi.calls.some((c) => c.op === "prompt"), 2000);
+
+        // A line longer than any clamp a notice might grow: the dropped words are quoted in full,
+        // because the transcript holds no other copy of what the human typed.
+        const long = `@reviewer ping — ${"detail ".repeat(30)}`;
+        expect(await loop.interject(long)).toBe(true);
+        pi.release("lead", "DONE");
+        const result = await chain;
+
+        const notices = (await msgs()).filter((m) => m.kind === "notice").map((m) => m.text);
+        const dropped = notices.filter((t) => t.includes("reviewer"));
+        expect(dropped).toHaveLength(1);
+        // The line itself, not only who it named: the human has to see which words went nowhere.
+        expect(dropped[0]).toContain(long);
+        expect(result.status).toBe("completed");
+      },
+      { agents: [dev1, dev2, reviewer], interject: true },
+    );
+  });
+
+  test("a line that names one agent in flight and one idle steers the first and queues the second", async () => {
+    await harness(
+      async ({ loop, pi, msgs }) => {
+        pi.script("dev1", [{ lastText: "still sketching", hold: true }]);
+        pi.script("reviewer", [{ lastText: "looked at it" }]);
+
+        const chain = loop.submit("@dev1 sketch it");
+        await waitUntil(() => pi.calls.some((c) => c.op === "prompt"), 2000);
+
+        expect(await loop.interject("@dev1 keep going, @reviewer take a look")).toBe(true);
+        pi.release("dev1", "still sketching");
+        await chain;
+
+        const byAgent = (id: string) =>
+          pi.calls
+            .filter((c) => c.op === "prompt" && c.agentId === id)
+            .map((c) => c.payload as { message: string; streamingBehavior?: string });
+        expect(byAgent("dev1").filter((p) => p.streamingBehavior === "steer")).toHaveLength(1);
+        expect(byAgent("dev1").filter((p) => p.streamingBehavior === "followUp")).toHaveLength(1);
+        expect(byAgent("reviewer").filter((p) => p.streamingBehavior === "followUp")).toHaveLength(1);
+        const notices = (await msgs()).filter((m) => m.kind === "notice").map((m) => m.text);
+        expect(notices.filter((t) => t.includes("addressed"))).toHaveLength(0);
+      },
+      { agents: [dev1, dev2, reviewer], leadless: true, interject: true },
+    );
+  });
+
+  test("a line with no mention mid-wave stays a silent steer", async () => {
+    await harness(
+      async ({ loop, pi, msgs }) => {
+        pi.script("dev1", [{ lastText: "carrying on", hold: true }]);
+
+        const chain = loop.submit("@dev1 sketch it");
+        await waitUntil(() => pi.calls.some((c) => c.op === "prompt"), 2000);
+
+        expect(await loop.interject("keep going, I am here")).toBe(true);
+        pi.release("dev1", "carrying on");
+        await chain;
+
+        const notices = (await msgs()).filter((m) => m.kind === "notice").map((m) => m.text);
+        expect(notices.filter((t) => t.includes("addressed"))).toHaveLength(0);
+      },
+      { agents: [dev1, dev2, reviewer], leadless: true, interject: true },
+    );
+  });
+
+  test("a queued mention of one idle agent still owes its acknowledgement", async () => {
+    await harness(
+      async ({ loop, pi, msgs }) => {
+        pi.script("dev1", [{ lastText: "still sketching", hold: true }]);
+        pi.script("reviewer", [{ lastText: "looked at it" }]);
+
+        const chain = loop.submit("@dev1 sketch it");
+        await waitUntil(() => pi.calls.some((c) => c.op === "prompt"), 2000);
+
+        expect(await loop.interject("@reviewer take a look")).toBe(true);
+        pi.release("dev1", "still sketching");
+        await chain;
+
+        const notices = (await msgs()).filter((m) => m.kind === "notice").map((m) => m.text);
+        expect(notices.filter((t) => t.includes("reviewer") && t.includes("Got it"))).toHaveLength(1);
+      },
+      { agents: [dev1, dev2, reviewer], leadless: true, interject: true },
+    );
+  });
+
   test("in a room without the key, the line is not interjected at all", async () => {
     await harness(async ({ loop }) => {
       expect(loop.interjecting()).toBe(false);
