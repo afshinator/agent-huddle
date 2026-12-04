@@ -81,7 +81,7 @@ max_hops: 20
         expect(config.max_hops).toBe(20);
         expect(config.launch_guard).toBe("refuse");
         expect(allAgents.map((a) => a.id)).toEqual(["lead", "dev1", "reviewer"]);
-        expect(config.lead.model).toBe("deepseek/deepseek-v4-pro");
+        expect(config.lead!.model).toBe("deepseek/deepseek-v4-pro");
         // collateral sits beside the ask unless the run says otherwise
         expect(config.room_dir).toBe(runDir);
       },

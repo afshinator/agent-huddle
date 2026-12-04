@@ -18,13 +18,15 @@ import type { ChainState } from "../src/state";
 
 const lead: AgentSpec = { id: "lead", handle: "@lead", role: "lead" };
 const dev1: AgentSpec = { id: "dev1", handle: "@dev1", role: "dev" };
+const dev2: AgentSpec = { id: "dev2", handle: "@dev2", role: "dev" };
 
 function makeConfig(
   roomDir: string,
-  opts?: { maxHops?: number; task?: string; dev1Writable?: boolean; launchGuard?: "refuse" | "warn" | "off" },
+  opts?: { maxHops?: number; task?: string; dev1Writable?: boolean; launchGuard?: "refuse" | "warn" | "off"; leadless?: boolean; debate?: boolean },
 ): LoadedConfig {
   const agent: AgentSpec = opts?.dev1Writable === false ? { ...dev1, pane_writable: false } : dev1;
-  const allAgents = [lead, agent];
+  const agents = opts?.debate === true ? [agent, dev2] : [agent];
+  const allAgents = opts?.leadless === true ? agents : [lead, ...agents];
   return {
     config: {
       name: "room",
@@ -36,8 +38,8 @@ function makeConfig(
       ack_scope: "lead",
     dispatch_scope: "anyone",
       ...(opts?.launchGuard ? { launch_guard: opts.launchGuard } : {}),
-      lead,
-      agents: [agent],
+      ...(opts?.leadless === true ? {} : { lead }),
+      agents,
     },
     sourcePath: join(roomDir, "team.yaml"),
     allAgents,
@@ -70,6 +72,11 @@ async function harness(
     turnTimeoutMs?: number;
     color?: boolean;
     debug?: (message: string) => void;
+    leadless?: boolean;
+    unattendedTurns?: number;
+    debate?: boolean;
+    interject?: boolean;
+    restoreEcho?: () => void;
   },
   fn: (h: Harness) => Promise<void>,
 ): Promise<void> {
@@ -78,6 +85,8 @@ async function harness(
   let coordinator: Coordinator | null = null;
   try {
     const config = makeConfig(dir, opts);
+    if (opts.unattendedTurns !== undefined) config.config.unattended_turns = opts.unattendedTurns;
+    if (opts.interject === true) config.config.interject = true;
     if (opts.turnTimeoutMs !== undefined) config.config.turn_timeout_ms = opts.turnTimeoutMs;
     const store = new RoomStore(dir);
     const pi = new FakePiAgentClient();
@@ -96,6 +105,9 @@ async function harness(
       ...(opts.now ? { now: opts.now } : {}),
       ...(opts.cwd ? { cwd: opts.cwd } : { cwd: dir }),
       inboxPollMs: 5,
+      // The strip watcher runs on a timer; tests drive it fast and supply the echo restore they can see.
+      inputWatchMs: 5,
+      ...(opts.restoreEcho ? { restoreEcho: opts.restoreEcho } : {}),
       ...(opts.agentStream ? { agentStream: opts.agentStream } : {}),
       ...(opts.inboxRead ? { inboxRead: opts.inboxRead } : {}),
       ...(opts.roomLogPath ? { roomLogPath: opts.roomLogPath } : {}),
@@ -380,6 +392,73 @@ describe("What one turn cost (§T12)", () => {
 });
 
 describe("The run's cost summary (§76)", () => {
+  test("a line that dispatches nobody prints its own line and no spend block (#102)", async () => {
+    await harness({ leadless: true, color: false }, async ({ coordinator, pi, out }) => {
+      pi.script("dev1", [{ lastText: "unused" }]);
+
+      await coordinator.submit("ping");
+
+      const printed = out.join("");
+      // One record of what the human said, terminated: the echo used to glue the notice to it.
+      expect(printed).toMatch(/\[supervisor\] ping\n/);
+      expect(printed).toMatch(/\[room\] · brief — nobody was addressed/);
+      // Nothing was bought, so there is no spend to report.
+      expect(printed).not.toContain("── spend ──");
+    });
+  });
+
+  test("the block is a stop-time snapshot, and says so when a turn was still running (#106)", async () => {
+    await harness({ leadless: true, color: false }, async ({ coordinator, pi, out }) => {
+      // A held turn: the agent RPC is alive and answering, and the turn has not settled, which is the only
+      // shape a signal can arrive in.
+      pi.script("dev1", [{ lastText: "still thinking", hold: true }]);
+      pi.setSessionStats("dev1", {
+        tokens: { input: 7, output: 3, cacheRead: 0, cacheWrite: 0, total: 10 },
+        cost: null,
+        toolCalls: 1,
+      });
+      const run = coordinator.submit("@dev1 go");
+      await waitUntil(() => pi.calls.some((call) => call.op === "prompt"), 2000);
+
+      await coordinator.shutdown();
+      await run.catch(() => undefined);
+
+      const printed = out.join("");
+      expect(printed.match(/── spend ──/g) ?? []).toHaveLength(1);
+      expect(printed).toContain("10 tokens");
+      // The contract, stated where a human reads the number: it was taken while the agents could still answer.
+      expect(printed).toContain("stopped with a turn in flight");
+    });
+  });
+
+  test("two dispatching lines print no block between them, and one after them (#106)", async () => {
+    await harness({ leadless: true, color: false }, async ({ coordinator, pi, out }) => {
+      pi.script("dev1", [{ lastText: "first" }]);
+      pi.setSessionStats("dev1", {
+        tokens: { input: 100, output: 0, cacheRead: 0, cacheWrite: 0, total: 100 },
+        cost: null,
+        toolCalls: 1,
+      });
+      await coordinator.submit("@dev1 one");
+
+      pi.script("dev1", [{ lastText: "second" }]);
+      pi.setSessionStats("dev1", {
+        tokens: { input: 250, output: 0, cacheRead: 0, cacheWrite: 0, total: 250 },
+        cost: null,
+        toolCalls: 1,
+      });
+      await coordinator.submit("@dev1 two");
+
+      // Nothing in the middle of the conversation: a cost report interrupts the reading it is meant to inform.
+      expect(out.join("")).not.toContain("── spend ──");
+
+      await coordinator.shutdown();
+      const printed = out.join("");
+      expect(printed.match(/── spend ──/g) ?? []).toHaveLength(1);
+      // And it reports the session, not the last chain: the running total of both turns.
+      expect(printed).toContain("total  250 tokens");
+    });
+  });
   test("each agent's tokens and cost are printed once the chain is done", async () => {
     await harness({ task: "do the work", color: false }, async ({ coordinator, pi, out, dir }) => {
       pi.script("lead", [{ lastText: "Got it: start\nDONE" }]);
@@ -391,8 +470,12 @@ describe("The run's cost summary (§76)", () => {
 
       await coordinator.boot();
 
+      // The report is the end of the session's (#106): after boot there is no block yet.
+      expect(out.join("")).not.toContain("── spend ──");
+      await coordinator.shutdown();
+
       const text = out.join("");
-      expect(text).toContain("── spend ──");
+      expect(text.match(/── spend ──/g) ?? []).toHaveLength(1);
       expect(text).toContain("1500 tokens");
       expect(text).toContain("$0.12");
       // and the same numbers land in a file, because a pane's scrollback is not a record
@@ -411,6 +494,7 @@ describe("The run's cost summary (§76)", () => {
       });
 
       await coordinator.boot();
+      await coordinator.shutdown();
 
       expect(out.join("")).toContain("unknown");
     });
@@ -879,7 +963,13 @@ describe("Coordinator (fakes)", () => {
       await coordinator.shutdown();
 
       const closed = panes.calls.filter((c) => c.op === "close").map((c) => c.paneId).sort();
-      expect(closed).toEqual(["agent-dev1", "agent-lead"]);
+      // Derived from what the room opened rather than listed: shutdown owes a close for every pane it
+      // opened, and the strip (#108) is one of them.
+      const opened = panes.calls
+        .filter((c) => c.op === "open" || c.op === "input")
+        .map((c) => c.paneId)
+        .sort();
+      expect(closed).toEqual(opened);
     });
   });
 
@@ -1410,4 +1500,374 @@ describe("A failure's severity is a table, not a spelling (#85)", () => {
       .map(([op]) => op);
     expect(warn).toEqual(["pane inbox read"]);
   });
+});
+
+describe("the human's DONE closes a room with no lead (#99)", () => {
+  test("the close waits for the wave in flight, so the reply is recorded before the room stops", async () => {
+    await harness({ leadless: true }, async ({ coordinator, store, pi }) => {
+      pi.script("dev1", [{ lastText: "sketching, one moment" }]);
+
+      const submit = coordinator.submit("@dev1 sketch it");
+      const close = coordinator.closeRoom();
+      await Promise.all([submit, close]);
+
+      const { messages } = await store.readMessages();
+      expect(messages.filter((m) => m.kind === "agent").map((m) => m.text)).toEqual(["sketching, one moment"]);
+
+      // The close itself only prints; stopping is `shutdown`, which is what the CLI runs next and what
+      // Ctrl-C runs. The terminal state is asserted where it is written, not inferred from the close.
+      await coordinator.shutdown();
+      const state = await store.readState();
+      expect(state?.status).toBe("idle");
+      for (const agent of Object.values(state?.agents ?? {})) expect(agent.status).toBe("exited");
+    });
+  });
+
+  test("the close records the line that closed the room, and the session's cost prints once at the end (#106)", async () => {
+    await harness({ leadless: true }, async ({ coordinator, pi, out, store }) => {
+      pi.script("dev1", [{ lastText: "done" }]);
+      pi.setSessionStats("dev1", {
+        tokens: { input: 1, output: 2, cacheRead: 0, cacheWrite: 0, total: 3 },
+        cost: null,
+        toolCalls: 1,
+      });
+      await coordinator.submit("@dev1 go");
+
+      await coordinator.closeRoom("DONE");
+      // The close queues; the report belongs to the shutdown both ways of ending a room go through.
+      expect(out.join("")).not.toContain("── spend ──");
+      await coordinator.shutdown();
+
+      const printed = out.join("");
+      expect(printed.match(/── spend ──/g) ?? []).toHaveLength(1);
+      expect(printed).toContain("cost unknown");
+      expect(printed).toMatch(/\[supervisor\] DONE\n/);
+
+      // And the transcript says what ended it — the log alone cannot be the evidence for that rule.
+      const { messages } = await store.readMessages();
+      expect(messages.filter((m) => m.kind === "user" && m.text === "DONE")).toHaveLength(1);
+      expect(messages[messages.length - 1]?.text).toBe("DONE");
+    });
+  });
+
+  test("a room with a lead never closes this way: DONE there is the agent's sign-off", async () => {
+    await harness({}, async ({ coordinator, pi }) => {
+      expect(coordinator.closesOnDone()).toBe(false);
+
+      await coordinator.closeRoom();
+
+      // Nothing stopped: the agents are still running and no state was written as terminal.
+      expect(pi.calls.filter((c) => c.op === "shutdown")).toEqual([]);
+    });
+  });
+
+  test("a room with no lead stays open after an agent error, and takes the next instruction", async () => {
+    await harness({ leadless: true }, async ({ coordinator, pi }) => {
+      pi.script("dev1", [{ error: new Error("boom") }]);
+      await coordinator.submit("@dev1 go");
+
+      pi.script("dev1", [{ lastText: "works now" }]);
+      await coordinator.submit("@dev1 again");
+
+      const prompts = pi.calls.filter((c) => c.op === "prompt").map((c) => c.agentId);
+      expect(prompts).toEqual(["dev1", "dev1"]);
+      expect(pi.calls.filter((c) => c.op === "shutdown")).toEqual([]);
+    });
+  });
+
+  test("the close command tolerates how a person types it, and nothing looser", async () => {
+    await harness({ leadless: true }, async ({ coordinator }) => {
+      // The room closes only this way, so a `Done` that did nothing would read as being ignored.
+      for (const typed of ["DONE", "Done", "done", "  done  "]) expect(coordinator.isDoneCommand(typed)).toBe(true);
+      // A sentence that happens to start with it is a message, not the command.
+      for (const typed of ["done with that", "undone", "DONE?", ""]) expect(coordinator.isDoneCommand(typed)).toBe(false);
+    });
+  });
+
+  test("no room with a lead treats a typed DONE as the close command", async () => {
+    await harness({}, async ({ coordinator }) => {
+      expect(coordinator.isDoneCommand("DONE")).toBe(false);
+      expect(coordinator.isDoneCommand("done")).toBe(false);
+    });
+  });
+});
+
+describe("the unattended ceiling in a room (#101)", () => {
+  test("prints one round line naming the last word, and no cost block mid-conversation (#106)", async () => {
+    await harness({ leadless: true, unattendedTurns: 2, debate: true }, async ({ coordinator, pi, out }) => {
+      pi.script("dev1", [{ lastText: "@dev2 what do you think" }]);
+      pi.script("dev2", [{ lastText: "@dev1 I disagree" }]);
+      pi.setSessionStats("dev1", {
+        tokens: { input: 1, output: 2, cacheRead: 0, cacheWrite: 0, total: 3 },
+        cost: null,
+        toolCalls: 1,
+      });
+
+      await coordinator.submit("@dev1 decide whether the cache ships");
+
+      const printed = out.join("");
+      // Clocked like every other room line: printed bare it was the one line in the pane without a time (#102).
+      expect(printed).toMatch(/\d\d:\d\d:\d\d \[room\] · round closed after \d+ turns · last word @dev2/);
+      // The ceiling stops the room; the cost of the session is a separate event, at the end (#106).
+      expect(printed).not.toContain("── spend ──");
+    });
+  });
+
+  test("the room stays open: the notice prints and nothing is bought after it", async () => {
+    await harness({ leadless: true, unattendedTurns: 2, debate: true }, async ({ coordinator, pi, store }) => {
+      pi.script("dev1", [{ lastText: "@dev2 what do you think" }]);
+      pi.script("dev2", [{ lastText: "@dev1 I disagree" }]);
+
+      await coordinator.submit("@dev1 decide");
+
+      const { messages } = await store.readMessages();
+      expect(messages.some((m) => m.kind === "notice" && /turns since you last spoke/.test(m.text))).toBe(true);
+      // Stays open: no hop_limit_reached, no agent shut down, and the next line dispatches again.
+      expect(messages.some((m) => m.kind === "hop_limit_reached")).toBe(false);
+      expect(pi.calls.filter((c) => c.op === "shutdown")).toEqual([]);
+      pi.script("dev1", [{ lastText: "carrying on" }]);
+      await coordinator.submit("@dev1 again");
+      expect(pi.calls.filter((c) => c.op === "prompt").length).toBeGreaterThan(2);    });
+  });
+});
+
+describe("the input strip (#108)", () => {
+  test("the room opens one strip, runs the relay into its own pane, and closes it on stop", async () => {
+    const saved = process.env.HERDR_PANE_ID;
+    process.env.HERDR_PANE_ID = "w1:p1";
+    try {
+      await harness({ leadless: true }, async ({ coordinator, panes, dir }) => {
+        await coordinator.boot();
+
+        const inputs = panes.calls.filter((call) => call.op === "input");
+        expect(inputs).toHaveLength(1);
+        const spec = inputs[0]!.payload as { id: string; title: string; command: string[] };
+        expect(spec.title).toContain("input");
+        // bash, because the relay's line editing is `read -e`.
+        expect(spec.command[0]).toBe("bash");
+        // The relay targets the pane the coordinator runs in, not a guessed one.
+        const script = await readFile(join(dir, "input.sh"), "utf8");
+        expect(script).toContain("herdr pane run 'w1:p1' \"$line\"");
+
+        await coordinator.shutdown();
+        expect(panes.calls.filter((call) => call.op === "close").map((call) => call.paneId)).toContain("input");
+      });
+    } finally {
+      if (saved === undefined) delete process.env.HERDR_PANE_ID;
+      else process.env.HERDR_PANE_ID = saved;
+    }
+  });
+
+  test("a line typed while a run is in flight says so in the strip, from state not timing", async () => {
+    const saved = process.env.HERDR_PANE_ID;
+    process.env.HERDR_PANE_ID = "w1:p1";
+    try {
+      await harness({ leadless: true }, async ({ coordinator, pi, dir }) => {
+        pi.script("dev1", [{ lastText: "working" }]);
+        await coordinator.boot();
+        const first = coordinator.submit("@dev1 go");
+        const second = coordinator.submit("@dev1 and then this");
+        await Promise.all([first, second]);
+
+        const status = await readFile(join(dir, "input-status"), "utf8");
+        expect(status).toContain("queued behind 1 run");
+      });
+    } finally {
+      if (saved === undefined) delete process.env.HERDR_PANE_ID;
+      else process.env.HERDR_PANE_ID = saved;
+    }
+  });
+
+  test("a strip that cannot open fails the boot instead of leaving a silent input surface", async () => {
+    const saved = process.env.HERDR_PANE_ID;
+    process.env.HERDR_PANE_ID = "w1:p1";
+    try {
+      await harness({ leadless: true }, async ({ coordinator, panes }) => {
+        panes.failOn("input", new Error("no room for a strip"));
+        // Echo is already off in the room pane when this runs, so a fallback that says "type here" would be
+        // asking the human to type where nothing shows (#108).
+        await expect(coordinator.boot()).rejects.toThrow(/input pane unavailable/);
+      });
+    } finally {
+      if (saved === undefined) delete process.env.HERDR_PANE_ID;
+      else process.env.HERDR_PANE_ID = saved;
+    }
+  });
+
+  test("a strip that dies under a live room gives typing back to the transcript (#109)", async () => {
+    const saved = process.env.HERDR_PANE_ID;
+    process.env.HERDR_PANE_ID = "w1:p1";
+    try {
+      let restored = 0;
+      await harness({ leadless: true, restoreEcho: () => void (restored += 1) }, async ({ coordinator, panes, out }) => {
+        await coordinator.boot();
+        // The pane goes away the way a killed shell takes it: closed, with the room still running.
+        await panes.close("input");
+        await waitUntil(() => out.join("").includes("type in this pane"), 2000);
+
+        expect(restored).toBe(1);
+        expect(out.join("")).toContain("the strip is gone");
+        // And the room is still a room: the next line dispatches.
+        expect(coordinator.workInFlight()).toBe(false);
+      });
+    } finally {
+      if (saved === undefined) delete process.env.HERDR_PANE_ID;
+      else process.env.HERDR_PANE_ID = saved;
+    }
+  });
+
+  test("a line that joins the running wave says so too", async () => {
+    const saved = process.env.HERDR_PANE_ID;
+    process.env.HERDR_PANE_ID = "w1:p1";
+    try {
+      await harness({ leadless: true, interject: true }, async ({ coordinator, pi, dir }) => {
+        // A reply that names the peer keeps the wave open long enough to steer it.
+        // A held turn keeps the chain open, so the steer has something to join and the case does not depend
+        // on how fast the fake settles.
+        pi.script("dev1", [{ lastText: "@dev1 still working on it", hold: true }]);
+        await coordinator.boot();
+        const run = coordinator.submit("@dev1 start");
+        await waitUntil(() => pi.calls.some((call) => call.op === "prompt"), 2000);
+        // While the turn is in flight, the human's next line is a steer, not a new chain.
+        const joined = await coordinator.interject("@dev1 and check the second case");
+        expect(joined).toBe(true);
+        pi.release("dev1", "both cases checked");
+        await run;
+
+        const status = await readFile(join(dir, "input-status"), "utf8");
+        expect(status).toContain("joined the running wave");
+      });
+    } finally {
+      if (saved === undefined) delete process.env.HERDR_PANE_ID;
+      else process.env.HERDR_PANE_ID = saved;
+    }
+  });
+});
+
+// #117: an agent whose tool call cannot find the room's own directory is not making an agent mistake. The
+// room cannot dispatch, cannot push context, cannot report; it can only spend turns printing failures, and
+// the human has to notice. One notice, then no more dispatch until the directory is back.
+describe("a room whose working directory is gone (#117)", () => {
+  const GONE = (dir: string) => `Working directory does not exist: ${dir} Cannot execute bash commands.`;
+
+  async function withWorkDir(fn: (work: string) => Promise<void>): Promise<void> {
+    const work = await mkdtemp(join(tmpdir(), "ah-work-"));
+    try {
+      await fn(work);
+    } finally {
+      await rm(work, { recursive: true, force: true });
+    }
+  }
+
+  test("a tool failure on the vanished directory says so once and stops dispatching", async () => {
+    await withWorkDir(async (work) => {
+      await harness({ task: "do the work", cwd: work }, async ({ coordinator, pi, store }) => {
+        pi.script("lead", [{ hold: true }]);
+        pi.script("dev1", [{ lastText: "Got it: taking it" }]);
+        const boot = coordinator.boot();
+        await waitUntil(() => pi.calls.some((c) => c.op === "prompt"), 2000);
+
+        await rm(work, { recursive: true, force: true });
+        pi.toolFailed("lead", "bash", GONE(work));
+        // The turn still ends, and it names dev1: nothing may be dispatched to it.
+        pi.release("lead", "@dev1 take it from here");
+        await boot;
+
+        const msgs = (await store.readMessages()).messages;
+        const gone = msgs.filter((m) => m.text.includes("working directory is gone"));
+        expect(gone).toHaveLength(1);
+        expect(gone[0]!.text).toContain(work);
+        expect(pi.calls.filter((c) => c.op === "prompt").map((c) => c.agentId)).toEqual(["lead"]);
+      });
+    });
+  }, 20_000);
+
+  test("the notice appears once, not once per failing call", async () => {
+    await withWorkDir(async (work) => {
+      await harness({ task: "do the work", cwd: work }, async ({ coordinator, pi, store }) => {
+        pi.script("lead", [{ hold: true }]);
+        const boot = coordinator.boot();
+        await waitUntil(() => pi.calls.some((c) => c.op === "prompt"), 2000);
+
+        await rm(work, { recursive: true, force: true });
+        pi.toolFailed("lead", "bash", GONE(work), { toolCallId: "call-a" });
+        pi.toolFailed("lead", "bash", GONE(work), { toolCallId: "call-b" });
+        // An ordinary failure afterwards must not add a second room-level line either.
+        pi.toolFailed("lead", "grep", GONE(work), { toolCallId: "call-c" });
+        pi.release("lead", "nothing to report");
+        await boot;
+
+        const msgs = (await store.readMessages()).messages;
+        expect(msgs.filter((m) => m.text.includes("working directory is gone"))).toHaveLength(1);
+      });
+    });
+  }, 20_000);
+
+  test("a room whose directory exists is untouched by the same message", async () => {
+    await withWorkDir(async (work) => {
+      await harness({ task: "do the work", cwd: work }, async ({ coordinator, pi, store }) => {
+        pi.script("lead", [{ hold: true }]);
+        pi.script("dev1", [{ lastText: "Got it: done" }]);
+        const boot = coordinator.boot();
+        await waitUntil(() => pi.calls.some((c) => c.op === "prompt"), 2000);
+
+        // The message without the condition: an agent's own cwd, or a stale path in its text.
+        pi.toolFailed("lead", "bash", GONE(work));
+        pi.release("lead", "@dev1 take it from here");
+        await boot;
+
+        const msgs = (await store.readMessages()).messages;
+        expect(msgs.filter((m) => m.text.includes("working directory is gone"))).toHaveLength(0);
+        expect(pi.calls.filter((c) => c.op === "prompt").map((c) => c.agentId)).toEqual(["lead", "dev1"]);
+      });
+    });
+  }, 20_000);
+
+  test("a vanished directory does not make an ordinary tool failure a room fault", async () => {
+    await withWorkDir(async (work) => {
+      await harness({ task: "do the work", cwd: work }, async ({ coordinator, pi, store }) => {
+        pi.script("lead", [{ hold: true }]);
+        pi.script("dev1", [{ lastText: "Got it: done" }]);
+        const boot = coordinator.boot();
+        await waitUntil(() => pi.calls.some((c) => c.op === "prompt"), 2000);
+
+        await rm(work, { recursive: true, force: true });
+        pi.toolFailed("lead", "bash", "the tool call was not executed");
+        pi.release("lead", "@dev1 take it from here");
+        await boot;
+
+        const msgs = (await store.readMessages()).messages;
+        expect(msgs.filter((m) => m.text.includes("working directory is gone"))).toHaveLength(0);
+        expect(pi.calls.filter((c) => c.op === "prompt").map((c) => c.agentId)).toEqual(["lead", "dev1"]);
+      });
+    });
+  }, 20_000);
+
+  test("the next human line reports the directory again, and resumes once it is back", async () => {
+    await withWorkDir(async (work) => {
+      await harness({ task: "do the work", cwd: work }, async ({ coordinator, pi, store }) => {
+        pi.script("lead", [{ hold: true }, { lastText: "back at work" }]);
+        const boot = coordinator.boot();
+        await waitUntil(() => pi.calls.some((c) => c.op === "prompt"), 2000);
+
+        await rm(work, { recursive: true, force: true });
+        pi.toolFailed("lead", "bash", GONE(work));
+        pi.release("lead", "nothing to report");
+        await boot;
+
+        // Still gone: the human is told again, and nothing is dispatched.
+        const before = pi.calls.filter((c) => c.op === "prompt").length;
+        const stuck = await coordinator.submit("@lead try again");
+        expect(stuck.status).toBe("halted");
+        expect(pi.calls.filter((c) => c.op === "prompt")).toHaveLength(before);
+        expect((await store.readMessages()).messages.filter((m) => m.text.includes("working directory is gone"))).toHaveLength(2);
+
+        // Back: the room resumes without a restart.
+        await mkdir(work, { recursive: true });
+        const resumed = await coordinator.submit("@lead try again");
+        expect(resumed.status).toBe("completed");
+        expect(pi.calls.filter((c) => c.op === "prompt").length).toBeGreaterThan(before);
+      });
+    });
+  }, 20_000);
 });

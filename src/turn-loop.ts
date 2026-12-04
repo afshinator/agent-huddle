@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { performance } from "node:perf_hooks";
-import type { LoadedConfig } from "./config";
+import { leadIdOrNull, type LoadedConfig } from "./config";
 import type { MessageKind, RoomMessage } from "./messages";
 import type { ChainState } from "./state";
 import type { RoomStore } from "./store";
@@ -43,6 +43,14 @@ export const NUDGE_CHECK_MS = 15_000;
 export const WORK_NOTICE_MS = 60_000;
 
 /**
+ * The `errorMessage` a turn carries when the room ended it for a stall, not the provider (#119).
+ *
+ * Distinguished from a provider's text so the retry does not give a turn the room already ended a second
+ * life: a stall was waited out once, and asking again doubles the wait the human just paid.
+ */
+export const STALLED_ERROR = "stalled: the turn sent nothing";
+
+/**
  * What the room says when it stops waiting. It has to ask for text: the room records a turn's words
  * (`settled.lastText`), so an agent that answers by running a command has said nothing.
  */
@@ -82,8 +90,10 @@ export function hasAck(text: string | null): boolean {
 function needsAck(cfg: LoadedConfig, kind: SubmitKind, targets: readonly string[], text: string, sender: string): boolean {
   if (kind === "startup_task") return false;
   if (targets.length !== 1 || mentionsBroadcast(text)) return false;
+  if (cfg.config.ack_scope === "off") return false;
   if (cfg.config.ack_scope === "anyone") return true;
-  return sender === "supervisor" || sender === cfg.config.lead.id;
+  const leadId = leadIdOrNull(cfg.config);
+  return sender === "supervisor" || (leadId !== null && sender === leadId);
 }
 
 export type SubmitKind = "user" | "startup_task";
@@ -106,22 +116,45 @@ interface PendingTurn {
 }
 
 /**
+ * The one owner of the `handle (HH:MM:SS):` prefix (#97).
+ *
+ * Two paths produce it: a merged prompt, where several replies arrive for one agent, and a dispatch in
+ * a room with no lead, where the agent has to know whether the human or a peer is talking. Two
+ * formatters would drift the moment one of them was edited, so there is one, and the `@` is stripped
+ * here: a mention inside a label would dispatch the agent it only names.
+ */
+export function roomLabel(handle: string, stamp: string): string {
+  return `${handle.replace(/^@/, "")} (${stamp}):`;
+}
+
+/**
  * One message out of several that arrived for the same agent, each labelled with its author and time.
  *
  * Dispatching them one at a time let an agent answer the older one after the newer had landed: in run
  * 003-ticket-54 the lead said it was "waiting on the reviewer's verdict" eight seconds after it had
  * arrived, and that line bought the review a second time (T17).
  */
-function mergeReplies(items: PendingTurn[], handleOf: (id: string) => string): string {
-  // No `@` on the label: that is how the router spots an address, and an agent that echoes the label in
-  // its reply would otherwise dispatch the agent it named. `dev1 (00:57:11):` reads the same.
-  return items.map((i) => `${handleOf(i.from).replace(/^@/, "")} (${stampOf(i.at)}): ${i.text}`).join("\n\n");
+export function mergeReplies(items: PendingTurn[], handleOf: (id: string) => string): string {
+  return items.map((i) => `${roomLabel(handleOf(i.from), stampOf(i.at))} ${i.text}`).join("\n\n");
+}
+
+/**
+ * A room message on its way to an agent, prefixed with who said it (#97).
+ *
+ * Only a room with no lead uses this: with a lead the dispatched text is the room's text verbatim, and
+ * that is unchanged. `speaker` is the human as `lead`, because that is what they are in the room — the
+ * transcript already calls the human `supervisor` and the agents' handles carry their own names.
+ */
+export function dispatchLabel(text: string, speaker: { handle: string; at: string }): string {
+  return `${roomLabel(speaker.handle, stampOf(speaker.at))} ${text}`;
 }
 
 export interface SubmitResult {
   chainId: string;
   status: ChainOutcome;
   hopCount: number;
+  /** Set when the unattended ceiling stopped this chain (#101), so the room can print the round's line. */
+  ceiling?: { turns: number; lastSpeakerId: string | null };
 }
 
 export interface TurnLoopDeps {
@@ -136,6 +169,12 @@ export interface TurnLoopDeps {
   nudgeCheckMs?: number;
   /** How long a turn may work without printing text before the room reports it; defaults to `WORK_NOTICE_MS` (T19). */
   workNoticeMs?: number;
+  /**
+   * How long a turn may go without a single event before the room stops waiting on it (#119).
+   *
+   * Absent or 0 means no stall bound, which is every room that predates the key (D51).
+   */
+  stallMs?: number;
   /** The per-agent turn records, shared with the coordinator so one turn has one answer (#86). */
   trace?: TurnTrace;
   now?: () => string;
@@ -163,8 +202,21 @@ export class TurnLoop {
   private readonly idleNudgeMs: number;
   private readonly nudgeCheckMs: number;
   private readonly workNoticeMs: number;
+  private readonly stallMs: number;
   /** What each agent's current turn looks like: one record per agent, not four maps (#86). */
   private readonly trace: TurnTrace;
+  /** Agents with a turn in flight right now: what a human line is steered into (#100). */
+  private readonly active = new Set<string>();
+  /** Set when the room lost the directory its agents inherit; no further wave is dispatched (#117). */
+  private faulted = false;
+  /** Lines that arrived with a chain running but no turn in flight, drained at the next wave (#100). */
+  private pendingInput: PendingTurn[] = [];
+  /** The chain a line joins when it is interjected, or null when the room is idle. */
+  private currentChain: ChainState | null = null;
+  /** Dispatched turns since the human last spoke (#101). Reset where a supervisor message is written. */
+  private unattendedTurns = 0;
+  /** Set once the ceiling has stopped a chain, so `finish` can report it (#101). */
+  private ceilingHit: { turns: number } | null = null;
   private readonly now: () => string;
   private readonly newId: () => string;
   private readonly handleById: Map<string, string>;
@@ -181,6 +233,7 @@ export class TurnLoop {
     this.idleNudgeMs = deps.idleNudgeMs ?? NUDGE_IDLE_MS;
     this.nudgeCheckMs = deps.nudgeCheckMs ?? NUDGE_CHECK_MS;
     this.workNoticeMs = deps.workNoticeMs ?? WORK_NOTICE_MS;
+    this.stallMs = deps.stallMs ?? 0;
     this.trace = deps.trace ?? new TurnTrace();
     this.now = deps.now ?? (() => new Date().toISOString());
     this.newId = deps.newId ?? (() => randomUUID());
@@ -220,6 +273,92 @@ export class TurnLoop {
     }
   }
 
+  /** Whether a line typed while the room works may join the wave in flight (#100). */
+  interjecting(): boolean {
+    return this.cfg.config.interject === true;
+  }
+
+  /**
+   * Stop at the next wave head, because the room has lost something no turn can work around (#117).
+   *
+   * The turn in flight still settles — nothing here kills an agent mid-turn — but nothing after it is
+   * dispatched. The caller has already said why: one notice, once, and not one per turn that fails.
+   */
+  stopDispatching(): void {
+    this.faulted = true;
+  }
+
+  /** The fault is gone: the next line dispatches as it always did (#117). */
+  resumeDispatching(): void {
+    this.faulted = false;
+  }
+
+  /**
+   * A human line that arrives while a chain is running (#100).
+   *
+   * A turn in flight takes it as a steer — the path the idle nudge already uses, which lands at the
+   * agent's next tool boundary and leaves the settle the room is waiting on intact. A mention of an agent
+   * with no turn in flight waits for the next wave and is dispatched with it (#118). A steer costs no
+   * hop, because it is not a turn; the queued line becomes a real dispatch at the next wave head and
+   * costs the hop that dispatch would cost. Returns false when there is nothing to join, so the caller
+   * starts a chain instead.
+   */
+  async interject(text: string, targets?: readonly string[]): Promise<boolean> {
+    const chain = this.currentChain;
+    if (!this.interjecting() || chain === null) return false;
+    await this.append(chain, "user", "supervisor", text, chain.hopCount);
+
+    const resolved = targets ?? resolveMentions(text, this.cfg).targets;
+    const running = [...this.active];
+    if (running.length > 0) {
+      // A room with no lead labels what it says (#97); a room with one keeps the text verbatim.
+      const labelled =
+        leadIdOrNull(this.cfg.config) === null ? dispatchLabel(text, { handle: "lead", at: this.now() }) : text;
+      for (const agentId of running) {
+        try {
+          await this.pi.prompt(agentId, { message: labelled, streamingBehavior: "steer" });
+        } catch (e) {
+          // A steer that cannot be delivered is a notice, never the end of the chain: the turn it was
+          // meant to reach is still running, and the room's job is to keep talking.
+          await this.append(
+            chain,
+            "notice",
+            "room",
+            `steer to ${agentId} failed: ${errorMessage(e)} — the turn continues`,
+            chain.hopCount,
+          );
+        }
+      }
+    }
+
+    // The mentions the steer did not reach wait for the next wave (#118): a line that names an agent with
+    // no turn in flight used to be recorded and dispatched to nobody, and the transcript could not tell
+    // that apart from a line that was answered. An agent already in flight is not queued — it has the
+    // steer, and one agent gets one turn at a time.
+    for (const agentId of resolved) {
+      if (this.active.has(agentId)) continue;
+      this.pendingInput.push({
+        agentId,
+        text,
+        from: "supervisor",
+        ackRequired: needsAck(this.cfg, "user", resolved, text, "supervisor"),
+        at: this.now(),
+      });
+    }
+    if (running.length === 0 && resolved.length === 0) {
+      await this.append(
+        chain,
+        "notice",
+        "room",
+        leadIdOrNull(this.cfg.config) === null
+          ? `brief — nobody was addressed; all ${this.cfg.allAgents.length} agents have it as context`
+          : `no agent addressed; ${this.cfg.allAgents.length} agents have the message as context`,
+        chain.hopCount,
+      );
+    }
+    return true;
+  }
+
   /**
    * `targets` pins the first dispatch, for input whose text must stay as typed:
    * a pane line keeps the handles the supervisor wrote, but routes to that pane's
@@ -252,8 +391,50 @@ export class TurnLoop {
     );
   }
 
-  /** One chain: dispatch the initial targets, then follow every reply's mentions. */
-  private async runChain(
+  /** One chain: dispatch the initial targets, then follow every reply's mentions. */  private async runChain(
+    chain: ChainState,
+    text: string,
+    kind: SubmitKind,
+    pinnedTargets?: readonly string[],
+  ): Promise<SubmitResult> {
+    // A line typed while this runs joins it (#100), so the chain is reachable from `interject`.
+    this.currentChain = chain;
+    this.ceilingHit = null;
+    try {
+      return await this.runChainBody(chain, text, kind, pinnedTargets);
+    } finally {
+      this.currentChain = null;
+      await this.dropQueuedInput(chain);
+    }
+  }
+
+  /**
+   * A queued line whose turn never came is said out loud once, not dropped with the chain (#118).
+   *
+   * Reached from every exit that does not drain the queue: a reply's `DONE`, the end of the chain, and
+   * `haltUnreported`. The ceiling and hop-cap exits drain first and announce the stop themselves.
+   *
+   * The notice carries the line itself, not only who it named: a human who typed something and got
+   * nothing back needs to see which words the room dropped, and the transcript keeps no other copy.
+   */
+  private async dropQueuedInput(chain: ChainState): Promise<void> {
+    if (this.pendingInput.length === 0) return;
+    const handles = [...new Set(this.pendingInput.map((p) => this.handleById.get(p.agentId) ?? p.agentId))];
+    // Quoted whole, not clamped: the transcript keeps no other copy of what the human typed, and a
+    // shortened quote would make the notice say something the human never wrote.
+    const lines = [...new Set(this.pendingInput.map((p) => p.text))];
+    const quoted = lines.map((text) => `"${text}"`).join(" and ");
+    this.pendingInput = [];
+    await this.append(
+      chain,
+      "notice",
+      "room",
+      `line not dispatched: the chain ended before ${handles.join(", ")} had a turn — ${quoted}`,
+      chain.hopCount,
+    );
+  }
+
+  private async runChainBody(
     chain: ChainState,
     text: string,
     kind: SubmitKind,
@@ -268,9 +449,10 @@ export class TurnLoop {
     // D6: no mention activates nobody. The startup task is a boot directive, not a
     // chat message, so it addresses the lead — even when it names agents (#57): the
     // named agents receive it as context, and the lead decides who works.
+    const leadId = leadIdOrNull(this.cfg.config);
     const initialTargets =
       pinnedTargets ??
-      (kind === "startup_task" ? [this.cfg.config.lead.id] : initialResolution.targets);
+      (kind === "startup_task" && leadId !== null ? [leadId] : initialResolution.targets);
     let pending: PendingTurn[] = initialTargets.map(
       (agentId) => ({
         agentId,
@@ -287,7 +469,9 @@ export class TurnLoop {
         chain,
         "notice",
         "room",
-        `no agent addressed; ${this.cfg.allAgents.length} agents have the message as context`,
+        leadIdOrNull(this.cfg.config) === null
+          ? `brief — nobody was addressed; all ${this.cfg.allAgents.length} agents have it as context`
+          : `no agent addressed; ${this.cfg.allAgents.length} agents have the message as context`,
         0,
       );
       return this.finish(chain, "completed");
@@ -297,7 +481,28 @@ export class TurnLoop {
     // previous one finishes. A two-verifier gate used to run in series — the second agent sat idle
     // for the whole of the first agent's turn — which is a room spending wall clock on nothing.
     // A repeat of an agent already in the wave waits for the next wave: one agent, one turn at a time.
-    while (pending.length > 0) {
+    // The loop also turns for a queued interjection with nothing else pending (#118): a line that named an
+    // agent with no turn in flight is dispatched on its own wave head, which used to require some other
+    // reply to start a wave for it.
+    while (pending.length > 0 || this.pendingInput.length > 0) {
+      // A room whose own directory is gone cannot run a command, push context or report (#117). The
+      // caller said so once; this is the dispatch that stops.
+      if (this.faulted) return this.finish(chain, "halted");
+      // Lines that arrived between waves join here, before the next wave is built (#100), and a line that
+      // named an agent with no turn in flight gets this wave to itself (#118). A queued line is a real
+      // dispatch here, so it costs the hop any dispatch costs.
+      if (this.pendingInput.length > 0) {
+        pending.push(...this.pendingInput);
+        this.pendingInput = [];
+      }
+      // The ceiling is checked before the hop cap (#101, and exact since #105). Both refuse here, and the
+      // ceiling is the brake that names what the human cares about; it also buys no concluding turn, where
+      // `wrapUp` does. The budget is what is left of it, and a wave that does not fit is cut rather than
+      // dispatched past the limit: the value is a promise about how many turns the room spends without the
+      // human, and a room that keeps spending after it reads as one that ignored the setting.
+      const ceiling = this.cfg.config.unattended_turns;
+      const budget = ceiling === undefined ? Number.POSITIVE_INFINITY : ceiling - this.unattendedTurns;
+      if (budget <= 0) return this.ceilingReached(chain, ceiling!);
       if (chain.hopCount >= this.cfg.config.max_hops) {
         return this.wrapUp(chain);
       }
@@ -320,16 +525,21 @@ export class TurnLoop {
               ackRequired: items.some((i) => i.ackRequired),
             },
       );
+      // The ceiling cuts the wave: the agents that do not fit were named by a message the room had already
+      // accepted, and they are dropped rather than dispatched, so nothing is owed an acknowledgement or a
+      // report for a turn that never ran (#105).
+      const dispatchedWave = wave.slice(0, budget);
+      const cut = dispatchedWave.length < wave.length;
 
       const settledWave = await Promise.all(
-        wave.map((item) => this.dispatch(chain, item.agentId, item.text, true)),
+        dispatchedWave.map((item) => this.dispatch(chain, item.agentId, item.text, true, { from: item.from, at: item.at })),
       );
       const replies: string[] = [];
       let finished = false;
       // #94: every reply in the wave is routed before a `DONE` is honoured. A wave settles in order, and
       // the lead's turn can come before a peer's, so breaking on the lead's `DONE` signed off a peer whose
       // mention-only reply had not been looked at yet.
-      for (const [index, item] of wave.entries()) {
+      for (const [index, item] of dispatchedWave.entries()) {
         const settled = settledWave[index] ?? null;
         if (settled === null) return this.finish(chain, this.isStopping() ? "cancelled" : "halted");
         const { next, done, reply } = await this.routeReply(chain, item.agentId, item.ackRequired, settled);
@@ -340,6 +550,9 @@ export class TurnLoop {
       // A `DONE` completes only when nobody in the wave left a report outstanding (#94): the sign-off is
       // on the reports the room has, and a peer's mention-only turn is not one.
       if (finished && chain.unreportedAgentIds.length === 0) return this.finish(chain, "completed");
+      // A cut wave means the budget is spent: the room stops here rather than waiting for a next wave it
+      // would refuse, so the human reads one notice with the count they set (#105).
+      if (cut) return this.ceilingReached(chain, ceiling!);
       // One context push per wave, not one per reply: the agents left out of this wave are told what
       // the whole wave said, including anyone it just started. Pushing per reply told each of them the
       // same thing twice.
@@ -419,10 +632,11 @@ export class TurnLoop {
     // for. `anyone` (the default) keeps every mention a dispatch. A mention of the author is a
     // note to others, not a dispatch to itself.
     const leadOnly = this.cfg.config.dispatch_scope === "lead";
-    const leadId = this.cfg.config.lead.id;
+    const leadId = leadIdOrNull(this.cfg.config);
     // Under `lead` a reply from anyone else always reports upward: the lead is the router, so a
-    // report that forgets to write "@lead" must not leave the chain silent (live run, #68).
-    const reportUp = leadOnly && agentId !== leadId ? [leadId] : [];
+    // report that forgets to write "@lead" must not leave the chain silent (live run, #68). A room
+    // with no lead has nobody to report to, so every mention is routed on its own terms (#98).
+    const reportUp = leadOnly && leadId !== null && agentId !== leadId ? [leadId] : [];
     const nextIds = silent
       ? []
       : [
@@ -502,6 +716,22 @@ export class TurnLoop {
       // after that tool anyway.
       if (state.openTools > 0) continue;
       const silentFor = Date.now() - state.lastEvent;
+      // #119: before asking, decide whether to stop asking. A turn that has sent nothing for the room's
+      // stall bound is ended here instead of waited on: `turn_timeout_ms` is a wall clock a human rarely
+      // sits out, and a dead stream sends no event that could trip the idle nudge's own timer.
+      if (this.stallMs > 0 && silentFor >= this.stallMs) {
+        // Nothing resolves this promise now, and it must not read as a rejected turn later.
+        pending.catch(() => {});
+        const quiet = Math.max(1, Math.round(silentFor / 1000));
+        await this.append(
+          chain,
+          "notice",
+          "room",
+          `agent ${agentId}: stalled — nothing for ${quiet}s, ending the turn`,
+          hop,
+        );
+        return { aborted: false, lastText: null, errorMessage: STALLED_ERROR };
+      }
       if (silentFor < this.idleNudgeMs) continue;
       nudged = true;
       await this.append(
@@ -530,12 +760,16 @@ export class TurnLoop {
       maxHops: this.cfg.config.max_hops,
     });
 
-    const leadId = this.cfg.config.lead.id;
-    const nudge = await this.dispatch(chain, leadId, wrapUpPrompt(this.cfg.config.max_hops), false);
-    if (nudge === null) return this.finish(chain, this.isStopping() ? "cancelled" : "halted");
-    this.noteSilentReply(chain, leadId, nudge.lastText);
-    if (this.isDone(leadId, nudge.lastText) && chain.unreportedAgentIds.length === 0) {
-      return this.finish(chain, "completed");
+    const leadId = leadIdOrNull(this.cfg.config);
+    // #98: nobody to ask for a wrap-up means no wrap-up turn. The concluding turns it used to
+    // queue are still derived from who was dispatched, so the room spends nothing extra.
+    if (leadId !== null) {
+      const nudge = await this.dispatch(chain, leadId, wrapUpPrompt(this.cfg.config.max_hops), false);
+      if (nudge === null) return this.finish(chain, this.isStopping() ? "cancelled" : "halted");
+      this.noteSilentReply(chain, leadId, nudge.lastText);
+      if (this.isDone(leadId, nudge.lastText) && chain.unreportedAgentIds.length === 0) {
+        return this.finish(chain, "completed");
+      }
     }
 
     const others = chain.dispatchedAgentIds.filter((id) => id !== leadId);
@@ -566,11 +800,39 @@ export class TurnLoop {
     agentId: string,
     text: string,
     countHop: boolean,
+    /** Present when the text is a room message: a leadless room labels it with the speaker (#97). */
+    speaker?: { from: string; at: string },
   ): Promise<SettledResult | null> {
+    // A room with a lead dispatches the text verbatim, so the label is applied here and nowhere else:
+    // the nudge, wrap-up and conclude prompts pass no speaker and cannot acquire one.
+    const labelled =
+      speaker !== undefined && leadIdOrNull(this.cfg.config) === null
+        ? dispatchLabel(text, {
+            handle: speaker.from === "supervisor" ? "lead" : this.handleById.get(speaker.from) ?? speaker.from,
+            at: speaker.at,
+          })
+        : text;
     // A turn begins here, before anyone is told it did: every counter a previous turn left goes
     // back to its default, and the marker the coordinator writes for this turn is free to print (#86).
     this.trace.begin(agentId);
     this.onDispatch?.(agentId);
+    if (countHop) this.unattendedTurns += 1;
+    // Anything typed into the room while this turn runs is steered into it (#100), so a line knows
+    // which agents are mid-turn rather than guessing from the chain.
+    this.active.add(agentId);
+    try {
+      return await this.runTurn(chain, agentId, labelled, countHop);
+    } finally {
+      this.active.delete(agentId);
+    }
+  }
+
+  private async runTurn(
+    chain: ChainState,
+    agentId: string,
+    labelled: string,
+    countHop: boolean,
+  ): Promise<SettledResult | null> {
     if (countHop) chain.hopCount += 1;
     const hop = chain.hopCount;
     if (!chain.dispatchedAgentIds.includes(agentId)) chain.dispatchedAgentIds.push(agentId);
@@ -580,9 +842,20 @@ export class TurnLoop {
       this.telemetry.counter("room.hops_total", { agentId, chainId: chain.chainId });
       span.addEvent("dispatch", { agentId });
       try {
-        await this.pi.prompt(agentId, { message: text, streamingBehavior: "followUp" });
+        await this.pi.prompt(agentId, { message: labelled, streamingBehavior: "followUp" });
         const startedAt = performance.now();
-        const settled = await this.settleWithNudge(chain, agentId, hop);
+        let settled = await this.settleWithNudge(chain, agentId, hop);
+        // #119: a provider that cut the turn is a transport event, not a report. The room's rule about a
+        // turn with no report in it is right, and it was being applied to a turn that never got to speak:
+        // asking once more costs one call, and the human paid for the distinction with a typed line.
+        // Not after a stall — the room already ended that turn, and asking again doubles the wait.
+        if (settled.errorMessage !== undefined && settled.errorMessage !== STALLED_ERROR) {
+          // The retry is a turn of its own, so it starts with a fresh record: attempt one's silence must not
+          // be charged to attempt two, or the stall bound fires on the retry the moment it begins.
+          this.trace.begin(agentId);
+          await this.pi.prompt(agentId, { message: labelled, streamingBehavior: "followUp" });
+          settled = await this.settleWithNudge(chain, agentId, hop);
+        }
         this.telemetry.histogram("agent.settle_latency_ms", performance.now() - startedAt, { agentId, chainId: chain.chainId });
         if (settled.aborted) {
           span.setStatus("error", "aborted");
@@ -627,7 +900,9 @@ export class TurnLoop {
   }
 
   private isDone(agentId: string, text: string | null): boolean {
-    return agentId === this.cfg.config.lead.id && hasDoneSignal(text);
+    // #98: `DONE` is the lead's line, and a room with no lead has no agent it could belong to. The
+    // null comparison carries that by itself, so there is no separate guard to keep in step with it.
+    return agentId === leadIdOrNull(this.cfg.config) && hasDoneSignal(text);
   }
 
   /** D8: every agent not targeted by this message still ingests it as context. */
@@ -670,7 +945,32 @@ export class TurnLoop {
   private async finish(chain: ChainState, status: ChainOutcome): Promise<SubmitResult> {
     if (status === "halted") chain.status = "halted";
     await this.notifyChainState(status === "halted" ? chain : null);
-    return { chainId: chain.chainId, status, hopCount: chain.hopCount };
+    const last = [...chain.dispatchedAgentIds].pop();
+    return {
+      chainId: chain.chainId,
+      status,
+      hopCount: chain.hopCount,
+      ...(this.ceilingHit ? { ceiling: { turns: this.ceilingHit.turns, lastSpeakerId: last ?? null } } : {}),
+    };
+  }
+
+  /**
+   * The unattended ceiling stopped the room (#101).
+   *
+   * One notice, nothing dispatched, and the chain closes as completed because nothing was asked of the
+   * agents: the room waits for the human, which is not a halt and not a wrap-up.
+   */
+  private async ceilingReached(chain: ChainState, ceiling: number): Promise<SubmitResult> {
+    const turns = this.unattendedTurns;
+    this.ceilingHit = { turns };
+    await this.append(
+      chain,
+      "notice",
+      "room",
+      `${turns} turns since you last spoke (unattended_turns=${ceiling}) — waiting for you`,
+      chain.hopCount,
+    );
+    return this.finish(chain, "completed");
   }
 
   private async notifyChainState(state: ChainState | null): Promise<void> {
@@ -684,7 +984,31 @@ export class TurnLoop {
     text: string,
     hop: number,
   ): Promise<void> {
-    const leadId = this.cfg.config.lead.id;
+    await this.writeMessage(chain.chainId, kind, from, text, hop);
+  }
+
+  /**
+   * The human's closing line, recorded without dispatching anything (#102).
+   *
+   * `DONE` starts no chain — it ends the room — so this writes the message on a chain id of its own rather
+   * than going through `submit`, which would append a `brief —` notice for a line nobody was meant to act on.
+   */
+  async recordClosingLine(text: string): Promise<void> {
+    await this.writeMessage(this.newId(), "user", "supervisor", text, 0);
+  }
+
+  private async writeMessage(
+    chainId: string,
+    kind: MessageKind,
+    from: string,
+    text: string,
+    hop: number,
+  ): Promise<void> {
+    // #101: the ceiling is "turns since the human last spoke", so the reset belongs where every
+    // supervisor message is written rather than in `submit` — a line can arrive through `interject`
+    // without ever starting a chain.
+    if (kind === "user" && from === "supervisor") this.unattendedTurns = 0;
+    const leadId = leadIdOrNull(this.cfg.config);
     const msg: RoomMessage = {
       id: this.newId(),
       ts: this.now(),
@@ -693,9 +1017,9 @@ export class TurnLoop {
       handle: this.handleById.get(from) ?? from,
       text,
       mentions: extractMentions(text, this.cfg),
-      chainId: chain.chainId,
+      chainId,
       hop,
-      ...(from === leadId && hasDoneSignal(text) ? { doneSignal: true } : {}),
+      ...(leadId !== null && from === leadId && hasDoneSignal(text) ? { doneSignal: true } : {}),
     };
     await this.store.appendMessage(msg);
   }

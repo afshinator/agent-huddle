@@ -51,10 +51,23 @@ export interface RoomConfig {
   max_hops: number;              // default DEFAULT_MAX_HOPS
   turn_timeout_ms: number;       // default DEFAULT_TURN_TIMEOUT_MS: how long one agent turn may take
   launch_guard?: "refuse" | "warn" | "off";  // default DEFAULT_LAUNCH_GUARD: git-root boot guard (#38)
-  ack_scope: "lead" | "anyone";  // default DEFAULT_ACK_SCOPE: whose direct mention needs `Got it:` (#60)
+  ack_scope: "lead" | "anyone" | "off";  // default DEFAULT_ACK_SCOPE: whose direct mention needs `Got it:` (#60, #98)
   dispatch_scope: "anyone" | "lead"; // default DEFAULT_DISPATCH_SCOPE: whose mention may start a turn (#68)
-  lead: AgentSpec;
+  interject?: boolean;           // #100: may a human line join the wave already running? absent = no
+  unattended_turns?: number;     // #101: stop dispatching after this many turns with no human line
+  stall_timeout_ms?: number;     // #119: end a turn that sends nothing for this long; absent = wait, as before
+  lead?: AgentSpec;              // #98: a room the human directs has no lead agent
   agents: AgentSpec[];
+}
+
+/**
+ * The lead's id, or null for a room that has none (#98).
+ *
+ * One accessor so the two room shapes differ in one place: every dispatch decision that used to read
+ * `config.lead.id` reads this instead, and a room that states a lead takes exactly the path it did.
+ */
+export function leadIdOrNull(config: RoomConfig): string | null {
+  return config.lead?.id ?? null;
 }
 
 export interface LoadedConfig {
@@ -70,7 +83,7 @@ const THINKING_LEVELS = new Set<string>([
 
 const ROOM_KEYS = new Set<string>([
   "name", "room_dir", "task", "definition_of_done", "max_hops", "turn_timeout_ms",
-  "launch_guard", "ack_scope", "dispatch_scope", "lead", "agents",
+  "launch_guard", "ack_scope", "dispatch_scope", "interject", "unattended_turns", "stall_timeout_ms", "lead", "agents",
 ]);
 
 /** A run file names a template and carries only what is specific to that run. */
@@ -80,7 +93,7 @@ const RUN_KEYS = new Set<string>([...ROOM_KEYS, "template"]);
 const TEMPLATE_OWNED = new Set<string>(["name"]);
 
 const LAUNCH_GUARDS = new Set(["refuse", "warn", "off"]);
-const ACK_SCOPES = new Set(["lead", "anyone"]);
+const ACK_SCOPES = new Set(["lead", "anyone", "off"]);
 /** `anyone` keeps a peer's mention dispatchable; `lead` makes it context only (#68). */
 const DISPATCH_SCOPES = new Set(["anyone", "lead"]);
 
@@ -345,6 +358,31 @@ export async function loadConfig(yamlPath: string, cwd = process.cwd()): Promise
     fail(`config.launch_guard must be one of ${[...LAUNCH_GUARDS].join(", ")}`);
   }
 
+  // #100: `on` and `off` are accepted because that is how a YAML 1.2 reader keeps them — a bare `on`
+  // parses as the string, not as a boolean — and a template that is read as `false` for a reason its
+  // author cannot see is the failure this avoids. Anything else is refused rather than coerced.
+  const interjectRaw = obj.interject ?? false;
+  const interject =
+    interjectRaw === true || interjectRaw === "on" ? true : interjectRaw === false || interjectRaw === "off" ? false : null;
+  if (interject === null) fail("config.interject must be a boolean, or `on`/`off`");
+
+  // #101: a ceiling a room asks for, never a default. Absent means the room has none, which is every
+  // room that predates this key, so nothing in a resolved config changes for them (D51).
+  const unattendedRaw = obj.unattended_turns;
+  if (
+    unattendedRaw !== undefined &&
+    (typeof unattendedRaw !== "number" || !Number.isInteger(unattendedRaw) || unattendedRaw < 1)
+  ) {
+    fail("config.unattended_turns must be a positive integer");
+  }
+
+  // #119: a bound on a turn that sends nothing, never a default. Absent means the room waits, which is
+  // every room that predates this key, so nothing in a resolved config changes for them (D51).
+  const stallRaw = obj.stall_timeout_ms;
+  if (stallRaw !== undefined && (typeof stallRaw !== "number" || !Number.isInteger(stallRaw) || stallRaw < 1)) {
+    fail("config.stall_timeout_ms must be a positive integer");
+  }
+
   const dispatchScopeRaw = obj.dispatch_scope ?? DEFAULT_DISPATCH_SCOPE;
   if (typeof dispatchScopeRaw !== "string" || !DISPATCH_SCOPES.has(dispatchScopeRaw)) {
     fail(`config.dispatch_scope must be one of ${[...DISPATCH_SCOPES].join(", ")}`);
@@ -355,14 +393,19 @@ export async function loadConfig(yamlPath: string, cwd = process.cwd()): Promise
     fail(`config.ack_scope must be one of ${[...ACK_SCOPES].join(", ")}`);
   }
 
-  if (obj.lead === undefined) fail("config.lead is required");
-  const lead = parseAgent(obj.lead, "config.lead");
+  // #98: the field is optional, and still validated as strictly when it is present — a malformed lead
+  // is a load error, not a room that quietly lost its lead.
+  const lead = obj.lead === undefined ? undefined : parseAgent(obj.lead, "config.lead");
 
   const agentsRaw = obj.agents ?? [];
   if (!Array.isArray(agentsRaw)) fail("config.agents must be a list");
   const agents = agentsRaw.map((a, i) => parseAgent(a, `config.agents[${i}]`));
+  // #98: a room with no lead and no agents has nothing to run, and a boot directive addresses the lead,
+  // so a task in a leadless room would be accepted and then never delivered.
+  if (lead === undefined && agents.length === 0) fail("config.agents: a room with no lead needs at least one agent");
+  if (lead === undefined && task !== undefined) fail("config.task needs a lead: a boot directive addresses the lead");
 
-  const allAgents = [lead, ...agents];
+  const allAgents = lead === undefined ? [...agents] : [lead, ...agents];
 
   // Resolve system_prompt_file against the YAML file's directory.
   const yamlDir = dirname(sourcePath);
@@ -395,10 +438,10 @@ export async function loadConfig(yamlPath: string, cwd = process.cwd()): Promise
   // The lead keeps `@lead`, which the router resolves to it. Duplicate ids were
   // rejected above, so `a.id === lead.id` identifies the lead.
   for (const a of allAgents) {
-    const allowedReserved = a.id === lead.id && a.handle === LEAD_TOKEN;
+    const allowedReserved = a.id === lead?.id && a.handle === LEAD_TOKEN;
     if (RESERVED_HANDLES.has(a.handle) && !allowedReserved) {
       const field =
-        a.id === lead.id ? "config.lead.handle" : `config.agents[${agents.indexOf(a)}].handle`;
+        a.id === lead?.id ? "config.lead.handle" : `config.agents[${agents.indexOf(a)}].handle`;
       fail(`${field} is reserved by the router and would never reach this agent (got "${a.handle}")`);
     }
   }
@@ -412,9 +455,14 @@ export async function loadConfig(yamlPath: string, cwd = process.cwd()): Promise
       max_hops,
       turn_timeout_ms,
       ...(launchGuardRaw !== undefined ? { launch_guard: launchGuardRaw as "refuse" | "warn" | "off" } : {}),
-      ack_scope: ackScopeRaw as "lead" | "anyone",
+      ack_scope: ackScopeRaw as "lead" | "anyone" | "off",
       dispatch_scope: dispatchScopeRaw as "anyone" | "lead",
-      lead,
+      // Written only when a room asks for it, so every existing room resolves to the same shape it did
+      // before this key existed (D51), and the golden configs stay unchanged (#100).
+      ...(interject ? { interject } : {}),
+      ...(unattendedRaw !== undefined ? { unattended_turns: unattendedRaw as number } : {}),
+      ...(stallRaw !== undefined ? { stall_timeout_ms: stallRaw as number } : {}),
+      ...(lead !== undefined ? { lead } : {}),
       agents,
     },
     sourcePath,

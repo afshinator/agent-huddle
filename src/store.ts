@@ -1,7 +1,7 @@
 import { appendFile, mkdir, open, readFile, rename } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
-import type { LoadedConfig } from "./config";
+import { leadIdOrNull, type LoadedConfig } from "./config";
 import type { RoomMessage } from "./messages";
 import type { AgentRuntime, RoomState } from "./state";
 
@@ -139,7 +139,7 @@ export async function reconcileState(
     configPath: config.sourcePath,
     startedAt: existing?.startedAt ?? new Date().toISOString(),
     status: "idle",
-    leadAgentId: config.config.lead.id,
+    leadAgentId: leadIdOrNull(config.config),
     chain: null,
     agents,
     lastMessageId: last?.id ?? null,

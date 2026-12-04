@@ -31,6 +31,10 @@ export interface PaneLayoutReport {
 
 export interface HerdrPaneManager {
   openAgentPane(spec: PaneSpec): Promise<PaneId>;       // one per agent
+  /** The strip the human types in (#108). Absent on a manager that has no room for one. */
+  openInputPane?(spec: PaneSpec): Promise<PaneId>;
+  /** Whether a pane this manager opened still exists (#109). Absent: the room cannot tell. */
+  hasPane?(paneId: PaneId): Promise<boolean>;
   layoutReport?(): PaneLayoutReport | null;             // measured shape, once panes exist
   tailLog(paneId: PaneId, logFile: string): Promise<void>;
   readOutput(paneId: PaneId): Promise<string>;          // herdr pane read; tests assert
@@ -38,7 +42,7 @@ export interface HerdrPaneManager {
 }
 
 export interface PaneCall {
-  op: "open" | "tail" | "close";
+  op: "open" | "input" | "tail" | "close";
   paneId: PaneId;
   payload?: unknown;
 }
@@ -49,7 +53,7 @@ interface FakePane {
   closed: boolean;
 }
 
-export type FakePaneOp = "open" | "tail" | "close";
+export type FakePaneOp = "open" | "input" | "tail" | "close";
 
 export class FakeHerdrPaneManager implements HerdrPaneManager {
   readonly calls: PaneCall[] = [];
@@ -87,15 +91,29 @@ export class FakeHerdrPaneManager implements HerdrPaneManager {
     return spec.id;
   }
 
+  /** The input strip (#108): same bookkeeping, its own op so a case can tell the two apart. */
+  async openInputPane(spec: PaneSpec): Promise<PaneId> {
+    const failure = this.takeFailure("input");
+    if (failure) throw failure.error;
+    this.panes.set(spec.id, { spec, output: "", closed: false });
+    this.calls.push({ op: "input", paneId: spec.id, payload: spec });
+    return spec.id;
+  }
+
   async tailLog(paneId: PaneId, logFile: string): Promise<void> {
     const failure = this.takeFailure("tail");
     if (failure) throw failure.error;
     this.requirePane(paneId);
-    this.calls.push({ op: "tail", paneId, payload: logFile });
-  }
+    this.calls.push({ op: "tail", paneId, payload: logFile });  }
 
   async readOutput(paneId: PaneId): Promise<string> {
     return this.requirePane(paneId).output;
+  }
+
+  /** A pane the fake closed is gone; nothing else ever removes one (#109). */
+  async hasPane(paneId: PaneId): Promise<boolean> {
+    const pane = this.panes.get(paneId);
+    return pane !== undefined && !pane.closed;
   }
 
   async close(paneId: PaneId): Promise<void> {

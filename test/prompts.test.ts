@@ -23,10 +23,11 @@ function cfg(overrides?: {
   dod?: string;
   lead?: AgentSpec;
   agents?: AgentSpec[];
+  leadless?: boolean;
 }): LoadedConfig {
   const l = overrides?.lead ?? lead;
   const a = overrides?.agents ?? [dev1];
-  const allAgents = [l, ...a];
+  const allAgents = overrides?.leadless === true ? [...a] : [l, ...a];
   return {
     config: {
       name: overrides?.name ?? "tiny-factory",
@@ -36,7 +37,7 @@ function cfg(overrides?: {
       turn_timeout_ms: 300_000,
       ack_scope: "lead",
     dispatch_scope: "anyone",
-      lead: l,
+      ...(overrides?.leadless === true ? {} : { lead: l }),
       agents: a,
     },
     sourcePath: "/r/team.yaml",
@@ -50,6 +51,8 @@ describe("buildSocialContract", () => {
     expect(buildSocialContract(dev1, cfg())).toBe(
       'You are @dev1 in the shared room "tiny-factory".\n' +
         "Every room message is shown to you as context.\n" +
+        "Everything you write is shown to every agent in the room; there is no private channel.\n" +
+        "A message that mentions nobody is context for everyone and starts nobody's turn.\n" +
         "- If a message mentions you (@dev1), respond from your lane: Implement features and tests..\n" +
         "- If a message mentions only other agents, read it and stay quiet — do not reply.\n" +
         "- If the lead addresses you directly, respond from your lane.\n" +
@@ -133,5 +136,24 @@ describe("buildRolePrompt", () => {
       system_prompt_file: "/nope/missing.md",
     };
     await expect(buildRolePrompt(d, cfg({ agents: [d] }))).rejects.toThrow(/system_prompt_file/);
+  });
+
+  test("a leadless room names the human where the prose used to say the lead (#98)", async () => {
+    const contract = buildSocialContract(dev1, cfg({ leadless: true }));
+    expect(contract).toContain("If the human directing this room addresses you directly");
+    expect(contract).not.toContain("If the lead addresses you");
+    expect(contract).toContain("When the human directing this room mentions you directly");
+  });
+
+  test("ack_scope: off states no acknowledgement rule at all (#98)", async () => {
+    const c = cfg({ leadless: true });
+    const contract = buildSocialContract(dev1, { ...c, config: { ...c.config, ack_scope: "off" } });
+    expect(contract).not.toContain("Got it:");
+  });
+
+  test("a leadless room's role prompt carries neither the lead block nor a bar it never set (#98)", async () => {
+    const d: AgentSpec = { id: "dev2", handle: "@dev2", role: "Review changes." };
+    const prompt = await buildRolePrompt(d, cfg({ agents: [d], leadless: true }));
+    expect(prompt).toBe("Review changes.");
   });
 });

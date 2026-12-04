@@ -634,6 +634,19 @@ describe("the launch as a value (#78)", () => {
     expect(planLaunch(launch({ issue: null }), null).map((step) => step.kind)).not.toContain("claims");
   });
 
+  test("a launch with no ticket reaches its boot, because no preflight ran and none refused (#102)", () => {
+    // The roundtable room has no ask: the human types it live. Booting it by template alone died at the
+    // worktree step reporting a claim-check failure that had never been run, because a launch with no issue
+    // leaves `claimsStatus` unset and the tail read `undefined` as a refusal.
+    const ticketless = { worktreeAction: "create", created: true, branch: false, prepRan: false, templateRequested: true, config: "" };
+    const tail = planLaunch(launch({ template: "roundtable", issue: null }), ticketless as unknown as LaunchFacts);
+    expect(tail.map((step) => step.kind)).toContain("boot");
+    expect(tail.map((step) => step.kind)).not.toContain("cleanup");
+    expect(tail.map((step) => step.kind)).not.toContain("hardStop");
+    // The gate is still the gate on a launch that does have a ticket.
+    expect(planLaunch(launch(), facts({ claimsStatus: 2 })).map((step) => step.kind)).toEqual(["cleanup", "hardStop"]);
+  });
+
   test("a missing claims tool on prose-clean input keeps the existing hard stop", () => {
     expect(planLaunch(launch(), facts({ claimsStatus: 2 })).map((step) => step.kind)).toEqual(["cleanup", "hardStop"]);
   });

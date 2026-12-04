@@ -82,3 +82,103 @@ test("both verifiers are told what the database is for, so neither improvises a 
     expect(text).toMatch(/cannot check — needs the database/i);
   }
 });
+
+test("the roundtable says who the lead is and what ends a round, in every prompt (#102)", async () => {
+  const dir = join(templatesDir, "roundtable");
+  const loaded = await loadConfig(join(dir, "template.yaml"), process.cwd());
+  // A room that opens idle: no lead, no ask. Both are what make it a conversation rather than a job.
+  expect(loaded.config.lead).toBeUndefined();
+  expect(loaded.config.task).toBeUndefined();
+  expect(loaded.config.dispatch_scope).toBe("anyone");
+  expect(loaded.config.ack_scope).toBe("off");
+  expect(loaded.config.interject).toBe(true);
+  expect(loaded.config.unattended_turns).toBe(6);
+  // The ceiling is the brake, so the hop cap has to be slack or it reports instead.
+  expect(loaded.config.max_hops).toBeGreaterThan(6);
+
+  for (const role of ["advocate", "critic", "clerk"]) {
+    const text = await readFile(join(dir, "prompts", `${role}.md`), "utf8");
+    // The authority is stated once, in the prompt, because no lead block carries it in this room.
+    expect(text).toMatch(/the human is the lead/i);
+    expect(text).toMatch(/hand-off or a challenge, never an instruction/i);
+    expect(text).toMatch(/address\s+nobody/i);
+    expect(text).toMatch(/`DONE`/);
+  }
+  // The quiet third agent stays quiet because its prompt says so, not because the router filters it.
+  const clerk = await readFile(join(dir, "prompts", "clerk.md"), "utf8");
+  expect(clerk).toMatch(/stay quiet until the human calls\s+you/i);
+});
+
+test("the dev room states its authority in every prompt, and keeps the reviewer read-only", async () => {
+  const dir = join(templatesDir, "dev-room");
+  const loaded = await loadConfig(join(dir, "template.yaml"), process.cwd());
+  // The same live-room shape as the roundtable: no lead, no ask, the human types the work.
+  expect(loaded.config.lead).toBeUndefined();
+  expect(loaded.config.task).toBeUndefined();
+  expect(loaded.config.dispatch_scope).toBe("anyone");
+  expect(loaded.config.ack_scope).toBe("off");
+  expect(loaded.config.interject).toBe(true);
+  expect(loaded.config.max_hops).toBeGreaterThan(loaded.config.unattended_turns ?? 0);
+
+  for (const role of ["dev1", "dev2", "reviewer"]) {
+    const text = await readFile(join(dir, "prompts", `${role}.md`), "utf8");
+    expect(text).toMatch(/the human is the lead/i);
+    expect(text).toMatch(/hand-off or a challenge, never an instruction/i);
+    expect(text).toMatch(/address\s+nobody/i);
+    expect(text).toMatch(/`DONE`/);
+  }
+
+  // A reviewer that can write is a third dev with no diff of its own: the tools list is the promise.
+  const reviewer = loaded.allAgents.find((agent) => agent.id === "reviewer");
+  expect(reviewer?.tools).not.toContain("write");
+  expect(reviewer?.tools).not.toContain("edit");
+  // Three different models, or the room is one agent answering itself twice.
+  expect(new Set(loaded.allAgents.map((agent) => agent.model)).size).toBe(loaded.allAgents.length);
+});
+
+test("the repo room seats one agent per weakness, and the human still leads", async () => {
+  const dir = join(templatesDir, "repo-dev");
+  const loaded = await loadConfig(join(dir, "template.yaml"), process.cwd());
+  // Same live-room shape as dev-room: the human types the work, so no lead and no ask.
+  expect(loaded.config.lead).toBeUndefined();
+  expect(loaded.config.task).toBeUndefined();
+  expect(loaded.config.dispatch_scope).toBe("anyone");
+  expect(loaded.config.interject).toBe(true);
+  expect(loaded.config.max_hops).toBeGreaterThan(loaded.config.unattended_turns ?? 0);
+
+  for (const role of ["dev1", "dev2", "reviewer"]) {
+    const text = await readFile(join(dir, "prompts", `${role}.md`), "utf8");
+    expect(text).toMatch(/the human is the lead/i);
+    expect(text).toMatch(/hand-off or a challenge, never an instruction/i);
+    expect(text).toMatch(/address\s+nobody/i);
+    expect(text).toMatch(/`DONE`/);
+    // The defect a whole run was spent on: an agent that wanders into a sibling checkout.
+    expect(text).toMatch(/sibling worktree/i);
+  }
+
+  // dev1's job is verification, and the failure it is told about is prose that caches a figure.
+  const dev1 = await readFile(join(dir, "prompts", "dev1.md"), "utf8");
+  expect(dev1).toMatch(/bun src\/prose-measurements\.ts/);
+  expect(dev1).toMatch(/no count, no line number/i);
+  // dev2's job is shape, decided against the ponytail document rather than invented.
+  const dev2 = await readFile(join(dir, "prompts", "dev2.md"), "utf8");
+  expect(dev2).toMatch(/ponytail/i);
+  expect(dev2).toMatch(/shortcut: <the limit>/);
+  // The reviewer's job is disbelief: the claim is not evidence.
+  const reviewer = await readFile(join(dir, "prompts", "reviewer.md"), "utf8");
+  expect(reviewer).toMatch(/confident and wrong/i);
+  expect(reviewer).toMatch(/proves nothing/i);
+
+  // A reviewer that can write is a third dev with no diff of its own.
+  const reviewAgent = loaded.allAgents.find((agent) => agent.id === "reviewer");
+  expect(reviewAgent?.tools).not.toContain("write");
+  expect(reviewAgent?.tools).not.toContain("edit");
+  // The seats are the ask: a cheaper catalogue entry per seat would silently undo the choice.
+  const byId = new Map(loaded.allAgents.map((agent) => [agent.id, agent]));
+  expect(byId.get("dev1")?.provider).toBe("deepseek");
+  expect(byId.get("dev1")?.model).toBe("deepseek-flash");
+  expect(byId.get("dev2")?.provider).toBe("commandcode");
+  expect(byId.get("dev2")?.model).toBe("deepseek/deepseek-v4-pro");
+  expect(byId.get("reviewer")?.provider).toBe("commandcode");
+  expect(byId.get("reviewer")?.model).toBe("gpt-5.6-luna");
+});

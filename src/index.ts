@@ -1,4 +1,5 @@
 #!/usr/bin/env bun
+import { execFileSync } from "node:child_process";
 import { createInterface } from "node:readline";
 import { join } from "node:path";
 import { loadConfig } from "./config";
@@ -6,6 +7,7 @@ import { RoomStore } from "./store";
 import { JsonlTelemetry } from "./telemetry";
 import { RealPiAgentClient } from "./real/pi-agent-client-real";
 import { HerdrPaneManagerReal } from "./real/herdr-pane-manager-real";
+import { silenceEcho } from "./terminal";
 import { Coordinator } from "./coordinator";
 import { createShutdown } from "./shutdown";
 import { LaunchGuardError } from "./launch-guard";
@@ -29,7 +31,27 @@ async function main(): Promise<void> {
   const store = new RoomStore(config.config.room_dir);
   const telemetry = new JsonlTelemetry(join(config.config.room_dir, "telemetry.jsonl"));
   const pi = new RealPiAgentClient({ roomDir: config.config.room_dir, debug });
-  const panes = process.env.HERDR_ENV === "1" ? new HerdrPaneManagerReal({ cwd: process.cwd() }) : null;
+  // The strip is only planned when one will actually be opened: a TTY in a herdr pane, where the human's
+  // keystrokes have a pane of their own to live in (#108).
+  const wantsInputStrip = process.stdin.isTTY === true && (process.env.HERDR_PANE_ID ?? "") !== "";
+  const panes =
+    process.env.HERDR_ENV === "1"
+      ? new HerdrPaneManagerReal({ cwd: process.cwd(), inputStrip: wantsInputStrip })
+      : null;
+  // Typing moved to the input strip, so this pane is output only: its echo is what printed the human's
+  // line a second time (#108). Restored on every exit path, including the Ctrl-C one, because a terminal
+  // left silent is a terminal whose next command nobody can see.
+  const restoreEcho =
+    panes !== null && wantsInputStrip
+      ? silenceEcho((args) => {
+          try {
+            execFileSync("stty", args, { stdio: [process.stdin, "ignore", "ignore"] });
+          } catch {
+            // Not every terminal answers stty; the room runs either way.
+          }
+        })
+      : null;
+  if (restoreEcho !== null) process.on("exit", restoreEcho);
   // The room's transcript, beside the JSONL record: the pane's scrollback is not a record
   // and closing the pane used to lose the run (#59).
   const roomLog = createRoomLog(join(config.config.room_dir, "room.log"));
@@ -40,6 +62,8 @@ async function main(): Promise<void> {
     telemetry,
     panes,
     debug,
+    // If the strip dies under a live room, echo comes back so the transcript can take typing again (#109).
+    ...(restoreEcho !== null ? { restoreEcho } : {}),
     stdout: roomLog,
     // The coordinator cannot see a terminal through a wrapped stdout, so the caller decides (#67).
     color: colorEnabled(process.env, process.stdout.isTTY === true),
@@ -53,10 +77,14 @@ async function main(): Promise<void> {
   });
   process.once("SIGINT", () => {
     debug("signal SIGINT");
+    // Echo comes back before anything is awaited: a shutdown that stalls must not leave the terminal
+    // silent while the human is still looking at it (#108).
+    restoreEcho?.();
     void shutdown();
   });
   process.once("SIGTERM", () => {
     debug("signal SIGTERM");
+    restoreEcho?.();
     void shutdown();
   });
 
@@ -65,11 +93,41 @@ async function main(): Promise<void> {
   debug("boot done");
 
   const rl = createInterface({ input: process.stdin });
-  for await (const line of rl) {
+  // Event-driven, not `for await`: a line typed while a chain runs has to be delivered *during* that
+  // chain (#100), and awaiting each submit holds the next line back until the chain it was typed into
+  // has already ended — which is the behaviour the queue notice describes.
+  let queued: Promise<unknown> = Promise.resolve();
+  // Held so the close can be awaited before `shutdown` runs: `closeRoom` prints the spend block, and a
+  // stop that overtook it would read stats from children that are already gone.
+  let closePromise: Promise<void> | null = null;
+  const failed = (e: unknown): void => {
+    process.stderr.write(`${e instanceof Error ? e.message : String(e)}\n`);
+  };
+  rl.on("line", (line) => {
     const text = line.trim();
-    if (text === "") continue;
-    await coordinator.submit(text);
-  }
+    if (text === "" || closePromise !== null) return;
+    // The human's `DONE` ends a room with no lead (#99). `closeRoom` waits for the wave in flight, so a
+    // `DONE` typed mid-turn closes after that turn's reply is recorded. A room with a lead never reaches
+    // this branch, because there `DONE` belongs to the agent (§6.5).
+    if (coordinator.isDoneCommand(text)) {
+      rl.close();
+      closePromise = coordinator.closeRoom(text).catch(failed);
+      return;
+    }
+    // A room that asks for it lets the line join the wave it was typed during (#100), uncounted.
+    if (coordinator.interjectsIntoRunningChain()) {
+      void coordinator.interject(text).catch(failed);
+      return;
+    }
+    // Everything else keeps the old contract: it starts a chain when the room is idle, and waits behind
+    // a running one when it is not.
+    queued = queued.then(() => coordinator.submit(text)).catch(failed);
+  });
+  await new Promise<void>((resolve) => {
+    rl.on("close", () => resolve());
+  });
+  await queued;
+  if (closePromise !== null) await closePromise;
   await shutdown();
 }
 

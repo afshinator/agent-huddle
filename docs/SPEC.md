@@ -94,8 +94,9 @@ definition_of_done: |      # optional, one bar every agent is told (D2). omit ->
 max_hops: 12               # D6. default 12.
 turn_timeout_ms: 300000    # how long one agent turn may take. default 300000.
 launch_guard: warn         # refuse|warn|off. default warn. (#38, §10)
-ack_scope: lead            # lead|anyone. default lead: whose direct mention needs `Got it:` (#60, §6.2b)
+ack_scope: lead            # lead|anyone|off. default lead: whose direct mention needs `Got it:` (#60, §6.2b)
 dispatch_scope: anyone     # anyone|lead. default anyone: whose mention may start a turn (D18)
+stall_timeout_ms: 180000   # optional, #119: end a turn that sends no event for this long. omit -> wait, as before
 
 lead:                      # D5. required.
   id: lead
@@ -165,9 +166,9 @@ export interface RoomConfig {
   max_hops: number;              // default 12
   turn_timeout_ms: number;       // default 300000
   launch_guard?: "refuse" | "warn" | "off";  // default warn
-  ack_scope: "lead" | "anyone";  // default lead: whose direct mention needs `Got it:`
+  ack_scope: "lead" | "anyone" | "off";  // default lead: whose direct mention needs `Got it:` (#98)
   dispatch_scope: "anyone" | "lead"; // default anyone: whose mention may start a turn
-  lead: AgentSpec;
+  lead?: AgentSpec;              // #98: omitted, the human directs the room (§6.2c)
   agents: AgentSpec[];
 }
 
@@ -294,6 +295,8 @@ Each agent spawns with two prompt layers:
 ```
 You are {handle} in the shared room "{roomName}".
 Every room message is shown to you as context.
+Everything you write is shown to every agent in the room; there is no private channel.
+A message that mentions nobody is context for everyone and starts nobody's turn.
 - If a message mentions you ({handle}), respond from your lane: {role}.
 - If a message mentions only other agents, read it and stay quiet — do not reply.
 - If the lead addresses you directly, respond from your lane.
@@ -373,7 +376,10 @@ acknowledgement — the first is not addressed to one agent, the second is a boo
 
 **Whose mention counts is configurable** (`ack_scope`, default `lead`): `lead` means a direct mention
 from the lead or the supervisor (the human) needs the acknowledgement, and a peer's hand-off is
-ordinary work; `anyone` makes every agent's direct mention need one. The value reaches the agents
+ordinary work; `anyone` makes every agent's direct mention need one; `off` owes none, and the social
+contract states no rule at all rather than one the turn loop does not enforce (#98). In a room with
+no lead (§6.2c) the prose says "the human directing this room" where it used to say "the lead", so a
+deference rule never points at a participant that does not exist. The value reaches the agents
 too — the social contract states the rule in the same scope the turn loop enforces (§9.1).
 
 The acknowledgement carries **no `@handle`**: the router cannot distinguish a quotation from a
@@ -384,6 +390,18 @@ Enforcement is the turn loop's, not the prompt's: after a dispatch triggered by 
 reply whose first line does not match `/^Got it:\s+\S/` appends one room notice naming the agent
 (`@dev1 answered a direct message without "Got it: …" — a silent pickup is indistinguishable from a
 miss`). The words in the room stay the agent's own; the room never acknowledges on its behalf.
+
+### 6.2c A room with no lead (#98)
+
+`lead` is optional. Omitted, the room has no coordinator agent: nothing is dispatched at boot, and a
+room file that sets `task:` without a lead is refused, because a boot directive addresses the lead.
+The lead block is absent from every prompt and the definition-of-done line is announced only when the
+room states a bar, so an agent is never told it is measured against "(none specified)". `@lead`
+resolves to nobody and is reported as an unknown handle. `wrapUp` spends no wrap-up turn; the
+concluding turns it used to derive still queue and the hop cap still halts. No agent's `DONE` ends a
+chain, because a sign-off belongs to the lead and a room with none has no such agent. A room with no
+lead and no agents is refused. A room that states a lead takes exactly the path it took before this
+existed (D51).
 
 ### 6.3 Hop cap & finish-up nudge (D6)
 
@@ -404,7 +422,7 @@ remains, and the blockers. Do not start new work.
 
 After the lead's wrap-up settles, the coordinator deterministically dispatches each agent in `chain.dispatchedAgentIds` (excluding the lead) exactly **one** concluding turn, with the prompt "Wrap up: summarize what is done, what remains, and the blockers. Do not start new work." This does **not** rely on the lead @mentioning them. If DoD is still not signalled after those concluding turns, the next dispatch attempt halts (table row 3).
 
-Human input always resets the chain (`hopCount = 0`, `nudgeIssued = false`, new `chainId`).
+Human input always resets the chain (`hopCount = 0`, `nudgeIssued = false`, new `chainId`) — except in a room that set `interject` (§6.4), where a line typed while the chain runs joins it and resets nothing (#100).
 
 ### 6.4 Human steering (D5)
 
@@ -412,13 +430,15 @@ Human input always resets the chain (`hopCount = 0`, `nudgeIssued = false`, new 
 - Human message `@all` / `@everyone` → every agent (lead + specialists).
 - Human message without `@mention` → **nobody is activated**; every agent ingests it (§6.2, v1.1).
 - Human message `@lead` → lead only.
-- Human may type in the room pane at any time; input is queued and delivered at the next settle boundary (never interrupts an in-flight turn mid-stream).
+- Human may type in the room pane at any time; by default input is queued and delivered at the next settle boundary (never interrupts an in-flight turn mid-stream). A room whose file sets `interject: on` (#100) lets the line join the wave it was typed during instead: with a turn in flight it is steered into **every** agent whose turn is in flight, because a wave is one message and the line answers that message rather than one agent's share of it; the steer lands at the agent's next tool boundary. A mention of an agent with no turn in flight is queued and dispatched at the next wave head, and that dispatch costs the hop any dispatch costs, while the steer still costs none because it is not a turn (#118). A queued line the chain ends before dispatching is announced once, quoting the words that went nowhere. With the key absent none of it exists, so a queued line and its notice are exactly what they were.
 - **Typing in an agent's pane** (v1.1, D7) posts a public room message with that agent's handle implied: text typed in `@dev1`'s pane becomes `@dev1 <text>` in `messages.jsonl`, with `from: supervisor`. It is visible to everyone and activates only that agent — there is no private channel in v1.
-- **A pane line routes by its pane, not by its words** (#40). Dispatch targets are pinned to that agent, so a handle the supervisor types into the line stays a word in the message: typing `@lead look` in `@dev1`'s pane activates dev1 and the lead ingests the text as context. `mentions[]` still records every handle the text contains, because it records the text. The unknown-handle notice still fires for `@nobody`, but not for an `@` that is part of a path or an address: a scoped package (`@testing-library/react`) and an email (`dev1@example.com`) are not mentions (9275c44).
+- **A pane line routes by its pane, not by its words** (#40). Dispatch targets are pinned to that agent, so a handle the supervisor types into the line stays a word in the message: typing `@lead look` in `@dev1`'s pane activates dev1 and the lead ingests the text as context. `mentions[]` still records every handle the text contains, because it records the text. The unknown-handle notice still fires for `@nobody`, but only in prose: an `@` inside a fenced block, an inline code span or a double-quoted string is not an address, and neither is an `@` that is part of a path or an address — a scoped package (`@testing-library/react`) and an email (`dev1@example.com`) are not mentions (9275c44, #120). A handle the room can route to still dispatches wherever it is written, quotes and code included, because dispatch reads the text and only the *unknown* report reads the prose.
 
 ### 6.5 Definition of Done (v1 boundary)
 
 Automated DoD verification is **out of scope**. v1 rule: the lead declares completion by ending a reply with a line matching `/^DONE$/m` (a line whose trimmed content is exactly `DONE`). The coordinator scans the lead's final assistant text for that sentinel; on match it marks the chain complete. `DONE` is the only machine-readable signal; the `definition_of_done` prose is judged by the lead. A human can also force completion by sending `@lead` with an explicit instruction (normal routing).
+
+In a room with no lead (§6.2c) the authority moves to the human: a `DONE` line typed at the room's own terminal closes the room, after the wave it was typed during has settled (#99, D48). The line itself is recorded as a message, so the transcript says what ended the room; the close adds no block of its own — the cost the last dispatched turn printed is the run's last word, and a second identical block read as a duplicate (#102) — it stops the room through the shutdown path Ctrl-C uses — so panes, telemetry and `state.json` are handled where they already were — and nothing else closes a room: not silence, not an agent error, not a dead child, not the ceiling.
 
 ### 6.6 Unmentioned-agent context sync (D8 / Q3)
 
@@ -429,6 +449,24 @@ Mechanism (v1, behind the seam): `PiAgentClient.pushContext(agentId, text)` runs
 The seam hides this mechanism, so the Q3 pivot (lazy catch-up) is a one-implementation swap, not a contract change.
 
 ---
+
+### 6.6b The unattended ceiling (#101, exact since #105)
+
+A room may set `unattended_turns`. The room counts dispatched turns since the human's last message —
+reset wherever a supervisor message is written, which includes a line that arrives through `interject`
+and a pane line, and not a boot task, whose author is the room. The value is a bound on dispatched turns,
+not on waves: a wave that does not fit in what is left of it is **cut**, and the agents that do not fit
+are dropped without being dispatched, so they are owed neither an acknowledgement nor a report. Once the
+count has reached the value, the room dispatches nothing further, records one notice carrying the count and
+the phrase **turns since you last spoke**, prints one round line naming the last speaker and the turns it
+took, and stays open: nothing is asked of the agents, no concluding turn is bought, and the human's next
+line resets the count and the conversation continues with its context intact. The notice therefore carries
+the number the room was configured with, rather than one it overshot to.
+
+The ceiling is checked **before** the hop cap, at the same place both refuse a dispatch. Both can be due
+on one dispatch; the ceiling is the one that reports, because it is the brake that names what the human
+cares about, while a wrap-up buys a concluding turn. A room that sets no ceiling has none, which is
+every room that predates the key.
 
 ## 7. `pi` session lifecycle (Q1 / D7)
 
@@ -448,11 +486,21 @@ pi --mode rpc \
 - `--session-id <id>` pins a stable, resumable session across restarts (D3/D7).
 - `--system-prompt` + `--append-system-prompt` carry role + social contract (§5).
 - Working directory = the project `cwd` (so agents share the workspace the human launched in).
+- `PI_CODING_AGENT_DIR` points at `<room_dir>/agents/pi-config/`, a config directory this repo writes
+  before the first spawn: an empty `settings.json`, and the operator's `auth.json`, `models.json` and
+  `models-store.json` symlinked in so the room can authenticate. Extensions, packages and skills are
+  deliberately absent (#104). Operator extensions are settings-configured, so `--no-extensions` does not
+  remove them — measured on a real spawn, where a question-ended prompt still hit a guard extension and
+  refused an agent's `bash` — and a room whose tool access depends on whose machine booted it cannot produce
+  reproducible evidence.
 
 ### 7.2 RPC protocol usage
 
 - **Framing:** strict JSONL. Write one JSON object + `\n` to stdin; read stdout as a UTF-8 byte stream, split only on `\n` (never Node `readline`, which also splits on U+2028/U+2029).
-- **Dispatch:** `{"id":"<unique>","type":"prompt","message":"<composed>","streamingBehavior":"followUp"}` when the agent may still be streaming; `"followUp"` queues until settled. Use unique ids and correlate responses by `id`, not order. The composed `message` is the room message text **verbatim** (no wrapper); the agent's persistent session and social-contract prompt supply the rest.
+- **Dispatch:** `{"id":"<unique>","type":"prompt","message":"<composed>","streamingBehavior":"followUp"}` when the agent may still be streaming; `"followUp"` queues until settled. Use unique ids and correlate responses by `id`, not order. The composed `message` is the room message text **verbatim** (no wrapper) in a room that states a
+`lead`; a room with no lead prefixes it with its speaker — `lead (12:04:31): …` for the human, `dev1
+(12:04:31): …` for a peer, composed by `roomLabel` (§6.2c, #97). The agent's persistent session and
+social-contract prompt supply the rest.
 - **Wait for completion:** `prompt` success only means accepted. Wait for the `agent_settled` event (with `aborted` flag) before counting the hop as done. `agent_end` is not sufficient (retry/compaction/steering can follow).
 - **Read final text:** on `agent_settled`, call `get_last_assistant_text` (or accumulate `message_update`/`text_delta` deltas) to get the turn's text for `messages.jsonl`.
 - **Context push:** `{"type":"bash","command":"echo '<escaped message>'","excludeFromContext":false}` (§6.6).
@@ -476,7 +524,9 @@ Layout (agent panes created at boot, via `herdr pane split` / `run` / `rename`; 
 
 ```
 ┌─────────────────────────────────────────────────────┐
-│ pane "room"   : coordinator terminal (stream + input)│
+│ pane "room"   : coordinator terminal (transcript only)│
+├─────────────────────────────────────────────────────┤
+│ pane "input"  : the human types here                  │
 ├──────────────────────────┬──────────────────────────┤
 │ pane "@dev1"             │ pane "@dev2"              │
 │  (tail agent log)        │  (tail agent log)         │
@@ -485,6 +535,14 @@ Layout (agent panes created at boot, via `herdr pane split` / `run` / `rename`; 
 │                          │  (tail agent log)         │
 └──────────────────────────┴──────────────────────────┘
 ```
+
+The input strip (#108) takes `INPUT_ROWS` from the bottom of the chat region, after the agent panes
+exist, so it lands under the transcript and above them. Echo is turned off in the room pane — its
+terminal is output only, and the human's line is the room's own `[supervisor]` record rather than two
+copies of the same keystrokes — and restored on every exit path, a signal included, because a terminal
+left silent does not echo the next command anybody types in it. The strip is polled while the room runs:
+if it dies, echo comes back and the room says once that typing has moved to the transcript (#109). A
+strip that cannot be opened fails the boot instead, since there is nothing to fall back to.
 
 The drawing above is an illustration, not a promise: the actual shape follows the tab. The manager
 reads `herdr pane layout --current` for the tab's size in cells and asks `src/layout.ts`
@@ -534,14 +592,21 @@ total, because a total repeated per turn says nothing about any single turn. A g
 no event in it, ending in `settle timeout`, is the only real stall, and it is the case the room now
 survives.
 
-When a chain finishes the room prints what it cost, per agent, and writes the same numbers to
-`summary.json`:
+When the session ends the room prints what it cost, per agent, and writes the same numbers to
+`summary.json`. Once: both ways a room ends — a typed `DONE` and a signal — go through the same shutdown, so
+there is one block, at the end, and nothing in the middle of the conversation where a cost report interrupts the
+reading it is meant to inform (#106):
 
 ```
 ── spend ──
-  @lead  <turn tokens> · <$cost> · <tool calls>
+  @lead  <tokens> · <$cost> · <tool calls>
   total  <tokens> · <$cost>
 ```
+
+The rows are the session's totals, which is what makes one block enough; per turn, `bun src/timings.ts <run>`
+answers what each turn spent, from `telemetry.jsonl` rather than from the pane. The total is read from the agents
+while they can still answer — their RPC is what reports it and it is gone once they stop — so a room stopped
+mid-turn prints one line saying so: `· stopped with a turn in flight - its last usage may be missing`.
 
 A provider that reports no cost prints `cost unknown` and the total prints `unknown`: a room must not
 claim a run was free because its provider stayed quiet. A cost under a cent prints four decimals —
@@ -745,6 +810,9 @@ export interface Telemetry {
 - **RPC parse error** (`success:false` with no id): log to the agent pane, do not count as a hop.
 - **A turn in flight when the room stops is cancelled, not failed (#51):** Ctrl-C reaches the `pi` children too (same process group), so a running turn dies with them. `shutdown()` sets a `stopping` flag before anything else; a dispatch that fails while it is set logs `agent turn cancelled by shutdown` at `info`, appends **no** notice, and finishes the chain `cancelled`, which clears it exactly as `completed` does. The room then persists `status: "idle"` with `chain: null`, so a deliberate stop is not recorded as a halt.
 - **Timeout:** `waitForSettled` enforces a per-turn timeout, `turn_timeout_ms` (default 300000). On timeout, send `abort`, then treat as a failed hop (counted, chain halts). The notice is `agent <id>: settle timeout after <ms>ms` — a slow turn is reported as a timeout, never as `failed`.
+- **A turn the provider cut is retried once (#119):** a settle carrying `errorMessage` means the provider stopped the turn, so the room asks the same agent the same message once more and the retry's result is what the chain sees. A second failure is recorded exactly as an empty turn is today — `no report from @<handle>: the turn was empty`, then the halt notice. The provider's own line (`agent <id>: turn ended on a provider error: …`) is printed for each attempt it spoils, since it is the harness's record, not the room's report.
+- **A turn that stops moving is ended (#119):** when a room sets `stall_timeout_ms`, a turn that sends no event for that long is ended with one notice, `agent <id>: stalled — nothing for <n>s, ending the turn`, and the chain reads it as a turn with no report: the rest of the wave still runs, and the halt that follows is the one an empty turn already produces. An open tool call counts as work and keeps the bound away, so a long command is not a stall. With the key absent nothing changes, and a stalled turn is not retried — the bound already ended it once. The turn is not aborted, because the client seam has no abort to send on this path: the room stops waiting on it, and a settle that arrives afterwards is not routed, so a late answer can appear in the agent's pane without being read as a report.
+- **A room whose working directory is gone (#117):** when an agent's tool failure carries the harness's `Working directory does not exist` and the room's own cwd no longer exists, the room appends one notice naming the directory, sets its status `halted`, and stops dispatching: the turn in flight still settles, and no further wave is built. The check is the pair, so the same message about some other path, or an ordinary tool failure in a vanished tree, changes nothing. The next human line asks again — one notice, and nothing dispatched — and resumes the room once the directory is back, with no restart. A directory that exists but is the wrong tree is indistinguishable to the room and stays out of scope: the answer there is the human's first line, not a check.
 - **Pane inbox read failure (§9.2, #46):** the coordinator keeps running and records one `warn` per agent naming the error; a poll that fails never rejects or halts a chain, and later polls do not repeat the record. A missing inbox file is not a failure — it is the state before the first typed line — so `ENOENT` stays quiet.
 - **Context push failure (`pushContext`, §6.6 / Q3):** best-effort. A failed push is logged and appended as a `notice`, then routing continues; it never halts the chain and never aborts boot.
 - **Boot guard (`launch_guard`, default `warn`):** before the first `spawn`, if the coordinator's cwd is the root of a git repository **and not a linked worktree**, log one `warn` naming the directory and branch, print one line saying so, and — with `refuse` — stop boot with `LaunchGuardError` before any agent spawns or pane opens. `off` skips the check. A linked worktree is a repository root but a throwaway one, and it is where a supervised room belongs, so both modes leave it alone (#48); a main checkout is the case the guard exists for. Agents inherit that directory and write real files into it, including test files that the repo's own test command then picks up; a subdirectory of a repository is not flagged, and a missing `git` binary reads as "not a repository".
@@ -771,13 +839,17 @@ export interface Telemetry {
 
 Each ticket is one fresh context window, ships a working increment, and depends only on earlier tickets. Tests use the fakes; the final ticket swaps in real `pi`/`herdr`. The per-slice ticket files (`docs/tickets/T1..T19`) were deleted once every slice landed; this table and the tests it names are the record, and the reasons behind the slices are in `decisions.md`.
 
-**How to write a DoD bullet** (post-RCA rule; a bullet that says "persists state" cannot fail):
+### 12.1 How to write a DoD bullet
+
+A bullet that says "persists state" cannot fail, so it cannot be a criterion. Post-RCA rules:
 
 - Name the **exit paths and state**, not the capability.
   - Not: "persist `RoomState`". Instead: "`startedAt` and each agent's `pid`/`sessionDir` are identical across boot, submit, halt, shutdown, and after re-reading the file".
   - Not: "atomic write". Instead: "a partial final line reads as N complete messages plus one skipped".
 - Every seam method the ticket implements needs its failure case in the DoD (rejects / returns / hangs), because §9's failure table is the contract.
 - Fakes must be able to fail: a DoD that needs a rejection names the fake's failure knob (`failOn`) or the ticket adds one.
+- **A criterion is written after the command that decides it has been run.** One invented from the shape of the fix encodes the author's assumption, which is the one thing a criterion exists to test.
+- **A claim about an artefact is written from a read of it, not from what its author believes they did.** A close that says "the docs moved with it" is a claim about two files; only a read of both settles it.
 
 | # | Ticket | Deliverable (DoD) | Depends on |
 |---|---|---|---|

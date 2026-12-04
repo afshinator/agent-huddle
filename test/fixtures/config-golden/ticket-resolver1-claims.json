@@ -1,0 +1,104 @@
+{
+  "source": "rooms/templates/ticket-resolver1-claims/template.yaml",
+  "room": {
+    "name": "ticket-resolver1-claims",
+    "room_dir": "rooms/ticket-resolver1-claims",
+    "max_hops": 20,
+    "turn_timeout_ms": 1800000,
+    "launch_guard": "refuse",
+    "ack_scope": "lead",
+    "dispatch_scope": "lead",
+    "lead": {
+      "id": "lead",
+      "handle": "@lead",
+      "role": "Lead: settle whether the ticket is real and doable, then gate the fix on review. Never edits a file.",
+      "system_prompt_file": "rooms/templates/ticket-resolver1-claims/prompts/lead.md",
+      "provider": "commandcode",
+      "model": "deepseek/deepseek-v4-pro",
+      "thinking": "medium",
+      "tools": [
+        "read",
+        "grep",
+        "bash"
+      ]
+    },
+    "agents": [
+      {
+        "id": "dev1",
+        "handle": "@dev1",
+        "role": "Check the ticket's claims against the code, then implement the smallest correct fix with a test.",
+        "system_prompt_file": "rooms/templates/ticket-resolver1-claims/prompts/dev1.md",
+        "provider": "commandcode",
+        "model": "deepseek/deepseek-v4.1-flash",
+        "thinking": "high",
+        "tools": [
+          "read",
+          "grep",
+          "bash",
+          "write",
+          "edit"
+        ]
+      },
+      {
+        "id": "reviewer",
+        "handle": "@reviewer",
+        "role": "Check the ticket independently, then review the diff and run the check yourself. Never edits a file.",
+        "system_prompt_file": "rooms/templates/ticket-resolver1-claims/prompts/reviewer.md",
+        "provider": "commandcode",
+        "model": "gpt-5.6-luna",
+        "thinking": "high",
+        "tools": [
+          "read",
+          "grep",
+          "bash"
+        ]
+      }
+    ]
+  },
+  "agents": [
+    {
+      "id": "lead",
+      "handle": "@lead",
+      "role": "Lead: settle whether the ticket is real and doable, then gate the fix on review. Never edits a file.",
+      "system_prompt_file": "rooms/templates/ticket-resolver1-claims/prompts/lead.md",
+      "provider": "commandcode",
+      "model": "deepseek/deepseek-v4-pro",
+      "thinking": "medium",
+      "tools": [
+        "read",
+        "grep",
+        "bash"
+      ]
+    },
+    {
+      "id": "dev1",
+      "handle": "@dev1",
+      "role": "Check the ticket's claims against the code, then implement the smallest correct fix with a test.",
+      "system_prompt_file": "rooms/templates/ticket-resolver1-claims/prompts/dev1.md",
+      "provider": "commandcode",
+      "model": "deepseek/deepseek-v4.1-flash",
+      "thinking": "high",
+      "tools": [
+        "read",
+        "grep",
+        "bash",
+        "write",
+        "edit"
+      ]
+    },
+    {
+      "id": "reviewer",
+      "handle": "@reviewer",
+      "role": "Check the ticket independently, then review the diff and run the check yourself. Never edits a file.",
+      "system_prompt_file": "rooms/templates/ticket-resolver1-claims/prompts/reviewer.md",
+      "provider": "commandcode",
+      "model": "gpt-5.6-luna",
+      "thinking": "high",
+      "tools": [
+        "read",
+        "grep",
+        "bash"
+      ]
+    }
+  ]
+}

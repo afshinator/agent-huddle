@@ -1,6 +1,7 @@
-# Status — v1.1
+# Status — v1.3
 
-Version: **v1.1** · 2026-11-20 · code at commit `0bcb9b3` · spec: [`SPEC.md`](SPEC.md) · decisions:
+Version: **v1.3** · 2026-12-02 · code at commit `5fd63bd` (the last commit touching `src/` or `test/`:
+`git log -1 --format=%h -- src test`) · spec: [`SPEC.md`](SPEC.md) · decisions:
 [`decisions.md`](decisions.md) · evidence: [`runs/`](runs/), [`rca/`](rca/)
 
 Capabilities listed here are backed by a test or a live run. Each claim names its evidence: a run note
@@ -41,14 +42,48 @@ applied where `DEFAULT_LAUNCH_GUARD` is consumed in `src/coordinator.ts` (search
 **Real agent sessions.** One `pi --mode rpc` child per agent, one persistent `--session-dir` each,
 spawned with its own system prompt, provider, model, thinking level and `--tools` allowlist.
 
+**A room may have no lead.** `lead` is optional (#98): omitted, the room has no coordinator agent, so
+nothing is dispatched at boot, no agent's prompt carries a lead block, `@lead` is an unknown handle, and
+no agent's `DONE` signs off a chain. A room that also sets `task:` is refused at load, as is one with
+neither a lead nor an agent. `ack_scope: off` is the matching switch for the human's own room: no
+acknowledgement is owed and the social contract states none. A room that states a lead takes exactly
+the path it took before this existed.
+
+**A room the human can lead live.** Three switches make a room a conversation rather than a job, each
+reached by configuration and none of them a default: `interject: on` lets a line typed while the room is
+talking join the wave already running instead of queueing behind it, steering every agent whose turn is
+in flight; `unattended_turns: <n>` bounds how many turns the room dispatches without the human — a wave
+that does not fit is cut, so the agents that do not fit are dropped rather than dispatched — and at the value
+the room dispatches nothing further, records one notice carrying that number and one round line
+naming the last speaker, and stays open; and a `DONE` typed at the terminal closes a
+room with no lead, after the wave in flight settles, recorded as a message so the transcript says what
+ended it. The ceiling is checked before the hop cap, so when both are due the ceiling reports and no
+concluding turn is bought. `rooms/templates/roundtable/` is the room that uses all four.
+
+**The human types in a pane of their own.** With panes, the room pane carries the transcript and nothing else:
+a strip at the bottom of the chat region takes the typed line and hands it to the room's stdin through `herdr`, so
+the room keeps one reader and the queue-versus-join decision stays where it was. The room pane's terminal echo is
+turned off — the human's line is the room's own `[supervisor]` record, not two copies of one keystroke — and put
+back on every exit path, signal included. What happened to a line (queued behind a run, joined the wave) reaches
+the strip as a note the coordinator writes and the strip tails, so it is state rather than a guess from a pause.
+If the strip disappears under a live room, echo comes back, one line says so and typing returns to the
+transcript; a strip that cannot be opened at all fails the boot, because there is nothing to fall back to (#108,
+#109, D53).
+
+**A room's agents run under the room's config, not the operator's.** Each agent spawns with
+`PI_CODING_AGENT_DIR` pointing at a config directory this repo writes: an empty `settings.json` with the
+operator's credentials and model catalogue symlinked in, and no extensions, packages or skills. A run's tool
+access is therefore the room's decision rather than whatever the host has installed (#104, D52).
+
 **Mentions decide who acts, nothing else.** `@agent` dispatches those agents, `@all` dispatches
 everyone, `no mention activates nobody` — the message is still delivered to every agent as context, so
 information can be shared without starting work. The startup `task:` is the one exception: it targets
 the lead. A reply's mention of **its own author** is ignored.
 
 **Bounded, observable chains.** Hops count against `max_hops`; at the cap the lead gets one wrap-up
-prompt and each dispatched specialist one concluding turn, then a `hop_limit_reached` halt. The chain
-completes only on the lead's line that is exactly `DONE`. Agent failure, abort or a dead child halts
+prompt and each dispatched specialist one concluding turn, then a `hop_limit_reached` halt. An agent's
+line that is exactly `DONE` signs off the chain only where a lead exists; a room with no lead has no such
+sign-off, and the human's own `DONE` closes it instead. Agent failure, abort or a dead child halts
 with a `notice` and marks the agent `error`.
 
 **Two input channels, one conversation.** The coordinator's terminal is the room: its stdin takes
@@ -99,6 +134,12 @@ started.
 | Prep room repairs a ticket and the same command boots the resolver room on the repaired body, with no second launch | `2026-11-25-prep-and-claims-runs` |
 | Prep room refuses a ticket whose ask has no observable end state, publishing nothing | `2026-11-25-prep-and-claims-runs` |
 | A room ends without `DONE` when its own gate is red — the lead declines to certify | `2026-11-25-prep-and-claims-runs` |
+| A line typed into a leadless room mid-debate joins the wave already running — the ask and the interjection share one chain id — instead of starting a chain of its own | `2026-12-02-live-room-roundtable` |
+| Two agents argue from the decision alone, a third stays silent until addressed and then answers from the record, and the debate ends on a reply that names nobody | `2026-12-02-live-room-roundtable` |
+| The unattended ceiling stops dispatch and prints the notice and round line, and the human's next line resumes the room with its context intact | `2026-12-02-live-room-roundtable` |
+| The human's `DONE` closes a room with no lead, recorded as the final message, with no spend block of its own | `2026-12-02-live-room-roundtable` |
+| A room opens idle with no ask, prints no brief, and dispatches nothing until the human speaks | `2026-12-02-live-room-roundtable` |
+| The input strip sits under the transcript at the height the plan reserved, a line typed there reaches the room once with no terminal echo, a queued or joined line says which in the strip, and killing the strip restores echo and hands typing back while the room keeps running | `2026-12-02-input-strip` |
 
 ## Proven against the real thing (`test:live`, and probes)
 
@@ -143,7 +184,13 @@ started.
 | A turn that times out hands on what it streamed, so the agent it named is still dispatched | `test/turn-loop.test.ts`, D20 |
 | An acknowledgement prints when the turn starts working, not when it ends | `test/chat-stream.test.ts`, `test/coordinator.test.ts`, D21 |
 | Per-turn timing readout: first token, tool time, longest gap and what preceded it | `test/timings.test.ts`, `test/coordinator.test.ts`, `test/pi-protocol.test.ts`, D22 |
-| Per-agent tokens and cost printed at the end, `unknown` where the provider is silent | `test/coordinator.test.ts`, D22 |
+| Per-agent tokens and cost printed once, when the session ends — not after a chain, and not mid-conversation — `unknown` where the provider is silent, and one line saying a stop mid-turn may have missed its last usage | `test/coordinator.test.ts`, D22, #106 |
+| A room's agents spawn under a config directory of the room's own: `PI_CODING_AGENT_DIR` is in the child's environment, and the `settings.json` it names carries no `extensions` and no `packages`, so an operator's extension cannot gate a room's tools | `test/pi-protocol.test.ts`, D52, #104 |
+| The input strip is `INPUT_ROWS` at the bottom of the chat region in both layouts, it is the one split that takes focus, and the relay sends each line to the room pane with one `herdr pane run` | `test/layout.test.ts`, `test/pane-command.test.ts`, `test/herdr-pane-layout.test.ts`, D53, #108, #112 |
+| Echo is turned off in the room pane and restored by a guard that is idempotent, so a close and a signal cannot toggle the terminal twice | `test/terminal.test.ts`, #108 |
+| The strip's status note is the coordinator's own knowledge — queued behind a run, or joined the wave — never an inference from how long the transcript takes to change | `test/coordinator.test.ts`, #108, #109 |
+| A strip that dies mid-run restores echo, prints one line and hands typing back to the transcript while the room and its agents keep running | `test/coordinator.test.ts`, #109 |
+| A strip that cannot be opened fails the boot instead of leaving a silent input surface | `test/coordinator.test.ts`, #108 |
 | `… said go. DONE` ends the chain; `almost DONE` does not, and an empty reply owes no ack | `test/turn-loop.test.ts`, D21 |
 | A turn's messages print on their own lines even when the provider streams them glued | `test/chat-stream.test.ts`, `test/pi-protocol.test.ts`, D20 |
 | A turn's settled text is every assistant message it contains, and a message boundary starts a new room line | `test/pi-protocol.test.ts` (two stubs) |
@@ -168,6 +215,22 @@ started.
 | A failure the harness reports reaches the room once per call: a pane `[error]` line, a room notice, an `error` record in the agent's log and one telemetry `error`; a tool end with no duration prints `never ran` | `test/coordinator.test.ts`, `test/client-parity.test.ts`, #82, D39 |
 | The warm-up's copy, install and two skip branches and its refusal, each with the row it prints, driven through a fake filesystem and clock; the lockfile names come from `lockfileFor` over the worktree's listing, so the list has one owner | `test/launch.test.ts`, #90, D40 |
 | A launch into a run directory whose room has not finished is refused before the ask is written, naming the directory and the agents that did not exit; a finished room's directory passes, and `--reuse-live` is the way past a killed one | `test/launch.test.ts`, #80, D41 |
+| A room with no lead loads and keeps its roster; one with no agents, or with a `task:`, is refused; a malformed lead is still a load error rather than a dropped field | `test/config.test.ts`, #98, D48 |
+| In a leadless room the contract names the human where the prose said the lead, no prompt carries a bar the room never set, and `ack_scope: off` states no acknowledgement rule at all | `test/prompts.test.ts`, #98, D48 |
+| `@lead` is an unknown handle in a room nobody leads, while a peer's handle still resolves | `test/router.test.ts`, #98, D48 |
+| A leadless snapshot writes no `lead` and replays to the same roster; every committed snapshot that has one still replays | `test/room-run.test.ts`, `test/run-snapshot-replay.test.ts`, #98, D48 |
+| A message that addresses nobody in a leadless room reads as `brief —`, an agent's `DONE` marks no sign-off, and the hop cap spends no wrap-up turn | `test/turn-loop.test.ts`, #98, D48 |
+| Every shipped room resolves to a committed golden config, and a change to a default shows up as a golden diff rather than as a silent behaviour change; the goldens cover every room and nothing that is not one | `test/config-golden.test.ts`, `test/fixtures/config-golden/`, #96, D51 |
+| A committed run snapshot replays to the same resolved config, so a past run's collateral is read rather than re-derived | `test/run-snapshot-replay.test.ts`, `test/fixtures/run-snapshots/`, #96 |
+| One function owns the `handle (HH:MM:SS):` form — the wave and the dispatch path both call it, so a duplicated template fails the case even when the output matches; the label was seen in a room in `2026-12-02-live-room-roundtable` | `test/turn-loop.test.ts` (structural: source grep), #97 |
+| The human's `DONE` closes a room with no lead after the wave in flight settles, is recorded as a message, and adds no spend block; a room with a lead never closes that way | `test/coordinator.test.ts`, #99, D48 |
+| A line typed while a wave runs joins it instead of starting a chain of its own, reaches every agent whose turn is in flight, and a failed steer is a notice rather than the end of the chain | `test/turn-loop.test.ts`, `test/coordinator.test.ts`, #100, D47 |
+| A line typed while a wave runs that names an agent with no turn in flight is dispatched at the next wave head rather than recorded and dropped, an agent already in flight is steered and not queued as well, and a queued line the chain ends before dispatching is one notice quoting the words that went nowhere | `test/turn-loop.test.ts`, #118, D47 |
+| The unattended ceiling is checked before the hop cap, counts dispatched turns since the human's last line, resets on a submitted, interjected or pane line and not on a boot task, and a room that sets no ceiling runs exactly as before | `test/turn-loop.test.ts`, `test/coordinator.test.ts`, `test/config.test.ts`, #101, D49 |
+| A room that sets no interjection and no ceiling resolves to the config it resolved to before the keys existed, and a run's resolved snapshot carries both when the room sets them | `test/config-golden.test.ts`, `test/room-run.test.ts`, #96, #100, #101, D51 |
+| A turn the provider cut is retried once and the retry's reply is the record, a second cut reads as an empty turn exactly as before with no third attempt, and a room that sets `stall_timeout_ms` ends a turn that sends nothing with one notice while an open tool call keeps the bound away and a stalled turn is not retried | `test/turn-loop.test.ts`, #119, D54 |
+| A tool failure that names the room's own vanished directory produces one notice naming it and stops dispatch, the next human line asks again while it is gone and resumes the room once it is back, and neither a room whose directory exists nor an ordinary failure in a vanished tree changes anything | `test/coordinator.test.ts`, #117, D55 |
+| A handle inside a fenced block, an inline code span or a double-quoted string is not reported as an address, an unclosed quote and an apostrophe leave the prose alone, and a handle the room can route to still dispatches wherever it is written | `test/router.test.ts`, #120 |
 
 ## Not proven
 
@@ -202,6 +265,16 @@ started.
   pane, are proven by test only.
 
 ## Known limits
+
+- **The input strip is watched by asking herdr whether its pane still exists**, not by watching a process: a
+  pane whose shell died but whose id herdr still lists reads as alive, and that shape is untested (#109). The
+  relay has the same blind spot from the other side — after an abnormal room death it keeps typing into the
+  room pane's shell (#108).
+- **The cost block is a stop-time snapshot.** It is read from the agents' RPC while they can still answer,
+  because that is the only source and it dies with them, so a long in-flight turn may be undercounted; the room
+  says so in one line rather than presenting the number as final (#106).
+- **`stty -echo` is terminal state the room must give back.** The restore is registered on exit and on a
+  signal; a crash that skips both leaves that pane silent, and nothing in the room can put it back (#108).
 
 - **An agent cannot run the live adapter tests from inside a room.** Every `pi` child is spawned with
   `PI_TEST_INTEGRATION=0` (#58), so a `bun test` inside a room skips the `herdr`/`pi` integration
@@ -241,6 +314,15 @@ started.
   interpreter rewrites and `git add -A` are refused by a user-level agent extension, so a clone gets the rules
   in `AGENTS.md` without the check.
 
+## v1.1 (superseded 2026-12-02, commit `1519d20`)
+
+v1.1's claims and their evidence are unchanged in [`runs/`](runs/) and were carried forward above. One
+v1.1 behaviour was replaced:
+
+| v1.1 | v1.2 | Why |
+|---|---|---|
+| The chain completes only on the lead's line that is exactly `DONE` | an agent's `DONE` signs off a chain only where a lead exists; in a room with no lead it marks no sign-off, and the human's own `DONE` closes the room | the authority moved with the lead becoming optional, and a room the human runs needs a way for the human to end it (D48, #98, #99) |
+
 ## v1 (superseded 2026-11-20, commit `2cc434a`)
 
 v1's claims and their evidence are unchanged in [`runs/`](runs/) and were carried forward above. Four
@@ -259,3 +341,6 @@ Bump the version line on a release. Keep the previous version's claims — move 
 describe the code into a `## v<N>` section with what replaced them, rather than deleting them silently.
 Attach a run note, a live test, or a test file to every capability added. A capability without any of
 those belongs under **Not proven**.
+
+`README.md` states the current version too, in its opening paragraph, and `test/doc-versions.test.ts`
+fails when the two disagree — bump both in the same commit or the gate stops you.

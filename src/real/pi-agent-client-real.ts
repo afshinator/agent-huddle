@@ -1,5 +1,7 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { appendFile, mkdir } from "node:fs/promises";
+import { existsSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import type { AgentSpec } from "../config";
 import type {
@@ -137,6 +139,29 @@ export class RealPiAgentClient implements PiAgentClient {
     return this.opts.piBin ?? "pi";
   }
 
+  /**
+   * The pi config a room's agents run under (#104).
+   *
+   * Operator extensions are settings-configured, so `--no-extensions` does not remove them: measured, a
+   * question-ended prompt still hit `answer-only` and refused a tool. A scoped config directory does
+   * remove them. It carries the operator's credentials and model catalogue by symlink — copied secrets
+   * rot, and a room should be able to authenticate — and no extensions, packages or skills, so what a run
+   * may do is the room's own decision rather than the host's.
+   */
+  private roomAgentDir(): string {
+    const dir = join(this.opts.roomDir, "agents", "pi-config");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "settings.json"), "{}\n", "utf8");
+    for (const file of ["auth.json", "models.json", "models-store.json"]) {
+      const source = join(homedir(), ".pi", "agent", file);
+      if (!existsSync(source)) continue;
+      const target = join(dir, file);
+      rmSync(target, { force: true });
+      symlinkSync(source, target);
+    }
+    return dir;
+  }
+
   async spawn(agent: AgentSpec, spawnOpts: SpawnOptions): Promise<AgentProcessInfo> {
     const sessionDir = join(this.opts.roomDir, "agents", agent.id, "sessions");
     await mkdir(sessionDir, { recursive: true });
@@ -156,8 +181,10 @@ export class RealPiAgentClient implements PiAgentClient {
     const child = spawn(this.piBin, args, {
       cwd: spawnOpts.cwd,
       stdio: ["pipe", "pipe", "pipe"],
-      // the live adapter tests open real herdr panes; a room's agent must never reach them (#58)
-      env: { ...process.env, PI_TEST_INTEGRATION: "0" },
+      // A room's agent is spawned with a config of its own (#104): the live adapter tests open real herdr
+      // panes, and the operator's extensions gate tool calls — one of them read the human's question and
+      // refused the clerk's `bash` mid-run, so a run's behaviour depended on whose machine booted it.
+      env: { ...process.env, PI_TEST_INTEGRATION: "0", PI_CODING_AGENT_DIR: this.roomAgentDir() },
     });
 
     const info: AgentProcessInfo = { sessionDir, pid: child.pid ?? 0 };

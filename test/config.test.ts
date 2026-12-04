@@ -35,7 +35,7 @@ describe("loadConfig", () => {
       expect(config.name).toBe("tiny-factory");
       expect(config.max_hops).toBe(7);
       expect(config.room_dir).toBe(resolve(cwd, "rooms/tiny-factory"));
-      expect(config.lead.id).toBe("lead");
+      expect(config.lead!.id).toBe("lead");
       expect(allAgents.map((a) => a.id)).toEqual(["lead"]);
       expect(agentById.get("lead")!.handle).toBe("@lead");
     });
@@ -86,7 +86,7 @@ describe("loadConfig", () => {
       await mkdir(join(cwd, "prompts"), { recursive: true });
       await writeFile(join(cwd, "prompts", "lead.md"), "lead", "utf8");
       const { config } = await loadConfig(p, cwd);
-      expect(config.lead.system_prompt_file).toBe(resolve(cwd, "prompts/lead.md"));
+      expect(config.lead!.system_prompt_file).toBe(resolve(cwd, "prompts/lead.md"));
     });
   });
 
@@ -247,7 +247,7 @@ ${LEAD}agents:
 
     await withConfig(`name: r\n${LEAD}`, async (p, cwd) => {
       const loaded = await loadConfig(p, cwd);
-      expect(loaded.config.lead.handle).toBe("@lead");
+      expect(loaded.config.lead!.handle).toBe("@lead");
     });
   });
 
@@ -304,6 +304,109 @@ ${LEAD}agents:
     const yaml = `name: r\nmax_hops: 0\n${LEAD}`;
     await withConfig(yaml, async (p, cwd) => {
       await expect(loadConfig(p, cwd)).rejects.toThrow(/max_hops/);
+    });
+  });
+
+  describe("a room with no lead (#98)", () => {
+    const DEVS = `agents:\n  - id: dev1\n    handle: "@dev1"\n    role: "Dev"`;
+
+    test("loads with the roster and no lead", async () => {
+      await withConfig(`name: r\n${DEVS}\n`, async (p, cwd) => {
+        const loaded = await loadConfig(p, cwd);
+        expect(loaded.config.lead).toBeUndefined();
+        expect(loaded.allAgents.map((a) => a.id)).toEqual(["dev1"]);
+      });
+    });
+
+    test("is refused with no agents, because a room with nothing in it is not a room", async () => {
+      await withConfig("name: r\n", async (p, cwd) => {
+        await expect(loadConfig(p, cwd)).rejects.toThrow(/needs at least one agent/);
+      });
+    });
+
+    test("is refused with a task, because a boot directive addresses the lead", async () => {
+      await withConfig(`name: r\ntask: audit the docs\n${DEVS}\n`, async (p, cwd) => {
+        await expect(loadConfig(p, cwd)).rejects.toThrow(/config\.task needs a lead/);
+      });
+    });
+
+    test("still refuses a malformed lead, rather than quietly dropping it", async () => {
+      await withConfig(`name: r\nlead: {id: 7}\n${DEVS}\n`, async (p, cwd) => {
+        await expect(loadConfig(p, cwd)).rejects.toThrow(/config\.lead/);
+      });
+    });
+
+    test("accepts ack_scope: off, and still refuses a value the enum does not carry", async () => {
+      await withConfig(`name: r\nack_scope: off\n${DEVS}\n`, async (p, cwd) => {
+        expect((await loadConfig(p, cwd)).config.ack_scope).toBe("off");
+      });
+    });
+  });
+
+  describe("interject (#100)", () => {
+    const DEVS2 = `agents:\n  - id: dev1\n    handle: "@dev1"\n    role: "Dev"`;
+
+    test("is absent by default, so a room that does not ask for it resolves to the same shape as before", async () => {
+      await withConfig(`name: r\n${LEAD}\n${DEVS2}\n`, async (p, cwd) => {
+        expect("interject" in (await loadConfig(p, cwd)).config).toBe(false);
+      });
+    });
+
+    test("accepts `on`, because a YAML 1.2 reader keeps that word as a string", async () => {
+      await withConfig(`name: r\ninterject: on\n${LEAD}\n${DEVS2}\n`, async (p, cwd) => {
+        expect((await loadConfig(p, cwd)).config.interject).toBe(true);
+      });
+    });
+
+    test("accepts a real boolean, and refuses anything else by name", async () => {
+      await withConfig(`name: r\ninterject: true\n${LEAD}\n${DEVS2}\n`, async (p, cwd) => {
+        expect((await loadConfig(p, cwd)).config.interject).toBe(true);
+      });
+      await withConfig(`name: r\ninterject: sometimes\n${LEAD}\n${DEVS2}\n`, async (p, cwd) => {
+        await expect(loadConfig(p, cwd)).rejects.toThrow(/config\.interject/);
+      });
+    });
+  });
+
+  describe("unattended_turns (#101)", () => {
+    const DEVS3 = `agents:\n  - id: dev1\n    handle: "@dev1"\n    role: "Dev"`;
+
+    test("is absent by default, so no resolved config changes for a room that never asked", async () => {
+      await withConfig(`name: r\n${LEAD}\n${DEVS3}\n`, async (p, cwd) => {
+        expect("unattended_turns" in (await loadConfig(p, cwd)).config).toBe(false);
+      });
+    });
+
+    test("accepts a positive integer and refuses everything else by name", async () => {
+      await withConfig(`name: r\nunattended_turns: 3\n${LEAD}\n${DEVS3}\n`, async (p, cwd) => {
+        expect((await loadConfig(p, cwd)).config.unattended_turns).toBe(3);
+      });
+      for (const bad of ["0", "-1", "1.5", '"three"']) {
+        await withConfig(`name: r\nunattended_turns: ${bad}\n${LEAD}\n${DEVS3}\n`, async (p, cwd) => {
+          await expect(loadConfig(p, cwd)).rejects.toThrow(/config\.unattended_turns/);
+        });
+      }
+    });
+  });
+
+  describe("stall_timeout_ms (#119)", () => {
+    const DEVS3 = `agents:\n  - id: dev1\n    handle: "@dev1"\n    role: "Dev"`;
+
+    test("is absent by default, so a room that never asked waits exactly as it did before", async () => {
+      await withConfig(`name: r\n${LEAD}\n${DEVS3}\n`, async (p, cwd) => {
+        expect("stall_timeout_ms" in (await loadConfig(p, cwd)).config).toBe(false);
+      });
+    });
+
+    test("accepts a positive integer and refuses everything else by name", async () => {
+      await withConfig(`name: r\nstall_timeout_ms: 180000\n${LEAD}\n${DEVS3}\n`, async (p, cwd) => {
+        expect((await loadConfig(p, cwd)).config.stall_timeout_ms).toBe(180000);
+      });
+      for (const bad of ["0", "-1", "1.5", '"three"']) {
+        await withConfig(`name: r\nstall_timeout_ms: ${bad}\n${LEAD}\n${DEVS3}\n`, async (p, cwd) => {
+          await expect(loadConfig(p, cwd)).rejects.toThrow(/config\.stall_timeout_ms/);
+        });
+      }
     });
   });
 });

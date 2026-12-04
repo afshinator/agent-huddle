@@ -1,0 +1,48 @@
+name: dev-room
+# A conversation with work in it: the human is the lead, and the room opens idle. Nothing is dispatched
+# before their first line — there is no `lead` and no `task:`, and D48 refuses a task in a room nobody
+# leads, so the ask is typed live.
+#
+# Everyone may start a turn: with no lead to route, a peer's mention is how a challenge or a hand-off
+# reaches the agent it is meant for (#98).
+dispatch_scope: anyone
+# No acknowledgement is owed. In a room the human runs, `Got it:` after every direct message is one more
+# line between them and the work (#98).
+ack_scope: off
+# A line typed while the room is working joins the wave already running (#100). The human changes their
+# mind mid-edit, and waiting for silence to say so is how the edit lands wrong.
+interject: on
+# Six turns since the human last spoke: long enough for a change, a challenge and a review, short enough
+# that the room stops while the human is still reading (#101). The hop cap is slack, so the ceiling
+# reports first.
+unattended_turns: 6
+max_hops: 12
+# A dev turn reads, edits and runs a suite: ten minutes is a floor, not a ceiling.
+turn_timeout_ms: 900000
+# A room the human types into belongs in a linked worktree, which this guard leaves alone.
+launch_guard: warn
+agents:
+  - id: dev1
+    handle: "@dev1"
+    role: "Make the change the human asked for, in the worktree, with the test that would fail without it. Name the files you touched."
+    system_prompt_file: prompts/dev1.md
+    provider: commandcode
+    model: deepseek/deepseek-v4.1-flash
+    thinking: high
+    tools: [read, grep, bash, write, edit]
+  - id: dev2
+    handle: "@dev2"
+    role: "Work the same problem from the other side: find what dev1's change breaks, then fix the part of it that is wrong."
+    system_prompt_file: prompts/dev2.md
+    provider: commandcode
+    model: gpt-5.6-luna
+    thinking: high
+    tools: [read, grep, bash, write, edit]
+  - id: reviewer
+    handle: "@reviewer"
+    role: "Read the diff and run the check yourself. Name the defect, the file and the line, or say the change holds. Never edits a file."
+    system_prompt_file: prompts/reviewer.md
+    provider: commandcode
+    model: deepseek/deepseek-v4-pro
+    thinking: high
+    tools: [read, grep, bash]

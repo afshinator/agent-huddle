@@ -12,8 +12,8 @@ import type { AgentSpec, LoadedConfig } from "../src/config";
 const lead: AgentSpec = { id: "lead", handle: "@lead", role: "lead" };
 const dev1: AgentSpec = { id: "dev1", handle: "@dev1", role: "dev" };
 
-function makeConfig(opts?: { task?: string }): LoadedConfig {
-  const allAgents = [lead, dev1];
+function makeConfig(opts?: { task?: string; leadless?: boolean }): LoadedConfig {
+  const roster = opts?.leadless === true ? [dev1] : [lead, dev1];
   return {
     config: {
       name: "room",
@@ -23,19 +23,22 @@ function makeConfig(opts?: { task?: string }): LoadedConfig {
       turn_timeout_ms: 300_000,
       ack_scope: "lead",
       dispatch_scope: "anyone",
-      lead,
+      ...(opts?.leadless === true ? {} : { lead }),
       agents: [dev1],
     },
     sourcePath: "/r/team.yaml",
-    allAgents,
-    agentById: new Map(allAgents.map((a) => [a.id, a])),
+    allAgents: roster,
+    agentById: new Map(roster.map((a) => [a.id, a])),
   };
 }
 
-async function harness(fn: (h: { loop: TurnLoop; store: RoomStore; pi: FakePiAgentClient }) => Promise<void>): Promise<void> {
+async function harness(
+  fn: (h: { loop: TurnLoop; store: RoomStore; pi: FakePiAgentClient }) => Promise<void>,
+  overrides?: { task?: string; leadless?: boolean },
+): Promise<void> {
   const dir = await mkdtemp(join(tmpdir(), "ah-start-"));
   try {
-    const config = makeConfig({ task: "build the thing" });
+    const config = makeConfig({ task: "build the thing", ...overrides });
     const store = new RoomStore(dir);
     const pi = new FakePiAgentClient();
     const loop = new TurnLoop({ config, store, pi, telemetry: new NoopTelemetry() });
@@ -73,5 +76,18 @@ describe("startRoom", () => {
       expect(pi.calls.filter((c) => c.op === "prompt")).toEqual([]);
       expect(pi.calls.filter((c) => c.op === "pushContext")).toEqual([]);
     });
+  });
+
+  test("a room with no lead boots idle, because a boot directive has nobody to address (#98)", async () => {
+    // `task:` without a lead is refused at load, so the only boot a leadless room can have is the
+    // idle one: nothing dispatched, no context pushed, nothing written.
+    await harness(
+      async ({ loop, store, pi }) => {
+        expect(await startRoom(makeConfig({ leadless: true }), loop)).toBeNull();
+        expect((await store.readMessages()).messages).toEqual([]);
+        expect(pi.calls.filter((c) => c.op === "prompt" || c.op === "pushContext")).toEqual([]);
+      },
+      { task: undefined, leadless: true },
+    );
   });
 });

@@ -1,5 +1,5 @@
 import { test, expect, describe } from "bun:test";
-import { paneScript } from "../src/pane-command";
+import { paneScript, inputScript } from "../src/pane-command";
 
 describe("paneCommand", () => {
   test("a writable pane runs the tail and a reader for typed lines", () => {
@@ -35,5 +35,18 @@ describe("paneCommand", () => {
     // Single-quote escaping: 'it'\''s' — each path stays one shell word.
     expect(script).toContain("/r/a b/it'\\''s.log");
     expect(script).toContain("/r/a b/it'\\''s.inbox");
+  });
+
+  test("the input pane sends each line to the room pane and tails the status note (#108)", () => {
+    const script = inputScript({ roomPane: "w1:p1", status: "/r/input-status" });
+
+    expect(script.startsWith("printf '\\033[2J\\033[H'\n")).toBe(true);
+    // Line editing, then one herdr call that is send-text and Enter together.
+    expect(script).toContain("read -r -e -p '> '");
+    expect(script).toContain("herdr pane run 'w1:p1' \"$line\"");
+    // The status file is tailed in the background, so the reader still owns the keyboard.
+    expect(script.indexOf("tail -f '/r/input-status' &")).toBeLessThan(script.indexOf("read -r -e"));
+    // It never infers state from timing: no clock, no sleep, no wait.
+    expect(script).not.toMatch(/sleep|--timeout|wait-output/);
   });
 });

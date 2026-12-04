@@ -539,6 +539,13 @@ acting on, and before this the record could not tell them apart because only too
 and a stale table would print a confident wrong number. Also rejected: blocking the summary on a
 provider that never answers; a five-second race leaves it out.
 
+**Amendment (#106):** the block prints once, when the session ends, on both paths a room can end. It used to
+print after every chain, in the middle of a conversation, with rows that are running totals — so the same figures
+arrived repeatedly at the moment a human was reading a reply. Per turn, `src/timings.ts` answers from
+`telemetry.jsonl`; the pane has the one number that matters for a whole run. The figures are read from the agents
+before they stop, because their RPC is the only source and it dies with them: a stop mid-turn therefore reports
+what was known then, and the room says so in one line rather than presenting a partial total as final.
+
 ## D23 — Gate 1 asks both verifiers at once, and a prefix is a name, not an address (b675953)
 
 **Amendment (b675953):** gate 1 is one message to `@dev1` and `@reviewer`, not one then the other. The
@@ -1055,3 +1062,344 @@ used to end the chain immediately. An empty specialist reply is now a halt as we
 upward like any other string; that is the ticket's scope (`the trimmed reply is empty, or every word in it is an
 agent mention`), not a side effect. And a chain that would previously have completed quietly now halts with a
 notice naming who did not report, which is visible work for the supervisor where there was none.
+
+---
+
+D47 to D51 define the live room: a session the human directs from the terminal, with no lead agent and no
+fixed ask. Every one of them is opt-in — with the new keys absent the room behaves exactly as it does
+otherwise — and D51 makes that the condition of landing them.
+
+## D47 — A human line joins the turn already in flight, and no longer resets the hop counter
+
+**Context.** The input path was built for ticketed runs. `Coordinator.submit` chains onto `submitQueue` and
+`src/index.ts` awaits it inside the readline loop, so a line typed while a chain runs is buffered and
+dispatched only when the whole chain settles; the queue notice exists because a pasted line once waited and
+then spoke as an instruction nobody remembered writing (T18). For a fixed ask that is correct. For a room the
+human directs, it means the room cannot be directed: a long debate is that many hops of silence from the only
+participant who can stop it.
+
+**Decision.** Supervisor input from the room's own terminal can enter the wave already running, by two paths.
+While an agent is mid-turn the text is delivered with `streamingBehavior: "steer"` — the same RPC path the idle
+nudge already uses (`settleWithNudge` in `src/turn-loop.ts`), so it lands at that agent's next tool boundary,
+costs no hop, and leaves the settle the room is waiting on intact. When a chain is running but no turn is in
+flight, `runChain` drains the supervisor queue before it builds the next wave and merges those lines into
+`pending`, which the loop already rebuilds every iteration. Pane input keeps the old path and the old notice: a
+line typed into an agent's pane addresses one agent and cannot join a wave that has already chosen its speakers.
+The hop counter stops resetting per human line; it belongs to the chain, and a chain now spans several turns of
+the conversation. The whole path is opt-in: `interject: on` in a room's file, and a room without that key keeps
+the queue it has always had, hop reset included.
+
+**Rejected:** interjecting every input channel (a pane line is addressed to one agent, and
+`test/coordinator.test.ts` pins both the queueing and the notice that distinguishes a queued line from an
+ignored one); a plain `prompt` while a turn is in flight (it replaces that turn's settle, so the room loses the
+reply it was waiting for); aborting the in-flight turn to take the floor (an aborted turn halts the chain, and
+nothing resumes it); making interjection unconditional (a ticketed room's typed lines would change behaviour for
+a room that never asked for it, which is the compatibility D51 forbids); and keeping `hopCount = 0` per
+supervisor submit (with interjection, a debate plus one word from the human would run its hops again,
+indefinitely).
+
+**Cost.** `max_hops` now bounds a conversation rather than a chain, so it can no longer be estimated from the
+size of the ask; D49's counter is the one that means what a reader expects. A steered line can arrive after the
+agent has decided what to say, because the delivery point is a tool boundary and an agent inside one long
+generation sees nothing until it stops — "live" means "at the next boundary". And a second counter now exists
+alongside the hop count, which was the only one the room had.
+
+**Amendment (#100, this commit).** The mechanism exists: `interject: on` in a room file, read by
+`Coordinator.interjectsIntoRunningChain` and delivered by `TurnLoop.interject`. What building it settled: the
+CLI had to stop reading its input with `for await`, because awaiting each submit held the next line back until
+the chain it was typed into had already ended — the delivery is event-driven now, and the queue notice still
+describes the rooms that do not set the key. A steer goes to every agent whose turn is in flight, not to one
+chosen target, because a wave can have several; and a line that arrives between waves waits for the next one
+rather than starting its own. The key is written into a resolved config only when it is set, so no golden moved.
+
+**Amendment (#118, this commit).** A line typed mid-wave that named an agent with no turn in flight was
+recorded and dispatched to nobody: `interject()` steered the turns in flight and returned, so the mention list
+it had resolved was dropped, and the transcript could not tell that apart from a line that was answered. The
+mentions the steer did not reach now wait for the next wave, and an agent already in flight is not queued twice
+— it has the steer, and one agent gets one turn at a time. Two consequences the earlier text did not state:
+the wave loop turns for a queued line even when no reply opened a wave head, and a queued dispatch is a real
+turn, so it costs the hop a dispatch costs, while the steer still costs none. A queued line the chain ends
+before dispatching is announced once, quoting the words that went nowhere, because the transcript keeps no
+other copy of them — `dropQueuedInput` in `src/turn-loop.ts` is that one place, called from `runChain`'s
+`finally`.
+
+## D48 — The room can run without a lead, and only the human's `DONE` closes it
+
+**Context.** `lead` was a required field and the human's role was to watch. The lead owned every termination
+rule: it self-certified `DONE` (D2), it was the only target of a startup task, and `wrapUp` sent it the finish-up
+nudge. A room whose human decomposes the work has no agent above the others, so each of those rules pointed at
+a participant that does not exist.
+
+**Decision.** `lead` becomes optional. With a lead, every rule above is unchanged, and the field is validated as
+strictly as before when it is present — a malformed lead is still a load error, not a room that quietly lost its
+lead. Omitting the field is the whole switch, and a room that omits it while also setting `task:` is refused at
+load, because a boot directive addresses the lead and accepting it there would drop the ask. Without one: nothing is
+dispatched at boot, `wrapUp` and the `DONE` scan have no target and are skipped, and `DONE` typed by the human
+closes the room — after the wave in flight settles, so nothing in progress is discarded — printing the run's
+turns and spend and writing the terminal state. `ack_scope` gains `off`, because with no lead above the agents
+every direct message is the human's and an acknowledgement line per assignment is noise in a conversation. An
+unaddressed message still briefs every agent and starts nobody (D6); its notice is reworded to read as a brief
+rather than as a message that addressed nobody. No idle timeout exists and none is added: the room does not end
+itself on silence, at D49's ceiling, on an agent failure, or on a crash.
+
+**The lead is a role, not an agent.** In a room without one, "the lead" in the prompts is the person at the
+terminal, and the deference rule is written as a role rather than a handle: direction comes from the lead, a
+peer's message is a hand-off or a challenge, and a round ends when the lead says the question is settled. For
+that to be actionable a dispatched message has to say who said it, since the same sentence from the boss and
+from a peer currently arrives as an identical string: the text is handed over labelled `lead (12:04:31): …` or
+`alex (12:04:31): …`, the shape `mergeReplies` already uses for a merged prompt, with no `@` in it because a
+mention in a label would dispatch the agent it names.
+
+**Rejected:** a lead agent whose only job is relaying the human (a hop and a model call to say what the human
+already typed, and it re-introduces the participant the change removes); keeping `DONE` an agent's line in a
+leadless room (an agent declaring the room finished is the self-certification D2 already restricts, now with no
+lead to restrict it); closing on stdin EOF or an idle timer (a room is a workspace, not a command — a human who
+walks away should find it as they left it); an `ack_scope: off` that also silences the peer rule (peers still
+owe each other a line when one hands work over, and that is what makes a debate readable); and expressing the
+deference rule through `dispatch_scope: lead` (it stops an agent's mention of a peer from starting anything, so
+it removes the debate rather than ordering it, while looking like the stricter setting).
+
+**Cost.** Two termination paths, both tested: the lead's `DONE` and the human's. `leadAgentId` in `src/store.ts`
+and the `@lead` resolution in `src/router.ts` become absent-able, so a leadless room has no `@lead` token at all
+and typing it is an unknown handle. `buildLeadPrompt` in `src/prompts.ts` is gated on the lead's presence, so the
+prompt layer has two shapes. The role change then forces two prose fixes that are not optional:
+`buildSocialContract` has the lead addressing an agent directly, which in a leadless room names nobody, and
+`buildDonePrompt` announces a definition of done of `(none specified)` to every agent in a room that has none.
+And the human is the only authority on completion, so a run that ends without `DONE` carries no record of why it
+ended — the transcript is the record.
+
+**Amendment (#98, this commit).** The mechanism exists now, so the paragraph above D47 describes it
+wrongly for this entry: D48 is code. What building it added to the decision: `leadIdOrNull` in
+`src/config.ts` is the one accessor, so every dispatch decision that read `config.lead.id` reads it
+instead; a room that omits `lead` **and** sets `task:` is refused at load, and a room with neither a
+lead nor an agent is refused, because both would be accepted and then do nothing; `ack_scope: off`
+removes the acknowledgement from the social contract as well as from the turn loop, since a contract
+that states a rule the room does not enforce is worse than silence; the notice for a message that
+addresses nobody reads as `brief —` in a leadless room, and is unchanged where a lead exists; and
+`leadAgentId` in `src/store.ts` is `string | null`. The `readonly` half of the cost is now measured:
+`isDone` needs no separate null guard, because comparing an agent's id to a null lead already answers.
+
+## D49 — An unattended bounce is capped by turns since the human last spoke
+
+**Context.** With the lead gone, the hop cap and the lead's `DONE` were the brakes, and D47 removed the second's
+precondition. Two agents that keep naming each other run until something stops them, and the human who set them
+going may be reading the transcript rather than watching the room.
+
+**Decision.** A room counts dispatched turns since the supervisor's last message, with the value owned by one
+constant in `src/config.ts` and set per room. It is opt-in: a room that sets no ceiling has none, which is every
+room today. The count only means something a second time while D47's interjection is on — with a human line
+still resetting the chain, the hop cap already bounds an unattended run, and the two would measure the same
+thing. At the head of the next pending wave, once the count has reached or exceeded the configured value,
+the coordinator dispatches nothing in that wave and appends one notice carrying the count. It leaves the room
+open: the agents keep their sessions, the transcript keeps growing, and the human's next line resets the count
+and the debate continues with its context intact. It is not a chain halt and not a wrap-up: nothing is asked of
+the agents and no concluding turn is bought.
+
+**Rejected:** a spend ceiling (a provider may report no cost at all, and `unknown` cannot be compared to a
+limit); a wall-clock ceiling (a turn may legitimately take minutes, so time measures the provider, not the room);
+reusing `max_hops` (it counts a chain, and D47 made a chain span the human's turns); and halting as `wrap_up`
+does (that buys one concluding turn per agent to say what the room already knows, with a human sitting there).
+
+**Cost.** The suggested value is a guess about how long a useful debate lasts, so a room that needs a longer one
+must raise it, and a productive bounce stops and waits. The count is per room, not per agent, so a room with more
+agents spends it faster. A room at the ceiling is silent rather than finished, which reads as idle to a human
+who did not read the notice.
+
+**Amendment (#101, this commit).** The mechanism exists, and building it settled three things. The counter is
+a declared field on the turn loop, reset in `append` for a supervisor message rather than in `submit`, because
+a line can arrive through `interject` without ever starting a chain — and a boot task must not reset it, since
+its author is the room. The ceiling is checked before the hop cap at the same refusal point, so the two cannot
+both report. And the notice's phrase (`turns since you last spoke`) is part of the contract: a case has to be
+able to say the ceiling was reached, and a room's other notices are free prose. What the decision did not
+settle and the ticket had to: the round line that names the last speaker and the turn count is printed by the
+coordinator, which is where the spend figures already live, so the line and the cost read as one event.
+
+**Amendment (#105).** The ceiling is exact: the value bounds dispatched turns, so a wave that does not fit in
+what is left of it is cut, and the agents that do not fit are dropped without being dispatched. The first
+implementation checked at the wave head and let a queued wave finish, so a room set to stop after a given
+number of turns dispatched more and then reported the larger number in the same notice — a setting that
+disagrees with its own report, in front of the human it exists to protect. The decision set the number; this is
+what was built to honour it.
+
+## D50 — A debate ends on a reply that addresses nobody, and that is a prompt rule
+
+**Context.** Termination here is mechanical: a reply that mentions no agent ends the chain, which is what makes
+"the specialist answered, the work is done" work (D6). A debate produces the opposite hazard. Every reply names
+the other agent, so the room never sees a reply that addresses nobody — until one of them writes the conclusion
+and forgets a handle, which closes the debate with the decision unstated and looks like success.
+
+**Decision.** The rule is carried in the agents' prompt, not in the router: during a debate every reply addresses
+the other agent, even to disagree, and the agent that concludes states the decision plainly and addresses
+nobody. That last reply ends the bounce. Nothing verifies it beyond the mention grammar the router already owns.
+The room prints the bounce's close immediately before the spend block, naming the last speaker and the turn
+count, so a bounce that stopped early and one that stopped right are distinguishable without the transcript.
+
+**Rejected:** a `DECISION:` sentinel of the kind `DONE` is (a second machine token for a judgement only the
+participants can make, and D2 records what self-certification already costs); parsing the conclusion for a
+verdict (nothing in the room can tell a decided question from a well-phrased one); and requiring the human to
+close every bounce by hand (that is the prompting the room exists to remove).
+
+**Cost.** A forgotten handle ends a debate that has not finished, and it looks like success. The stop is the
+agents' own claim: the room knows only that the last reply addressed nobody, so a fluent wrong conclusion passes
+as a finished one. That is acceptable only because the human is watching live and can type that it is not
+decided — an unattended room has no brake but D49's count, which counts turns rather than judging them.
+
+**Amendment (#101, this commit).** The print is built, as the decision says: one line naming the last speaker
+and the turns it took, immediately before the spend block. The rule itself — every reply addressing the other
+agent until the decision is reached — is still prompt text, and lands with the template that carries it (#102),
+because it belongs to a room's brief and not to the loop.
+
+## D51 — New behaviour is opt-in, and the compatibility surface is checked rather than promised
+
+**Context.** The live room adds four things a room does not have: interjected input (D47), a leadless room
+(D48), a human `DONE` (D48) and an unattended ceiling (D49). Each of them changes what a typed line does, who
+may end a run, or when the room stops — the parts of a room that existing collateral, existing templates and
+seven months of documented behaviour already assume. The cheap way to land them is to change the shared path
+and fix what breaks; that is also how a ticketed room silently acquires a second meaning for "the human typed
+mid-chain".
+
+**Decision.** Every new behaviour is reached by configuration and every switch defaults to the behaviour in the
+code today: `interject` and `unattended_turns` are optional keys, `ack_scope: off` is a new value of an existing
+enumeration, and a leadless room is the absence of `lead` rather than a mode flag, because a mode flag beside an
+optional field gives a room two ways to say the same thing and leaves the loader to reconcile them. No existing
+default changes, and no existing template is edited: the live room's behaviour is a new template. The
+compatibility surface is then checked, not asserted: every shipped template's resolved configuration is compared
+against a checked-in copy, and every committed snapshot pair replays through the loader, because those
+files were written by the old code and a parser that quietly accepts less than the old writer produced is the
+failure this rule exists to catch. A ticket that has to rewrite a passing test is a ticket that moved existing
+behaviour, and it says so in its own description instead of doing it quietly.
+
+**Rejected:** a schema or version field on the room file (a second thing to keep consistent for every room, to
+buy what absence of a key already expresses); a migration pass over old templates and run snapshots (it edits
+files that are working to make a parser change safe, and the snapshots in particular are historical evidence);
+relying on the test suite alone to notice a change (the suite asserts behaviour it already knows, so an unchanged
+room whose config resolves differently can still be green); and one `mode: live` enumeration (see above).
+
+**Cost.** The configuration surface grows by optional keys rather than staying flat, so a reader of a template
+has to know what an absent key means — the entries above say so, and the alternative is a schema that documents
+nothing. Two behaviours now live behind a switch that the code path reads, so every new branch is reachable in
+tests only by constructing the room that asks for it, which is more test setup than a single-path change would
+need. And the golden copies are maintained files: they rebaseline only when a room's configuration is meant to
+change, and a rebaseline that comes with no explanation is the same defect the check exists to catch.
+
+## D52 — A room's agents run under a config of the room's own, not the operator's
+
+**Context.** Each agent is spawned as a `pi` child, and `pi` reads the operator's config directory: extensions
+included. The first live run of the roundtable room recorded two `tool bash failed` notices that came from an
+extension on one machine — it classifies a turn as a question when the human's line ends in `?` and refuses
+mutating tools — so the clerk could not investigate on exactly the turns it was asked a question. Nothing in the
+room's template or prompts produced that; it was the host's harness arriving through the spawn.
+
+**Decision.** The spawn passes `PI_CODING_AGENT_DIR=<room_dir>/agents/pi-config/`, a directory this repo writes
+before the first agent starts: an empty `settings.json`, plus `auth.json`, `models.json` and `models-store.json`
+symlinked from the operator's config so the room still authenticates and still knows its model catalogue.
+Extensions, packages and skills are absent by construction.
+
+**Rejected.** `--no-extensions` alone: measured on a real spawn, it did not disable a settings-configured
+extension — the same prompt was refused with the same message. Copying the operator's whole config directory and
+filtering one key: it would silently inherit the next thing the operator configures. Copying credentials rather
+than linking them: a room directory is gitignored scratch that outlives nothing, and a stale token in it would
+present as a room that cannot authenticate.
+
+**Cost.** A room no longer inherits anything the operator configures for their own work — including tools they
+may expect every agent to have, which now has to be stated in the template. The symlinks make the room depend on
+the operator's config directory existing; on a machine with no `auth.json` the room still boots and fails at the
+provider, which is the honest failure but a later one than a missing binary.
+
+## D53 — The human types in a pane of their own, and the transcript is output only
+
+**Context.** The room pane is one terminal: it prints the transcript and reads the human's keystrokes. That meant
+the human typed inside the thing they were reading, the terminal echoed it, and the room printed the same line
+again as `[supervisor] …` — two renderings of one message, and a transcript that could not be read while writing
+(#108).
+
+**Decision.** The pane keeps the transcript and nothing else. A strip at the bottom of the chat region takes the
+typed line, forwards it with `herdr pane run` into the room pane's stdin — the path a keystroke already took — and
+echo is turned off in the room pane, restored on every exit path. What happened to a line (queued behind a run,
+joined the wave) reaches the strip as a note the coordinator writes and the strip tails, so it is state read from
+the room, not a guess from a pause.
+
+**Rejected.** Leaving typing where it was and accepting the double render: it is the complaint, not a workaround
+for it. A fifo or a socket between the two panes: `herdr pane run` is text plus Enter in one measured call, and an
+in-process reader keeps one owner of the queue-versus-join decision. Inferring delivery status from how long the
+transcript takes to change: it reads a slow provider as a refusal. And a full-screen TUI in the room pane: the
+agents' panes are separate terminals, so the room is already a layout, not a frame buffer.
+
+**Cost.** One more pane, and `INPUT_ROWS` rows of transcript. The relay is a shell loop, so its line editing is
+the shell's (`read -e`) rather than a richer editor, and history dies with the pane. `stty -echo` is a terminal
+state the process must give back — a crash that skips the restore leaves that pane silent, which is why the
+restore is registered on exit rather than at the end of a happy path.
+
+**Amendment (#109).** The strip can die under a live room, and nothing watched it. It is now polled while the
+room runs; when the pane is gone the room turns echo back on, says so once, and reading resumes from the
+transcript's own stdin — the room that existed before the strip. Failing the boot was rejected here: a room
+mid-conversation is worth keeping, and the pre-strip path is a working one. A strip that cannot be *opened* is
+still fatal, because then there is nothing to fall back to and echo is already off.
+
+**Amendment (#112).** The strip was opened as a split that kept no focus, while the room pane kept it and echo
+was off there — so the human's keystrokes landed in the one pane that prints nothing. The strip is now the only
+split that takes focus, and `test/herdr-pane-layout.test.ts` asserts both halves: the strip omits `--no-focus` and
+an agent pane still passes it.
+
+
+## D54 — A provider that cut the stream is asked once more, and a dead turn is ended by an opt-in bound
+
+**Context.** A live room lost turns to its providers, not to its work: three seats reported a transport
+failure in one session, and each of those turns was recorded as empty. An empty turn is the room's
+strongest statement — the chain cannot be signed off on a turn with no report in it — and it was being
+made about a turn that never got to speak. The stall shape had no rule at all: a turn that sent nothing
+printed liveness notices while the human decided whether the room was broken, up to the room's
+`turn_timeout_ms`, which a room like `repo-dev` sets to the runtime of its own test gate.
+
+**Decision.** Two rules, both at the turn seam.
+
+- A settle that carries `errorMessage` is retried once, with the same message to the same agent, and the
+  retry's result is what routes. A second failure is not asked a third time: it is recorded as an empty
+  turn, exactly as before.
+- A room may set `stall_timeout_ms`. A turn that sends no event for that long is ended with one notice and
+  reads as a turn with no report. The bound is on silence, not on wall clock, and an open tool call keeps it
+  away: a long command is work, and ending it would be the bound firing on a healthy turn. Absent means the
+  room waits, which is every room that predates the key (D51). A turn the room ended for a stall is not
+  retried.
+
+**Rejected:** a retry policy (attempts, backoff, per-provider tables). One retry answers the only thing the
+evidence supports — a provider hiccup is not a fact about the work — and a knob nobody can tune without live
+data is a knob that gets set once and never revisited. Retrying a stalled turn: the bound already ended that
+wait, and asking again doubles it. Deriving the bound from `turn_timeout_ms`: that key means how long a turn
+may take, and the rooms that need a bound have set it to their slowest legitimate turn, so a fraction of it
+would be a number nobody chose.
+
+**Cost.** A provider that fails deterministically costs one extra call per turn, and the harness still prints
+its own `turn ended on a provider error` line for the attempt it spoiled — the room's retry cannot unsay a
+record the harness already wrote, and the transcript therefore shows one error line followed by a successful
+report. The bound's value is a judgement bounded by the open-tool rule: an agent that thinks for a long time
+with no tool and no text is indistinguishable from a dead stream.
+
+The retry is not opt-in, which is where it departs from D51's letter. A room cannot opt out of a provider
+cutting a stream, and the alternative on offer was to keep charging the human a typed line for a transport
+event; the bound is opt-in because it does change what a room waits for, and no room's config could express the
+retry as a choice it makes.
+
+## D55 — A room that loses its own directory says so once and stops dispatching
+
+**Context.** A live room's worktree was removed by the human's own instruction, from inside the room. Every
+later bash call from every agent answered `Working directory does not exist`, every context push failed the
+same way, and the room kept dispatching: the turns after that point could not run a command, could not report,
+and cost hops until the cap. A missing-directory failure is not a statement about the agent's work.
+
+**Decision.** The coordinator reads a harness tool failure as a room-level fault when two things are true: the
+failure carries the harness's `Working directory does not exist`, and the directory the room is running in is
+gone. Then one notice naming the directory, the room's status becomes `halted`, and the turn loop stops
+building waves. A human line typed while the directory is missing is answered with that same line and nothing
+dispatched; once the directory is back the next line runs with no restart.
+
+**Rejected:** a periodic check of the room's own directory. It fires in rooms whose work is fine — an agent
+running commands against a path of its own, a human cleaning up a sibling tree — and it is a timer whose period
+is a number nobody chose. The pair is the signal: the harness said this directory is missing, and it is the one
+the room is in. Also rejected: killing the turn in flight when the fault is noticed. There is no abort on that
+path, and the turn's own words are worth more than the seconds saved.
+
+**Cost.** The detection is on the payload of a tool failure, so a harness that reports the condition in a
+different wording does not trigger it, and a directory that exists but is the wrong tree — a sibling worktree,
+a stale checkout — is invisible to the room and remains the human's first line to catch. Both are the shape of
+the bug: the room cannot tell what it cannot run.

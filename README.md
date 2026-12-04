@@ -7,7 +7,7 @@ Config-driven multi-agent chat room for [`pi`](https://github.com/earendil-works
 
 ## Status
 
-v1.1 is implemented. The specification is in [`docs/SPEC.md`](docs/SPEC.md) and the decisions behind it in [`docs/decisions.md`](docs/decisions.md). What the app does today — each capability with the run or test behind it, and an explicit list of what is *not* proven — is in [`docs/STATUS.md`](docs/STATUS.md). For what is built, read that file rather than this one.
+v1.3 is implemented. The specification is in [`docs/SPEC.md`](docs/SPEC.md) and the decisions behind it in [`docs/decisions.md`](docs/decisions.md). What the app does today — each capability with the run or test behind it, and an explicit list of what is *not* proven — is in [`docs/STATUS.md`](docs/STATUS.md). For what is built, read that file rather than this one.
 
 **A room's agents write real files into the directory you launch it from.** Run supervised rooms in a worktree or a branch you are willing to throw away, or their output lands in your working tree and their tests in your test run. The coordinator checks at boot ([SPEC §10](docs/SPEC.md#10-error-handling--process-lifecycle)): `launch_guard` is `warn` by default, and `refuse` stops the room before any agent starts.
 

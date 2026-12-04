@@ -2,6 +2,7 @@ import { test, expect, describe } from "bun:test";
 import {
   chooseLayout,
   sliceRatios,
+  INPUT_ROWS,
   MIN_CHAT_COLS,
   MIN_CHAT_ROWS,
   MIN_PANE_COLS,
@@ -64,6 +65,17 @@ describe("chooseLayout", () => {
     expect(plan.panes[0]!.width).toBeGreaterThanOrEqual(MIN_PANE_COLS);
   });
 
+  test("the strip is the bottom of the chat region in the beside layout too (#108)", () => {
+    // The carve splits the room pane downwards whatever side the agents are on, so a side strip would be a
+    // shape the plan promised and the code never made.
+    const plan = chooseLayout({ width: 220, height: 40, count: 2, inputRows: INPUT_ROWS })!;
+    expect(plan.orientation).toBe("beside");
+    expect(plan.input).not.toBeNull();
+    expect(plan.input!.height).toBe(INPUT_ROWS);
+    expect(plan.input!.width).toBe(plan.chat.width);
+    expect(plan.input!.y + plan.input!.height).toBe(plan.chat.y + plan.chat.height);
+  });
+
   test("a short wide tab puts the agents beside the chat, because a top chat would be a letterbox", () => {
     // 30 rows cannot give the chat 24 rows and leave usable panes below it, so the chat
     // moves to the left and keeps its full height
@@ -99,5 +111,23 @@ describe("chooseLayout", () => {
       expect(plan.chat.height).toBeGreaterThanOrEqual(MIN_CHAT_ROWS);
       expect(plan.panes).toHaveLength(count);
     }
+  });
+
+  test("an input strip sits at the bottom of the chat region and costs it rows (#108)", () => {
+    const wide = chooseLayout({ width: 181, height: 57, count: 3, inputRows: INPUT_ROWS });
+    expect(wide).not.toBeNull();
+    const plan = wide!;
+    expect(plan.input).not.toBeNull();
+    // Bottom edge of the chat region, same width, exactly the rows asked for.
+    expect(plan.input!.height).toBe(INPUT_ROWS);
+    expect(plan.input!.y + plan.input!.height).toBe(plan.chat.y + plan.chat.height);
+    expect(plan.input!.width).toBe(plan.chat.width);
+    // The transcript keeps its floor with the strip taken out of it.
+    expect(plan.chat.height - plan.input!.height).toBeGreaterThanOrEqual(MIN_CHAT_ROWS);
+  });
+
+  test("a tab too short for the strip and a readable transcript has no strip rather than a squeezed one", () => {
+    // No answer at all is the honest reply: the caller then says the tab is too small.
+    expect(chooseLayout({ width: 181, height: 40, count: 3, inputRows: INPUT_ROWS, minChatRows: 40 })).toBeNull();
   });
 });

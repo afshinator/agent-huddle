@@ -1,0 +1,111 @@
+{
+  "source": "rooms/templates/repo-dev/template.yaml",
+  "room": {
+    "name": "repo-dev",
+    "room_dir": "rooms/repo-dev",
+    "max_hops": 12,
+    "turn_timeout_ms": 900000,
+    "launch_guard": "warn",
+    "ack_scope": "off",
+    "dispatch_scope": "anyone",
+    "interject": true,
+    "unattended_turns": 6,
+    "stall_timeout_ms": 180000,
+    "agents": [
+      {
+        "id": "dev1",
+        "handle": "@dev1",
+        "role": "Make the change the ticket asks for, with the test that would fail without it. Run what you name, and cite the command rather than the figure it printed.",
+        "system_prompt_file": "rooms/templates/repo-dev/prompts/dev1.md",
+        "provider": "deepseek",
+        "model": "deepseek-flash",
+        "thinking": "high",
+        "tools": [
+          "read",
+          "grep",
+          "bash",
+          "write",
+          "edit"
+        ]
+      },
+      {
+        "id": "dev2",
+        "handle": "@dev2",
+        "role": "Work the same ticket from the other side, and decide the shape of the change against the ponytail rules before writing it. Say which rule decided the shape and what you skipped.",
+        "system_prompt_file": "rooms/templates/repo-dev/prompts/dev2.md",
+        "provider": "commandcode",
+        "model": "deepseek/deepseek-v4-pro",
+        "thinking": "high",
+        "tools": [
+          "read",
+          "grep",
+          "bash",
+          "write",
+          "edit"
+        ]
+      },
+      {
+        "id": "reviewer",
+        "handle": "@reviewer",
+        "role": "Assume the two devs are confident and wrong. Run every command they cite, read the diff rather than the summary, and name the defect or say the change holds. Never edits a file.",
+        "system_prompt_file": "rooms/templates/repo-dev/prompts/reviewer.md",
+        "provider": "commandcode",
+        "model": "gpt-5.6-luna",
+        "thinking": "high",
+        "tools": [
+          "read",
+          "grep",
+          "bash"
+        ]
+      }
+    ]
+  },
+  "agents": [
+    {
+      "id": "dev1",
+      "handle": "@dev1",
+      "role": "Make the change the ticket asks for, with the test that would fail without it. Run what you name, and cite the command rather than the figure it printed.",
+      "system_prompt_file": "rooms/templates/repo-dev/prompts/dev1.md",
+      "provider": "deepseek",
+      "model": "deepseek-flash",
+      "thinking": "high",
+      "tools": [
+        "read",
+        "grep",
+        "bash",
+        "write",
+        "edit"
+      ]
+    },
+    {
+      "id": "dev2",
+      "handle": "@dev2",
+      "role": "Work the same ticket from the other side, and decide the shape of the change against the ponytail rules before writing it. Say which rule decided the shape and what you skipped.",
+      "system_prompt_file": "rooms/templates/repo-dev/prompts/dev2.md",
+      "provider": "commandcode",
+      "model": "deepseek/deepseek-v4-pro",
+      "thinking": "high",
+      "tools": [
+        "read",
+        "grep",
+        "bash",
+        "write",
+        "edit"
+      ]
+    },
+    {
+      "id": "reviewer",
+      "handle": "@reviewer",
+      "role": "Assume the two devs are confident and wrong. Run every command they cite, read the diff rather than the summary, and name the defect or say the change holds. Never edits a file.",
+      "system_prompt_file": "rooms/templates/repo-dev/prompts/reviewer.md",
+      "provider": "commandcode",
+      "model": "gpt-5.6-luna",
+      "thinking": "high",
+      "tools": [
+        "read",
+        "grep",
+        "bash"
+      ]
+    }
+  ]
+}

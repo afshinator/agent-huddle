@@ -1,4 +1,5 @@
 import { appendFile, mkdir, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { DEFAULT_LAUNCH_GUARD } from "./config";
 import type { AgentSpec, LoadedConfig } from "./config";
@@ -9,7 +10,7 @@ import { startRoom } from "./startup";
 import type { PiAgentClient, SessionStats } from "./seams/pi-agent-client";
 import { AgentStream } from "./agent-stream";
 import { PaneInbox } from "./pane-inbox";
-import { paneScript } from "./pane-command";
+import { inputScript, paneScript } from "./pane-command";
 import type { HerdrPaneManager } from "./seams/herdr-pane-manager";
 import type { Telemetry } from "./telemetry";
 import { errorMessage } from "./errors";
@@ -17,8 +18,7 @@ import type { Debug } from "./debug";
 import { guardMessage, guardWarning, inspectLaunchDir, LaunchGuardError } from "./launch-guard";
 import type { RoomMessage } from "./messages";
 import type { ChainState, RoomState, RoomStatus } from "./state";
-import { ChatStream, roomLine } from "./chat-stream";
-import { colorOf, markMentions, markOf, plainName } from "./colors";
+import { ChatStream, roomLine } from "./chat-stream";import { colorOf, markMentions, markOf, plainName } from "./colors";
 import { stampNow } from "./stamp";
 import { TurnTrace } from "./turn-trace";
 
@@ -89,6 +89,10 @@ export interface CoordinatorDeps {
   inboxRead?: (path: string) => Promise<string>;
   /** Lifecycle trace; `AH_DEBUG=1` in the CLI wires it (#55). Silent by default. */
   debug?: Debug;
+  /** Puts the terminal back the way it was. Called when the input strip dies under the room (#109). */
+  restoreEcho?: () => void;
+  /** How often the room checks that the strip still exists. Tests drive it down; the room does not care. */
+  inputWatchMs?: number;
 }
 
 /**
@@ -106,6 +110,8 @@ export class Coordinator {
   private readonly loop: TurnLoop;
   private readonly panes: HerdrPaneManager | null;
   private readonly cwd: string;
+  /** The directory the room lost, once it has lost one: it is named once and dispatch stays off (#117). */
+  private cwdFault: string | null = null;
   private readonly stdout: { write(s: string): void };
   private readonly roomLogPath?: string;
   /** Agent prose as it arrives, so the room reads like a chat rather than minutes (#63). */
@@ -134,6 +140,14 @@ export class Coordinator {
   private bootRun: Promise<unknown> = Promise.resolve();
   /** Chains and boot runs currently running, for a test that ends before its room does. */
   private inFlight = 0;
+  /** The pane the human types in, when the room opened one (#108). Null means type in the transcript. */
+  private inputPaneId: string | null = null;
+  /** Where the coordinator records what happened to a typed line, for the input pane to tail. */
+  private inputStatusPath: string | null = null;
+  /** Watches the strip while the room runs: a pane that dies silently takes the human's only input (#109). */
+  private inputWatch: ReturnType<typeof setInterval> | null = null;
+  private readonly restoreEcho: (() => void) | null = null;
+  private readonly inputWatchMs: number;
   private readonly debug: Debug;
 
   constructor(deps: CoordinatorDeps) {
@@ -144,6 +158,8 @@ export class Coordinator {
     this.panes = deps.panes ?? null;
     this.cwd = deps.cwd ?? process.cwd();
     this.stdout = deps.stdout ?? process.stdout;
+    this.restoreEcho = deps.restoreEcho ?? null;
+    this.inputWatchMs = deps.inputWatchMs ?? 2000;
     this.roomLogPath = deps.roomLogPath;
     this.color = deps.color;
     this.chat = new ChatStream(
@@ -178,6 +194,7 @@ export class Coordinator {
       telemetry: deps.telemetry,
       trace: this.trace,
       turnTimeoutMs: deps.config.config.turn_timeout_ms,
+      ...(deps.config.config.stall_timeout_ms !== undefined ? { stallMs: deps.config.config.stall_timeout_ms } : {}),
       onChainState: (chain) => this.updateChainState(chain),
       // A turn's timing starts at its dispatch, not at boot (#76).
       onDispatch: (agentId) => {
@@ -296,6 +313,9 @@ export class Coordinator {
                 event.result ?? "the harness gave no reason",
                 `tool_failed:${agent.id}:${event.toolCallId ?? event.name}`,
               );
+              // #117: the same failure, read as a room-level one when the directory it names is the
+              // directory the room is running in.
+              void this.noteMissingCwd(event.result ?? "");
             }
             return;
           }
@@ -372,9 +392,10 @@ export class Coordinator {
       await this.persistState();
     }
 
+    await this.openInputPane();
     this.printLayout();
     const result = await startRoom(this.config, this.loop);
-    if (result !== null) await this.printSpend();
+    // No block here: the report is the end of the session's, printed once by `shutdown` (#106).
     // The status is already the one the chain's last notify set (updateChainState), including halted.
     this.inbox.start();
     await this.persistState();
@@ -392,14 +413,31 @@ export class Coordinator {
       const who = targets !== undefined && targets.length > 0 ? ` for ${(targets as string[]).map((id) => this.config.agentById.get(id)?.handle ?? id).join(", ")}` : "";
       const head = text.replace(/\s+/g, " ").slice(0, 60);
       this.stdout.write(roomLine("room", stampNow(), `· queued behind ${waiting} run${waiting === 1 ? "" : "s"}${who}: ${head}${text.length > 60 ? "…" : ""}\n`, (h) => this.colourFor(h)));
+      // The same fact, in the strip the human typed into: their line was received and is waiting (#108).
+      this.noteInput(`queued behind ${waiting} run${waiting === 1 ? "" : "s"}`);
     }
     const run = this.submitQueue.then(async () => {
+      // #117: a room that lost its directory holds every line until it is back. The same notice again, once
+      // per line rather than once per turn, and nothing dispatched in between.
+      if (this.cwdFault !== null) {
+        if (existsSync(this.cwdFault)) {
+          this.cwdFault = null;
+          this.loop.resumeDispatching();
+        } else {
+          await this.appendRoomFault(
+            `the room's working directory is gone: ${this.cwdFault} — still gone, so dispatch stays stopped. ` +
+              `Run this line again once the directory is back.`,
+          );
+          return { chainId: "", status: "halted" as const, hopCount: 0 };
+        }
+      }
       this.roomStatus = "active"; // the submit's own turn starts now, before any chain event lands (not a mapping)
       for (const agent of Object.values(this.roomState?.agents ?? {})) agent.status = "busy";
       await this.persistState();
 
       const result = await this.loop.submit(text, "user", targets);
-      await this.printSpend();
+      if (result.ceiling !== undefined) await this.printRoundClose(result.ceiling);
+      // Nothing printed here: the spend block is the session's, not the chain's (#106).
       // No status write here: the chain's last notify already set it from the same outcome.
       for (const agent of Object.values(this.roomState?.agents ?? {})) {
         if (agent.status === "busy") agent.status = "idle";
@@ -415,6 +453,65 @@ export class Coordinator {
   }
 
   /**
+   * Whether this room closes on the human's `DONE` (#99, D48).
+   *
+   * A room that states a lead does not: there `DONE` is the lead agent's sign-off, it ends a chain and
+   * the room stays open for the next instruction. Only a room the human directs has an end to declare.
+   */
+  closesOnDone(): boolean {
+    return this.config.config.lead === undefined;
+  }
+
+  /**
+   * Whether this line is the human's `DONE` command (#99).
+   *
+   * Case-insensitive and trimmed, because the room closes only this way and a `Done` that silently
+   * does nothing reads as the room ignoring the human. It mirrors the agent's rule (`hasDoneSignal`
+   * matches a line that is exactly `DONE`) and differs from it in one way: the human typing into a
+   * terminal does not capitalise.
+   */
+  isDoneCommand(text: string): boolean {
+    return this.closesOnDone() && text.trim().toUpperCase() === "DONE";
+  }
+
+  /**
+   * The human's `DONE`: print what the run cost, then let the caller stop the room.
+   *
+   * The close is queued behind the wave in flight rather than interrupting it — `submit` serialises
+   * through `submitQueue` and the CLI awaits each line, so a `DONE` typed mid-turn arrives here only
+   * after that turn's reply is in the transcript. Stopping is `shutdown`'s job, not this method's, so a
+   * close flushes telemetry and writes the terminal state on the path Ctrl-C already uses.
+   */
+  async closeRoom(closingLine?: string): Promise<void> {
+    if (!this.closesOnDone()) return;
+    // Behind whatever is running, so a `DONE` typed mid-turn lets that turn's reply land first (#99).
+    await this.submitQueue;
+    await this.bootRun;
+    // The line that closed the room belongs in the transcript: a record that cannot show what ended it is
+    // no evidence for the rule that says a typed `DONE` does (#102). It prints nothing of its own — the
+    // last turn's spend block is the run's last word, and a second identical block read as a duplicate.
+    if (closingLine !== undefined) await this.loop.recordClosingLine(closingLine);
+  }
+
+  /** Whether a typed line may join the wave already running, instead of queueing behind the chain. */
+  interjectsIntoRunningChain(): boolean {
+    return this.loop.interjecting() && this.inFlight > 0;
+  }
+
+  /**
+   * A line typed while the room works (#100): hand it to the chain in flight.
+   *
+   * Separate from `submit` because an interjection starts no chain and can fail to reach the turn it was
+   * meant for; a caller that gets `false` back has nothing running and should submit normally.
+   */
+  async interject(text: string, targets?: readonly string[]): Promise<boolean> {
+    const joined = await this.loop.interject(text, targets);
+    // The strip says what happened to the line: joined the wave, or nothing was running to join (#108).
+    this.noteInput(joined ? "joined the running wave" : "nothing running; sending as a new line");
+    return joined;
+  }
+
+  /**
    * Whether a chain or the boot run is still running. A test that returns with work in
    * flight leaves writes for whatever runs next — the room dir is gone by then (#53).
    */
@@ -425,6 +522,24 @@ export class Coordinator {
   async shutdown(): Promise<void> {
     this.debug("room stop start");
     this.stopping = true;
+    // The session's cost, once, and taken here on purpose: the figures come from the agents' own RPC, which
+    // is alive now and gone once they are stopped, so reading after the children go would read nothing at all
+    // (#106). A turn still in flight is the cost of this ordering, and the room says so rather than pretending
+    // the total is final.
+    const midTurn = this.inFlight > 0;
+    if (!this.spendPrinted) await this.printSpend();
+    if (midTurn && this.spendPrinted) this.printLine("· stopped with a turn in flight - its last usage may be missing");
+    // The input strip is the room's own pane: it goes with the room, before the agents' panes do, so a
+    // prompt is never left accepting lines nothing reads (#108).
+    if (this.inputPaneId !== null && this.panes) {
+      this.stopInputWatch();
+      try {
+        await this.panes.close(this.inputPaneId);
+      } catch (error: unknown) {
+        this.telemetry.log("warn", "input pane close failed", { error: errorMessage(error) });
+      }
+      this.inputPaneId = null;
+    }
     this.inbox.stop();
     // Start every stop in one tick, then wait: Ctrl-C sends SIGINT to the children in
     // this process group as well, and the coordinator's handler runs first (measured:
@@ -563,8 +678,7 @@ export class Coordinator {
   }
 
   /** The room's own note, so the lead reads the failure in the transcript it already watches. */
-  private async noteHarnessFailure(agentId: string, text: string): Promise<void> {
-    const chain = this.roomState?.chain;
+  private async noteHarnessFailure(agentId: string, text: string): Promise<void> {    const chain = this.roomState?.chain;
     if (chain?.status !== "active" && chain?.status !== "wrap_up") return;
     await this.store.appendMessage({
       id: crypto.randomUUID(),
@@ -577,6 +691,44 @@ export class Coordinator {
       chainId: chain.chainId,
       hop: chain.hopCount,
     });
+  }
+
+  /**
+   * #117: an agent's tool call that cannot find the room's own directory is not an agent mistake.
+   *
+   * In that state the room cannot dispatch, cannot push context and cannot report; every later turn is
+   * spent printing the same failure, and the human has to notice. The check is the pair — the message the
+   * harness reported and the directory the room is running in — so an agent quoting that message about some
+   * other path, or an ordinary tool failure in a vanished tree, changes nothing. One notice, once.
+   */
+  private async noteMissingCwd(reason: string): Promise<void> {
+    if (this.cwdFault !== null) return;
+    if (!/Working directory does not exist/i.test(reason)) return;
+    if (existsSync(this.cwd)) return;
+    this.cwdFault = this.cwd;
+    this.loop.stopDispatching();
+    await this.appendRoomFault(
+      `the room's working directory is gone: ${this.cwd} — the room cannot run a command, push context or ` +
+        `report until it is back. Dispatch stopped; the next line asks again.`,
+    );
+  }
+
+  /** The room's own line in `messages.jsonl` for a fault no chain owns (#117). */
+  private async appendRoomFault(text: string): Promise<void> {
+    const chain = this.roomState?.chain;
+    await this.store.appendMessage({
+      id: crypto.randomUUID(),
+      ts: this.now(),
+      kind: "notice",
+      from: "room",
+      handle: "room",
+      text,
+      mentions: [],
+      chainId: chain?.chainId ?? "",
+      hop: chain?.hopCount ?? 0,
+    });
+    this.roomStatus = "halted"; // the room raised this fault itself, so no chain outcome exists (not a mapping)
+    await this.persistState();
   }
 
   private async handleAgentError(agentId: string, error: Error): Promise<void> {
@@ -721,6 +873,25 @@ export class Coordinator {
     );
   }
 
+  /**
+   * One line naming who spoke last and how many turns ran, so a debate that stopped early is a fact
+   * rather than an inference (#101, D50).
+   */
+  private async printRoundClose(ceiling: { turns: number; lastSpeakerId: string | null }): Promise<void> {
+    const who =
+      ceiling.lastSpeakerId === null
+        ? "nobody"
+        : this.config.agentById.get(ceiling.lastSpeakerId)?.handle ?? ceiling.lastSpeakerId;
+    // Same shape as every other room line, clock included: printed bare it was the only line in the pane
+    // without a time, and in a transcript of two agents arguing the time is how order is read (#102).
+    this.stdout.write(
+      roomLine("room", stampNow(), `· round closed after ${ceiling.turns} turns · last word ${who}\n`, (h) => this.colourFor(h)),
+    );
+  }
+
+  /** Cumulative tokens at the previous block: what the next one reports as added (#102). */
+  private spendPrinted = false;
+
   private async printSpend(): Promise<void> {
     const rows: Array<{ agentId: string; handle: string; tokens: number; cost: number | null; toolCalls: number }> = [];
     for (const agent of this.config.allAgents) {
@@ -742,11 +913,13 @@ export class Coordinator {
     }
     if (rows.length === 0) return;
 
-    const tokens = rows.reduce((n, r) => n + r.tokens, 0);
-    const costs = rows.map((r) => r.cost);
+    const tokens = rows.reduce((n, r) => n + r.tokens, 0);    const costs = rows.map((r) => r.cost);
     const known = costs.filter((c): c is number => c !== null);
     const sum = known.reduce((a, b) => a + b, 0);
     const total = known.length === 0 ? "unknown" : `$${sum < 0.01 ? sum.toFixed(4) : sum.toFixed(2)}`;
+    // One block, at the end of the session: the rows are running totals, so a block per chain printed the same
+    // figures again and again in the middle of a conversation (#106).
+    this.spendPrinted = true;
     this.printLine("── spend ──");
     for (const r of rows) {
       // A run under a cent is not free: $0.0036 printed as $0.00 reads as "no cost" (#76).
@@ -777,6 +950,92 @@ export class Coordinator {
   }
 
   /** What the tab gave, measured: a shape nobody can read is then visible, not guessed (#59). */
+  /**
+   * The strip the human types in (#108), when the room has panes and the human's terminal is where the
+   * coordinator runs. The room pane keeps the transcript; typing moves to this pane, which forwards each
+   * line to the room pane's stdin through herdr.
+   *
+   * Failure here is fatal rather than a fallback: the room pane's echo is off before this runs, so a room
+   * that cannot open the strip has no visible place to type (#108).
+   */
+  private async openInputPane(): Promise<void> {
+    if (!this.panes?.openInputPane) return;
+    const roomPane = process.env.HERDR_PANE_ID;
+    if (roomPane === undefined || roomPane === "") return;
+    const statusPath = join(this.config.config.room_dir, "input-status");
+    const scriptPath = join(this.config.config.room_dir, "input.sh");
+    try {
+      await writeFile(statusPath, "", "utf8");
+      await writeFile(scriptPath, inputScript({ roomPane, status: statusPath }), "utf8");
+      // `bash`, not `sh`: `read -e` is what gives the strip line editing (arrow keys, history).
+      this.inputPaneId = await this.panes.openInputPane({
+        id: "input",
+        title: "› input",
+        command: ["bash", scriptPath],
+      });
+      this.inputStatusPath = statusPath;
+      this.watchInputPane();
+    } catch (error: unknown) {
+      // Fatal, not a fallback: the room pane's echo is already off by the time this runs, so "type in this
+      // pane" would be a silent input surface — the one failure the strip exists to prevent (#108). Failing
+      // boot is loud and reversible: the exit hook puts echo back on the way out.
+      this.telemetry.log("error", "input pane unavailable", { error: errorMessage(error) });
+      throw new Error(`input pane unavailable: ${errorMessage(error)} - the room cannot take input without it`);
+    }
+  }
+
+  /**
+   * Watch the strip while the room runs (#109).
+   *
+   * The room pane's echo is off, so a strip that disappears takes the human's only input surface and leaves
+   * no trace. The fallback is the room that existed before the strip: echo back on, one line saying where to
+   * type, and the transcript's own stdin resumes being the channel — which keeps a working conversation
+   * working instead of killing it because a pane died.
+   */
+  private watchInputPane(): void {
+    if (this.inputPaneId === null || !this.panes?.hasPane) return;
+    const paneId = this.inputPaneId;
+    this.inputWatch = setInterval(() => {
+      void this.panes?.hasPane?.(paneId).then(
+        (alive) => {
+          if (!alive) this.inputPaneGone();
+        },
+        () => {
+          // A manager that cannot answer is not evidence the pane died; asking again is free.
+        },
+      );
+    }, this.inputWatchMs);
+    // A poll must not hold the process open on its own: shutdown clears it, and an exit should not wait.
+    this.inputWatch.unref?.();
+  }
+
+  private inputPaneGone(): void {
+    this.stopInputWatch();
+    this.inputPaneId = null;
+    this.inputStatusPath = null;
+    this.restoreEcho?.();
+    this.printLine("input: the strip is gone - echo restored, type in this pane");
+    this.telemetry.log("warn", "input pane vanished");
+  }
+
+  private stopInputWatch(): void {
+    if (this.inputWatch !== null) clearInterval(this.inputWatch);
+    this.inputWatch = null;
+  }
+
+  /**
+   * What happened to a line the human typed, in the input strip (#108).
+   *
+   * State, never timing: the coordinator already knows whether a line queued behind a run, joined the wave
+   * or was refused, so the strip reads that from a fact rather than guessing from a pause.
+   */
+  private noteInput(text: string): void {
+    if (this.inputStatusPath === null) return;
+    void appendFile(this.inputStatusPath, `${text}\n`, "utf8").catch((error: unknown) => {
+      this.telemetry.log("warn", "input status write failed", { error: errorMessage(error) });
+    });
+  }
+
   private printLayout(): void {
     if (!this.panes) return;
     const report = this.panes.layoutReport?.() ?? null;
@@ -818,7 +1077,9 @@ export class Coordinator {
       return;
     }
     // The time the line was said: with three agents talking, order has to be readable, not inferred (T17).
-    this.stdout.write(roomLine(msg.handle, stampNow(), this.style(msg.text), (h) => this.colourFor(h)));
+    // The newline is part of the line: without it this one glued itself to whatever the room said next, so a
+    // human's own message read as a run-on with the notice that answered it (#102).
+    this.stdout.write(roomLine(msg.handle, stampNow(), `${this.style(msg.text)}\n`, (h) => this.colourFor(h)));
   }
 
   /** The room's brief: a framed block, so it reads as background rather than a command. */

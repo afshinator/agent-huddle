@@ -1,0 +1,192 @@
+name: ticket-resolver1-claims
+room_dir: /run/009-ticket-84
+task: >
+  Resolve ticket #84 in this repo: "Room status is derived in six places from a
+  vocabulary that does not map onto it".
+
+
+  The ticket body follows verbatim. It is the spec: its acceptance criteria say
+  what done means,
+
+  and its dependencies, constraints and out-of-scope sections bind this run.
+
+
+  Run `gh issue view 84` if you want it fresh, but do not work from a summary.
+
+
+  ## Problem
+
+
+  `roomStatus` is a coordinator field written from six unrelated places, and the
+  two vocabularies it
+
+  translates between are not in bijection: the room has `idle | active |
+  halted`, a chain has
+
+  `completed | halted | cancelled`. Three chain outcomes collapse onto two room
+  states, and each of the six
+
+  write sites decides that mapping for itself.
+
+
+  Measured today:
+
+
+  ```
+
+  $ rg -o 'roomStatus =' src/coordinator.ts | wc -l
+
+  6
+
+  $ rg -n 'roomStatus =' src/coordinator.ts
+
+  287:    this.roomStatus = result?.status === "halted" ? "ha…
+
+  306:      this.roomStatus = "active";
+
+  312:      this.roomStatus = result.status === "halted" ? "ha…
+
+  372:    if (this.roomStatus !== "halted") this.roomStatus = …
+
+  412:    this.roomStatus = chain ? (chain.status === "halted" …
+
+  480:      this.roomStatus = "halted";
+
+  $ rg -n 'RoomStatus|ChainOutcome' src/state.ts src/turn-loop.ts
+
+  src/state.ts:1:export type RoomStatus = "idle" | "active" | "halted";
+
+  src/turn-loop.ts:93:export type ChainOutcome = "completed" | "halted" |
+  "cancelled";
+
+  ```
+
+
+  ## What to build
+
+
+  One function from a chain outcome (and "no chain") to a room status, used by
+  every site that writes the
+
+  field; the field itself becomes a getter over the chain it already stores, or
+  is written only from that
+
+  function. Which of the six sites is *not* a status decision — the `"active"`
+  at boot, the guard at the
+
+  failing-inbox path — is part of the work: say what each one is for.
+
+
+  ## Scope
+
+
+  In: `src/coordinator.ts` (the field and its six writers), `src/state.ts` if
+  the type changes.
+
+
+  Out: `ChainState.status`, what a chain means, the pane or telemetry output.
+
+
+  ## Definition of done
+
+
+  1. A test asserts the room status for each of the four inputs: no chain,
+  `completed`, `halted`,
+     `cancelled` — with the mapping stated once, in the function's doc line.
+  2. The field is written from that function only: `rg -o 'roomStatus ='
+  src/coordinator.ts | wc -l` drops to
+     the number of sites that survive, and the report says why each survivor is not a mapping.
+  3. No behaviour change: an existing test that reads a status after a halted
+  run still passes unchanged.
+
+  4. `bun run check` green.
+
+
+  No `after` record: the surviving write count is a quantity the fix decides, so
+  a fixed expectation would
+
+  encode today's guess rather than the goal.
+
+
+  ```claims
+
+  [
+    { "id": "r1-1-six-writers", "phase": "before", "kind": "count", "regex": "roomStatus =", "dir": "src", "expect": 6 },
+    { "id": "r1-2-room-vocabulary", "phase": "before", "kind": "line-is", "file": "src/state.ts", "line": 1, "text": "export type RoomStatus = \"idle\" | \"active\" | \"halted\";" },
+    { "id": "r1-3-chain-vocabulary", "phase": "before", "kind": "line-is", "file": "src/turn-loop.ts", "line": 93, "text": "export type ChainOutcome = \"completed\" | \"halted\" | \"cancelled\";" }
+  ]
+
+  ```
+definition_of_done: >
+  1. A test asserts the room status for each of the four inputs: no chain,
+  `completed`, `halted`,
+     `cancelled` — with the mapping stated once, in the function's doc line.
+  2. The field is written from that function only: `rg -o 'roomStatus ='
+  src/coordinator.ts | wc -l` drops to
+     the number of sites that survive, and the report says why each survivor is not a mapping.
+  3. No behaviour change: an existing test that reads a status after a halted
+  run still passes unchanged.
+
+  4. `bun run check` green.
+
+
+  No `after` record: the surviving write count is a quantity the fix decides, so
+  a fixed expectation would
+
+  encode today's guess rather than the goal.
+
+
+  ```claims
+
+  [
+    { "id": "r1-1-six-writers", "phase": "before", "kind": "count", "regex": "roomStatus =", "dir": "src", "expect": 6 },
+    { "id": "r1-2-room-vocabulary", "phase": "before", "kind": "line-is", "file": "src/state.ts", "line": 1, "text": "export type RoomStatus = \"idle\" | \"active\" | \"halted\";" },
+    { "id": "r1-3-chain-vocabulary", "phase": "before", "kind": "line-is", "file": "src/turn-loop.ts", "line": 93, "text": "export type ChainOutcome = \"completed\" | \"halted\" | \"cancelled\";" }
+  ]
+
+  ```
+max_hops: 20
+turn_timeout_ms: 1800000
+ack_scope: lead
+dispatch_scope: lead
+launch_guard: refuse
+lead:
+  id: lead
+  handle: "@lead"
+  role: "Lead: settle whether the ticket is real and doable, then gate the fix on
+    review. Never edits a file."
+  system_prompt_file: prompts/lead.md
+  provider: commandcode
+  model: deepseek/deepseek-v4-pro
+  thinking: medium
+  tools:
+    - read
+    - grep
+    - bash
+agents:
+  - id: dev1
+    handle: "@dev1"
+    role: Check the ticket's claims against the code, then implement the smallest
+      correct fix with a test.
+    system_prompt_file: prompts/dev1.md
+    provider: commandcode
+    model: deepseek/deepseek-v4.1-flash
+    thinking: high
+    tools:
+      - read
+      - grep
+      - bash
+      - write
+      - edit
+  - id: reviewer
+    handle: "@reviewer"
+    role: Check the ticket independently, then review the diff and run the check
+      yourself. Never edits a file.
+    system_prompt_file: prompts/reviewer.md
+    provider: commandcode
+    model: gpt-5.6-luna
+    thinking: high
+    tools:
+      - read
+      - grep
+      - bash

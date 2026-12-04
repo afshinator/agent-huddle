@@ -1,0 +1,74 @@
+{
+  "source": "rooms/templates/ticket-prep/template.yaml",
+  "room": {
+    "name": "ticket-prep",
+    "room_dir": "rooms/ticket-prep",
+    "max_hops": 6,
+    "turn_timeout_ms": 600000,
+    "launch_guard": "refuse",
+    "ack_scope": "lead",
+    "dispatch_scope": "lead",
+    "lead": {
+      "id": "lead",
+      "handle": "@lead",
+      "role": "Lead: read the ticket, decide what may be repaired, refuse when the ask itself is broken. Never edits a file.",
+      "system_prompt_file": "rooms/templates/ticket-prep/prompts/lead.md",
+      "provider": "commandcode",
+      "model": "deepseek/deepseek-v4-pro",
+      "thinking": "medium",
+      "tools": [
+        "read",
+        "grep",
+        "bash"
+      ]
+    },
+    "agents": [
+      {
+        "id": "prep",
+        "handle": "@prep",
+        "role": "Repair the ticket's claims block; cut a reason that is false. Never rewrites the ask, never moves a label, never edits code.",
+        "system_prompt_file": "rooms/templates/ticket-prep/prompts/prep.md",
+        "provider": "commandcode",
+        "model": "deepseek/deepseek-v4.1-flash",
+        "thinking": "high",
+        "tools": [
+          "read",
+          "grep",
+          "bash",
+          "write"
+        ]
+      }
+    ]
+  },
+  "agents": [
+    {
+      "id": "lead",
+      "handle": "@lead",
+      "role": "Lead: read the ticket, decide what may be repaired, refuse when the ask itself is broken. Never edits a file.",
+      "system_prompt_file": "rooms/templates/ticket-prep/prompts/lead.md",
+      "provider": "commandcode",
+      "model": "deepseek/deepseek-v4-pro",
+      "thinking": "medium",
+      "tools": [
+        "read",
+        "grep",
+        "bash"
+      ]
+    },
+    {
+      "id": "prep",
+      "handle": "@prep",
+      "role": "Repair the ticket's claims block; cut a reason that is false. Never rewrites the ask, never moves a label, never edits code.",
+      "system_prompt_file": "rooms/templates/ticket-prep/prompts/prep.md",
+      "provider": "commandcode",
+      "model": "deepseek/deepseek-v4.1-flash",
+      "thinking": "high",
+      "tools": [
+        "read",
+        "grep",
+        "bash",
+        "write"
+      ]
+    }
+  ]
+}

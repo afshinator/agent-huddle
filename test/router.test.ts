@@ -92,7 +92,7 @@ describe("extractMentions", () => {
     expect(extractMentions("@dev1, please check.", cfg)).toEqual(["dev1"]);
   });
 
-  describe("an @-token inside code", () => {
+  describe("an @-token inside code or a quoted string", () => {
     test("a fenced CSS block is not a mention (#64)", () => {
       expect(resolveMentions("```css\n@page { margin: 0 }\n```", cfg).unknownHandles).toEqual([]);
     });
@@ -117,6 +117,25 @@ describe("extractMentions", () => {
     test("an unbalanced backtick does not swallow the rest of the line (#64)", () => {
       expect(resolveMentions("a lone ` tick and @nobody", cfg).unknownHandles).toEqual(["@nobody"]);
     });
+
+    // #120: the live shape was a reply quoting the room's own notice text — `the code already says
+    // "chain ended before @x had a turn"` — and the room reported `@x` as an address nobody carries.
+    test("a handle inside a quoted string is not an address (#120)", () => {
+      expect(resolveMentions('the code says "chain ended before @x had a turn" verbatim', cfg).unknownHandles).toEqual([]);
+      expect(resolveMentions('it printed "unknown agent mention(s): @nobody" back at us', cfg).unknownHandles).toEqual([]);
+    });
+
+    test("a quoted handle the room can route to still dispatches (#120)", () => {
+      expect(resolveMentions('I told it "@dev1 take this"', cfg).targets).toEqual(["dev1"]);
+    });
+
+    test("an unclosed quote does not swallow the rest of the line (#120)", () => {
+      expect(resolveMentions('he wrote "half a sentence and @nobody', cfg).unknownHandles).toEqual(["@nobody"]);
+    });
+
+    test("an apostrophe is not a quote (#120)", () => {
+      expect(resolveMentions("the line's own text names @nobody", cfg).unknownHandles).toEqual(["@nobody"]);
+    });
   });
 
   describe("a reply that carries no report (#94)", () => {
@@ -136,6 +155,36 @@ describe("extractMentions", () => {
     test("an email or a scoped package is not a mention to strip", () => {
       expect(isMentionOnly("dev1@example.com")).toBe(false);
       expect(isMentionOnly("@testing-library/react")).toBe(false);
+    });
+  });
+
+  describe("a room with no lead (#98)", () => {
+    const leadless = (): LoadedConfig => {
+      const dev1 = { id: "dev1", handle: "@dev1", role: "dev" };
+      return {
+        config: {
+          name: "r",
+          room_dir: "/r",
+          max_hops: 12,
+          turn_timeout_ms: 300_000,
+          ack_scope: "lead",
+          dispatch_scope: "anyone",
+          agents: [dev1],
+        },
+        sourcePath: "/r/room.yaml",
+        allAgents: [dev1],
+        agentById: new Map([[dev1.id, dev1]]),
+      };
+    };
+
+    test("@lead is an unknown handle when nobody carries it", () => {
+      const resolution = resolveMentions("@lead check this", leadless());
+      expect(resolution.targets).toEqual([]);
+      expect(resolution.unknownHandles).toEqual(["@lead"]);
+    });
+
+    test("a peer's handle still resolves in the same room", () => {
+      expect(resolveMentions("@dev1 look", leadless()).targets).toEqual(["dev1"]);
     });
   });
 });

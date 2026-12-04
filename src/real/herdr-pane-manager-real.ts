@@ -2,7 +2,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import type { HerdrPaneManager, PaneId, PaneLayoutReport, PaneSpec } from "../seams/herdr-pane-manager";
 import { errorMessage } from "../errors";
-import { chooseLayout, sliceRatios } from "../layout";
+import { chooseLayout, sliceRatios, INPUT_ROWS, MIN_CHAT_ROWS } from "../layout";
 
 const execFileP = promisify(execFile);
 
@@ -25,11 +25,18 @@ export class HerdrPaneManagerReal implements HerdrPaneManager {
       herdrBin?: string;
       cwd?: string;
       direction?: "right" | "down";
+      /**
+       * Whether the room will ask for the human's input strip (#108). The plan reserves its rows, so a
+       * tab that has room for the agents but not for the strip is refused at layout rather than carved
+       * into a strip that eats the transcript.
+       */
+      inputStrip?: boolean;
     } = {},
   ) {}
 
   /** Agent panes assigned to slots 1..n, in geometric order, once the region is laid out. */
   private assignment: PaneId[] | null = null;
+  private inputPaneId: PaneId | null = null;
   /** What the tab gave, for the room's banner (#59). */
   private report: PaneLayoutReport | null = null;
 
@@ -43,8 +50,47 @@ export class HerdrPaneManagerReal implements HerdrPaneManager {
     return this.opts.cwd ?? process.cwd();
   }
 
-  async openAgentPane(spec: PaneSpec): Promise<PaneId> {
-    const paneId = await this.paneFor(spec.slot ?? 1, spec.slots ?? 1);
+  /**
+   * Carve the human's input strip from the bottom of the chat pane (#108).
+   *
+   * Called after the agent panes exist, so the strip lands directly under the transcript and above the
+   * agents. `herdr pane split --ratio r` leaves `r` with the pane being split, so the room keeps everything
+   * but the strip.
+   */
+  async openInputPane(spec: PaneSpec): Promise<PaneId> {
+    const before = await this.readLayout();
+    const room = before.panes.find((pane) => pane.paneId === before.chatPaneId);
+    if (room === undefined) {
+      throw new Error("herdr pane layout: the room pane is not in the measured layout");
+    }
+    // The strip comes out of the room pane's own height, not the tab's: in the top-chat layout the room
+    // pane is a share of the tab, and a ratio computed from the tab would take rows from the transcript
+    // the plan never agreed to give (#108).
+    const chatHeight = room.rect.height;
+    if (chatHeight - INPUT_ROWS < MIN_CHAT_ROWS) {
+      throw new Error(
+        `herdr pane layout: the room pane is ${chatHeight} rows; an input strip of ${INPUT_ROWS} ` +
+          `leaves fewer than the ${MIN_CHAT_ROWS} a readable transcript needs`,
+      );
+    }
+    const paneId = await this.splitPane(
+      before.chatPaneId,
+      "down",
+      (chatHeight - INPUT_ROWS) / chatHeight,
+      true,
+    );
+    try {
+      if (spec.command && spec.command.length > 0) await this.run(paneId, spec.command);
+      await this.rename(paneId, spec.title);
+      this.inputPaneId = paneId;
+      return paneId;
+    } catch (e) {
+      await this.tryClose(paneId);
+      throw e;
+    }
+  }
+
+  async openAgentPane(spec: PaneSpec): Promise<PaneId> {    const paneId = await this.paneFor(spec.slot ?? 1, spec.slots ?? 1);
     try {
       if (spec.command && spec.command.length > 0) {
         await this.run(paneId, spec.command);
@@ -57,8 +103,7 @@ export class HerdrPaneManagerReal implements HerdrPaneManager {
     }
   }
 
-  async tailLog(paneId: PaneId, logFile: string): Promise<void> {
-    await this.run(paneId, ["tail", "-f", logFile]);
+  async tailLog(paneId: PaneId, logFile: string): Promise<void> {    await this.run(paneId, ["tail", "-f", logFile]);
   }
 
   async readOutput(paneId: PaneId): Promise<string> {
@@ -68,6 +113,20 @@ export class HerdrPaneManagerReal implements HerdrPaneManager {
 
   async close(paneId: PaneId): Promise<void> {
     await this.exec(["pane", "close", paneId]);
+  }
+
+  /**
+   * Whether the pane still exists (#109). `pane layout --pane` refuses for an id herdr no longer has, which
+   * is the cheapest question the CLI answers about a single pane — `pane read` on a dead id also fails, but
+   * reading a pane to ask whether it exists is a side effect this does not need.
+   */
+  async hasPane(paneId: PaneId): Promise<boolean> {
+    try {
+      await this.exec(["pane", "layout", "--pane", paneId]);
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   /** The pane this slot occupies, laying the agent region out on first use. */
@@ -91,6 +150,9 @@ export class HerdrPaneManagerReal implements HerdrPaneManager {
       width: before.area.width,
       height: before.area.height,
       count,
+      // The plan reserves the strip, so a tab whose chat cannot spare its rows is refused here rather than
+      // carved into something unreadable (#108).
+      inputRows: this.opts.inputStrip === true ? INPUT_ROWS : 0,
     });
     if (plan === null) {
       throw new Error(
@@ -191,13 +253,20 @@ export class HerdrPaneManagerReal implements HerdrPaneManager {
   }
 
   /** Split `target`; the ratio is what that pane keeps. */
-  private async splitPane(target: PaneId, direction: "down" | "right", ratio: number): Promise<PaneId> {
+  private async splitPane(
+    target: PaneId,
+    direction: "down" | "right",
+    ratio: number,
+    // Only the input strip takes focus: it is where the human types, and the room pane's echo is off by the
+    // time it exists. An agent pane that takes focus moves the cursor out of the strip mid-sentence (#112).
+    focus = false,
+  ): Promise<PaneId> {
     const stdout = await this.exec([
       "pane", "split", target,
       "--direction", direction,
       "--ratio", ratio.toFixed(4),
       "--cwd", this.cwd,
-      "--no-focus",
+      ...(focus ? [] : ["--no-focus"]),
     ]);
     let rec: unknown;
     try {
