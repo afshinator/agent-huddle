@@ -1,5 +1,5 @@
 import { test, expect, describe } from "bun:test";
-import { ChatStream } from "../src/chat-stream";
+import { ChatStream, noticeSummary, roomLine } from "../src/chat-stream";
 import { paintStamp } from "../src/colors";
 
 const AT = "12:00:00";
@@ -19,6 +19,38 @@ function make(clock?: { ms: number }): { chat: ChatStream; out: string[] } {
 
 /** Where a continuation line starts: four spaces, whatever the handle's length (#T18). */
 const COLUMN = 4;
+
+describe("a failure notice fits the room's width (#116)", () => {
+  // Derived the same way the room derives it: the visible prefix `roomLine` puts before a notice's text.
+  const budget = (width: number): number => width - roomLine("room", AT, "· ").length;
+  const WIDTH = 60;
+
+  test("a multiline reason keeps its first line, cut to the budget, with one ellipsis", () => {
+    const summary = noticeSummary("first line that goes on and on and on and on and on\nsecond\nthird", WIDTH);
+    expect(summary.split("\n")).toHaveLength(1);
+    expect(summary.endsWith("…")).toBe(true);
+    expect(summary.length).toBeLessThanOrEqual(budget(WIDTH));
+  });
+
+  test("a single line that fits is returned untouched", () => {
+    expect(noticeSummary("tool write failed: refused", WIDTH)).toBe("tool write failed: refused");
+  });
+
+  test("a single line over the budget is cut, not left to wrap", () => {
+    const long = "x".repeat(400);
+    const summary = noticeSummary(long, WIDTH);
+    expect(summary.length).toBeLessThanOrEqual(budget(WIDTH));
+    expect(summary.endsWith("…")).toBe(true);
+  });
+
+  test("a short first line still earns its ellipsis when more lines were dropped", () => {
+    expect(noticeSummary("short\nlost", WIDTH)).toBe("short…");
+  });
+
+  test("a width narrower than the prefix still yields an ellipsis rather than a negative slice", () => {
+    expect(noticeSummary("anything at all", 1)).toBe("…");
+  });
+});
 
 describe("ChatStream", () => {
   test("another speaker ends the burst, so the resuming line is tagged (#66)", () => {

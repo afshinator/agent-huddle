@@ -178,6 +178,14 @@ test("the repo room seats one agent per weakness, and the human still leads", as
   expect(reviewer).toMatch(/confident and wrong/i);
   expect(reviewer).toMatch(/proves nothing/i);
 
+  // Run 013: a reviewer that passed several paths to `grep` failed the call three times, and a dev1 that
+  // quoted five-line repeats failed `edit` five times. Both are tool shapes, so both are prompt rules.
+  expect(reviewer).toMatch(/one path per `grep` call/i);
+  for (const text of [dev1, dev2]) {
+    expect(text).toMatch(/`oldText` must be unique/i);
+    expect(text).toMatch(/edits disjoint/i);
+  }
+
   // A reviewer that can write is a third dev with no diff of its own.
   const reviewAgent = loaded.allAgents.find((agent) => agent.id === "reviewer");
   expect(reviewAgent?.tools).not.toContain("write");

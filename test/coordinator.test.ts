@@ -76,6 +76,9 @@ async function harness(
     debate?: boolean;
     interject?: boolean;
     restoreEcho?: () => void;
+    /** #116: the transcript width a notice is bounded to, supplied so the test does not need a terminal.
+     *  `"derived"` passes no width, so the room derives it (pane geometry, terminal, or fallback). */
+    noticeWidth?: number | "derived";
   },
   fn: (h: Harness) => Promise<void>,
 ): Promise<void> {
@@ -107,6 +110,13 @@ async function harness(
       // The strip watcher runs on a timer; tests drive it fast and supply the echo restore they can see.
       inputWatchMs: 5,
       ...(opts.restoreEcho ? { restoreEcho: opts.restoreEcho } : {}),
+      // A test room has no terminal: unless the test names a width, the width is infinite — which still
+      // reduces a multiline notice to its first line, so a test about multiline text names a width.
+      ...(opts.noticeWidth === undefined
+        ? { noticeWidth: Number.POSITIVE_INFINITY }
+        : opts.noticeWidth === "derived"
+          ? {}
+          : { noticeWidth: opts.noticeWidth }),
       ...(opts.agentStream ? { agentStream: opts.agentStream } : {}),
       ...(opts.inboxRead ? { inboxRead: opts.inboxRead } : {}),
       ...(opts.roomLogPath ? { roomLogPath: opts.roomLogPath } : {}),
@@ -1521,6 +1531,139 @@ describe("a failure the harness reported reaches the room (#82)", () => {
       expect(lines.some((l) => l.includes("grep never ran"))).toBe(true);
       expect(lines.some((l) => l.includes("bash 0ms"))).toBe(true);
       expect(lines.some((l) => l.includes("grep 0ms"))).toBe(false);
+
+      await coordinator.shutdown();
+      await boot.catch(() => undefined);
+    });
+  }, 20_000);
+});
+
+describe("a failure notice is bounded to the room's width (#116)", () => {
+  const WIDTH = 100;
+  const DUMP =
+    "Tool call was not executed: the response hit the output token limit while writing the file\n" +
+    "second line that must not reach the room\n" +
+    "third line that must not reach the room either";
+
+  test("a multiline tool failure is one bounded notice, and the pane and log keep the whole reason", async () => {
+    await harness({ task: "write the file", noticeWidth: WIDTH }, async ({ coordinator, pi, out, store, dir }) => {
+      pi.script("lead", [{ hold: true }]);
+      const boot = coordinator.boot();
+      await waitUntil(() => pi.calls.some((c) => c.op === "prompt"), 2000);
+
+      pi.toolFailed("lead", "write", DUMP, { toolCallId: "c116" });
+      const notice = await waitForMessage(store, (m) => m.kind === "notice" && m.text.includes("tool write failed"), 5_000);
+      expect(notice.text).not.toContain("second line");
+
+      // The store write and its print are two steps: wait for the printed line, not just the record.
+      await waitUntil(() => out.some((line) => line.includes("tool write failed")), 5_000);
+      const printed = out.filter((line) => line.includes("tool write failed"));
+      expect(printed).toHaveLength(1);
+      const visible = printed[0]!.trimEnd();
+      expect(visible.split("\n")).toHaveLength(1);
+      expect(visible.endsWith("…")).toBe(true);
+      expect(visible.length).toBeLessThanOrEqual(WIDTH);
+
+      // The full reason stays where the ticket says it does: the agent's pane and its machine log.
+      const pane = await waitForText(join(dir, "agents", "lead", "output.log"), "third line", 5_000);
+      expect(pane).toContain(DUMP);
+      const log = await waitForText(join(dir, "agents", "lead", "log.jsonl"), "third line", 5_000);
+      expect(log).toContain("second line that must not reach the room");
+
+      await coordinator.shutdown();
+      await boot.catch(() => undefined);
+    });
+  }, 20_000);
+
+  test("a multiline provider error uses the same summary rule", async () => {
+    await harness({ task: "do the work", noticeWidth: WIDTH }, async ({ coordinator, pi, out, telemetry, dir }) => {
+      pi.script("lead", [{ lastText: null, stopReason: "error", errorMessage: DUMP }]);
+      await coordinator.boot();
+
+      await waitUntil(() => out.some((line) => line.includes("turn ended on a provider error")), 5_000);
+      const printed = out.filter((line) => line.includes("turn ended on a provider error"));
+      expect(printed).toHaveLength(1);
+      const visible = printed[0]!.trimEnd();
+      expect(visible.split("\n")).toHaveLength(1);
+      expect(visible.endsWith("…")).toBe(true);
+      expect(visible.length).toBeLessThanOrEqual(WIDTH);
+
+      const log = await waitForText(join(dir, "agents", "lead", "log.jsonl"), "third line", 5_000);
+      expect(log).toContain("second line that must not reach the room");
+      expect(telemetry.errors).toEqual(["turn ended on a provider error"]);
+    });
+  }, 20_000);
+
+  test("an agent error's multiline message is bounded by the same rule, and the log keeps it whole", async () => {
+    await harness({ task: undefined, noticeWidth: WIDTH }, async ({ coordinator, pi, out, store, dir }) => {
+      await coordinator.boot();
+      pi.script("lead", [{ hold: true }]);
+      const submit = coordinator.submit("@lead go");
+      await waitUntil(() => pi.calls.some((c) => c.op === "prompt"), 2000);
+
+      // The second builder: the agent client's `error` event while the chain is still active, so
+      // `handleAgentError` builds the notice. Scripting the error into the turn instead would reject the
+      // settle first, the chain would halt, and the notice that lands is the turn loop's own (out of scope).
+      pi.agentError("lead", new Error(DUMP));
+      const notice = await waitForMessage(store, (m) => m.kind === "notice" && m.text.includes("Tool call was not executed"), 5_000);
+      expect(notice.text).not.toContain("second line");
+
+      await waitUntil(() => out.some((line) => line.includes("Tool call was not executed")), 5_000);
+      const printed = out.filter((line) => line.includes("Tool call was not executed"));
+      expect(printed).toHaveLength(1);
+      const visible = printed[0]!.trimEnd();
+      expect(visible.split("\n")).toHaveLength(1);
+      expect(visible.endsWith("…")).toBe(true);
+      expect(visible.length).toBeLessThanOrEqual(WIDTH);
+
+      const pane = await waitForText(join(dir, "agents", "lead", "output.log"), "third line", 5_000);
+      expect(pane).toContain(DUMP);
+      const log = await waitForText(join(dir, "agents", "lead", "log.jsonl"), "third line", 5_000);
+      expect(log).toContain("second line that must not reach the room");
+
+      pi.release("lead");
+      await submit.catch(() => undefined);
+    });
+  }, 20_000);
+
+  test("the width comes from the pane manager's own chat pane when the room reports one", async () => {
+    await harness({ task: "write the file", noticeWidth: "derived" }, async ({ coordinator, pi, out, panes }) => {
+      // No noticeWidth: this is the derivation the ticket names, not the test seam.
+      panes.setLayoutReport({
+        tab: { width: 160, height: 40 },
+        orientation: "beside",
+        chat: { x: 0, y: 0, width: 70, height: 40 },
+        panes: [],
+      });
+      pi.script("lead", [{ hold: true }]);
+      const boot = coordinator.boot();
+      await waitUntil(() => pi.calls.some((c) => c.op === "prompt"), 2000);
+
+      pi.toolFailed("lead", "write", DUMP, { toolCallId: "c116c" });
+      await waitUntil(() => out.some((line) => line.includes("tool write failed")), 5_000);
+      const visible = out.find((line) => line.includes("tool write failed"))!.trimEnd();
+      expect(visible.endsWith("…")).toBe(true);
+      expect(visible.length).toBeLessThanOrEqual(70);
+
+      await coordinator.shutdown();
+      await boot.catch(() => undefined);
+    });
+  }, 20_000);
+
+  test("a short reason is printed as it was said, with no ellipsis", async () => {
+    const SHORT = "Tool call was not executed: the response hit the output token limit";
+    // Wider than the short line: this case is about not truncating what fits, so the width must fit it.
+    await harness({ task: "write the file", noticeWidth: 140 }, async ({ coordinator, pi, out }) => {
+      pi.script("lead", [{ hold: true }]);
+      const boot = coordinator.boot();
+      await waitUntil(() => pi.calls.some((c) => c.op === "prompt"), 2000);
+
+      pi.toolFailed("lead", "write", SHORT, { toolCallId: "c116b" });
+      await waitUntil(() => out.some((line) => line.includes("tool write failed")), 5_000);
+      const visible = out.find((line) => line.includes("tool write failed"))!.trimEnd();
+      expect(visible.endsWith("…")).toBe(false);
+      expect(visible).toContain(`agent lead: tool write failed: ${SHORT}`);
+      expect(visible.length).toBeLessThanOrEqual(140);
 
       await coordinator.shutdown();
       await boot.catch(() => undefined);

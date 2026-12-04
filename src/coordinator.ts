@@ -18,7 +18,8 @@ import type { Debug } from "./debug";
 import { guardMessage, guardWarning, inspectLaunchDir, LaunchGuardError } from "./launch-guard";
 import type { RoomMessage } from "./messages";
 import type { ChainState, RoomState, RoomStatus } from "./state";
-import { ChatStream, roomLine } from "./chat-stream";import { colorOf, markMentions, markOf, plainName, speakerStyle, TURN_DONE_LINE } from "./colors";
+import { ChatStream, noticeSummary, roomLine } from "./chat-stream";
+import { colorOf, markMentions, markOf, plainName, speakerStyle, TURN_DONE_LINE } from "./colors";
 import { stampNow } from "./stamp";
 import { TurnTrace } from "./turn-trace";
 
@@ -26,6 +27,12 @@ import { TurnTrace } from "./turn-trace";
 function firstLine(text: string): string {
   return text.split("\n").map((line) => line.trim()).find((line) => line !== "") ?? "";
 }
+
+/**
+ * The width a failure notice is bounded to when nothing better is known (#116): a run whose output is not a
+ * terminal and whose pane manager reports no geometry. Named here so no call site invents its own number.
+ */
+const NOTICE_WIDTH_FALLBACK = 80;
 
 /**
  * The room status a chain implies: no chain is `idle`, `completed` and `cancelled` are `idle`, `halted`
@@ -93,6 +100,8 @@ export interface CoordinatorDeps {
   restoreEcho?: () => void;
   /** How often the room checks that the strip still exists. Tests drive it down; the room does not care. */
   inputWatchMs?: number;
+  /** #116: the transcript width a failure notice is bounded to. Tests supply it; production derives it. */
+  noticeWidth?: number;
 }
 
 /**
@@ -148,6 +157,8 @@ export class Coordinator {
   private inputWatch: ReturnType<typeof setInterval> | null = null;
   private readonly restoreEcho: (() => void) | null = null;
   private readonly inputWatchMs: number;
+  /** The width the caller supplied for failure notices (#116), or undefined to derive it from the room. */
+  private readonly widthForNotices: number | undefined;
   private readonly debug: Debug;
 
   constructor(deps: CoordinatorDeps) {
@@ -160,6 +171,7 @@ export class Coordinator {
     this.stdout = deps.stdout ?? process.stdout;
     this.restoreEcho = deps.restoreEcho ?? null;
     this.inputWatchMs = deps.inputWatchMs ?? 2000;
+    this.widthForNotices = deps.noticeWidth;
     this.roomLogPath = deps.roomLogPath;
     this.color = deps.color;
     this.chat = new ChatStream(
@@ -692,11 +704,25 @@ export class Coordinator {
       kind: "notice",
       from: "room",
       handle: "room",
-      text: `agent ${agentId}: ${text}`,
+      text: noticeSummary(`agent ${agentId}: ${text}`, this.noticeWidth()),
       mentions: [],
       chainId: chain.chainId,
       hop: chain.hopCount,
     });
+  }
+
+  /**
+   * The width a failure notice is bounded to (#116), in the order the ticket names: the chat pane's own
+   * planned width, then the terminal's, then a documented fallback for a non-TTY or headless run. A pane
+   * manager reports the shape it planned, not a width re-read after it is applied.
+   */
+  private noticeWidth(): number {
+    return (
+      this.widthForNotices ??
+      this.panes?.layoutReport?.()?.chat.width ??
+      process.stdout.columns ??
+      NOTICE_WIDTH_FALLBACK
+    );
   }
 
   /**
@@ -753,7 +779,7 @@ export class Coordinator {
         kind: "notice",
         from: "room",
         handle: "room",
-        text: `agent ${agentId}: ${error.message}`,
+        text: noticeSummary(`agent ${agentId}: ${error.message}`, this.noticeWidth()),
         mentions: [],
         chainId: chain.chainId,
         hop: chain.hopCount,

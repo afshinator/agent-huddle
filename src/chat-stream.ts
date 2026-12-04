@@ -53,6 +53,25 @@ function indentLines(text: string): string {
   return body + (trailing ? "\n" : "");
 }
 
+/**
+ * A failure notice's visible text: its first line, bounded to the room's width (#116).
+ *
+ * The two notice builders in the coordinator are the only callers, and only because those failures already
+ * write their whole reason to the agent's pane and `log.jsonl` first — the notice is the one copy the room
+ * can afford to shorten. The budget comes from the same `roomLine` the printer uses, so the test asserts
+ * the line the human sees rather than a substring of the text. `…` appears only when something was lost.
+ *
+ * Deliberately not applied to every notice: the room-fault and hop-limit notices end on the instruction
+ * that is the reason they exist, so shortening them would delete what they were for.
+ */
+export function noticeSummary(text: string, width: number): string {
+  const first = text.split("\n")[0] ?? "";
+  const multiline = text.includes("\n");
+  const budget = Math.max(1, width - roomLine("room", stampNow(), "· ").length);
+  if (!multiline && first.length <= budget) return first;
+  return `${first.slice(0, Math.max(0, budget - 1))}…`;
+}
+
 export class ChatStream {
   /** Agents that have printed in the current turn, so the next text owes no prefix. Cleared where a
    * turn begins, not where one ends: the settled record arrives after the end and asks this (#87). */

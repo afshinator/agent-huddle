@@ -19,6 +19,7 @@ import {
   resolveClaimCheck,
   templatePath,
   worktreeAction,
+  movedReport,
   warmPlan,
   warmUp,
   liveRoom,
@@ -260,6 +261,34 @@ describe("worktree: reuse, replace, or refuse", () => {
     const decision = worktreeAction({ exists: true, headMatchesBase: false, dirty: true, branchMerged: true });
     expect(decision.action).toBe("refuse");
     expect(decision.reason).toContain("uncommitted");
+  });
+});
+
+describe("the line a moved worktree earns (#121)", () => {
+  const moved = { base: "15e21b6f00d", head: "abc1234beef", branch: "run/ticket-121", count: 2 };
+
+  test("names the branch and the count it was handed", () => {
+    const line = movedReport(moved);
+    expect(line).toContain("branch run/ticket-121");
+    expect(line).toContain("2 commits");
+    expect(line).toContain("15e21b6");
+  });
+
+  test("the same HEAD is silence, so a reading run reports nothing", () => {
+    expect(movedReport({ ...moved, head: moved.base, count: 0 })).toBeNull();
+    expect(movedReport({ ...moved, head: "" })).toBeNull();
+  });
+
+  test("a detached worktree is named as one, not as a branch called HEAD", () => {
+    const line = movedReport({ ...moved, branch: "HEAD" }) ?? "";
+    expect(line).toContain("detached HEAD");
+    expect(line).not.toContain("branch HEAD");
+  });
+
+  test("a count git could not read is left out rather than printed as null", () => {
+    const line = movedReport({ ...moved, count: null }) ?? "";
+    expect(line).toContain("has commits past");
+    expect(line).not.toContain("null");
   });
 });
 
@@ -657,14 +686,36 @@ describe("the launch as a value (#78)", () => {
     "launch: preflight refused — removing /repo-004-ticket-75 and /repo/_run/004-ticket-75\n" +
     "launch: ok   branch run/004-ticket-75-prep\n";
 
-  function fakeDeps(answer: { worktree: string; worktreeStatus?: number; claims: number; config: string }) {
+  function fakeDeps(answer: {
+    worktree: string;
+    worktreeStatus?: number;
+    claims: number;
+    config: string;
+    /** #121: what the worktree's `git` answers before and after the room boots. */
+    git?: { base: string; head: string; branch: string; count: string };
+    /** #121: a real worktree whose own `git` answers, so the range is a real one. */
+    realGit?: string;
+    /** #121: commits the room makes while it "runs". */
+    bootCommits?: number;
+    bootStatus?: number;
+  }) {
     const calls: string[] = [];
     const writes: string[] = [];
     let boots = 0;
+    let booted = false;
     let issueEdits = 0;
     const deps: LaunchDeps = {
       exec: (cmd, args) => {
         calls.push(`${cmd} ${args.join(" ")}`);
+        if (cmd === "git" && answer.realGit !== undefined) {
+          const p = spawnSync("git", ["-C", answer.realGit, ...args.slice(2)], { encoding: "utf8" });
+          return { status: p.status ?? 1, stdout: p.stdout ?? "", stderr: p.stderr ?? "" };
+        }
+        if (cmd === "git" && answer.git !== undefined) {
+          if (args.includes("--count")) return { status: 0, stdout: `${answer.git.count}\n`, stderr: "" };
+          const sha = args.includes("--abbrev-ref") ? answer.git.branch : booted ? answer.git.head : answer.git.base;
+          return { status: 0, stdout: `${sha}\n`, stderr: "" };
+        }
         if (cmd === "bun" && args[0].endsWith("launch.ts") && args[1] === "worktree") {
           return { status: answer.worktreeStatus ?? 0, stdout: `${answer.worktree}\n`, stderr: "" };
         }
@@ -679,7 +730,15 @@ describe("the launch as a value (#78)", () => {
       },
       boot: () => {
         boots += 1;
-        return 0;
+        booted = true;
+        for (let i = 0; i < (answer.bootCommits ?? 0); i += 1) {
+          spawnSync(
+            "git",
+            ["-C", answer.realGit ?? "", "-c", "user.name=t", "-c", "user.email=t@e.com", "commit", "-q", "--allow-empty", "-m", `room commit ${i}`],
+            { encoding: "utf8" },
+          );
+        }
+        return answer.bootStatus ?? 0;
       },
       write: (line) => void writes.push(line),
     };
@@ -756,6 +815,92 @@ describe("the launch as a value (#78)", () => {
       const created = fakeDeps({ worktree: "create", claims: 1, config });
       await performLaunch(l, created.deps);
       expect(created.calls.some((c) => c.includes("branch -D run/004-ticket-75"))).toBe(true);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("a commit made while the room ran is named once, with the count derived from the range (#121)", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "ah-plan-"));
+    try {
+      await writeFile(join(dir, "run.yaml"), "template: x\n");
+      const config = join(dir, "run.resolved.yaml");
+      await writeFile(config, "name: room\n");
+      const l = launch({ runFile: join(dir, "run.yaml") });
+      const f = fakeDeps({
+        worktree: "create",
+        claims: 0,
+        config,
+        git: { base: "15e21b6", head: "abc1234", branch: "run/004-ticket-75", count: "2" },
+      });
+
+      expect(performLaunch(l, f.deps)).toBe(0);
+      const moved = f.writes.filter((line) => line.includes("past 15e21b6"));
+      expect(moved).toHaveLength(1);
+      expect(moved[0]).toContain("branch run/004-ticket-75");
+      expect(moved[0]).toContain("2 commits");
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("a run that did not commit reports nothing, and a moved worktree never changes the room's status (#121)", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "ah-plan-"));
+    try {
+      await writeFile(join(dir, "run.yaml"), "template: x\n");
+      const config = join(dir, "run.resolved.yaml");
+      await writeFile(config, "name: room\n");
+      const l = launch({ runFile: join(dir, "run.yaml") });
+
+      const quiet = fakeDeps({
+        worktree: "create",
+        claims: 0,
+        config,
+        git: { base: "15e21b6", head: "15e21b6", branch: "run/004-ticket-75", count: "0" },
+      });
+      expect(performLaunch(l, quiet.deps)).toBe(0);
+      expect(quiet.writes.filter((line) => line.includes("worktree moved"))).toHaveLength(0);
+
+      // The report is a line after the room: it must not turn a room's failure into a success, or hold it up.
+      const failed = fakeDeps({
+        worktree: "create",
+        claims: 0,
+        config,
+        bootStatus: 7,
+        git: { base: "15e21b6", head: "abc1234", branch: "run/004-ticket-75", count: "1" },
+      });
+      expect(performLaunch(l, failed.deps)).toBe(7);
+      expect(failed.writes.filter((line) => line.includes("past 15e21b6"))).toHaveLength(1);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("the branch and count come from the worktree's own history, not a fixed text (#121)", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "ah-moved-"));
+    const worktree = join(dir, "worktree");
+    try {
+      await mkdir(worktree);
+      const git = (args: string[]): string =>
+        spawnSync("git", ["-C", worktree, ...args], { encoding: "utf8" }).stdout ?? "";
+      git(["init", "-q", "-b", "main"]);
+      git(["-c", "user.name=t", "-c", "user.email=t@e.com", "commit", "-q", "--allow-empty", "-m", "base"]);
+      const base = git(["rev-parse", "HEAD"]).trim();
+
+      const runFile = join(dir, "run.yaml");
+      await writeFile(runFile, "template: x\n");
+      const config = join(dir, "run.resolved.yaml");
+      await writeFile(config, "name: room\n");
+
+      const f = fakeDeps({ worktree: "reuse", claims: 0, config, realGit: worktree, bootCommits: 2 });
+      expect(performLaunch({ ...launch({ runFile }), worktree }, f.deps)).toBe(0);
+
+      const branch = git(["rev-parse", "--abbrev-ref", "HEAD"]).trim();
+      const count = git(["rev-list", "--count", `${base}..HEAD`]).trim();
+      const moved = f.writes.filter((line) => line.includes("the worktree moved"));
+      expect(moved).toHaveLength(1);
+      expect(moved[0]).toContain(`branch ${branch}`);
+      expect(moved[0]).toContain(`${count} commits`);
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
