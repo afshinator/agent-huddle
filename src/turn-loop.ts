@@ -310,6 +310,9 @@ export class TurnLoop {
 
     const resolved = targets ?? resolveMentions(text, this.cfg).targets;
     const running = [...this.active];
+    // What the steer actually delivered. An agent in flight whose steer threw has the line on neither route
+    // unless it is pushed, so this list — not `running` — is what the push may treat as reached (#127).
+    const steered: string[] = [];
     if (running.length > 0) {
       // A room with no lead labels what it says (#97); a room with one keeps the text verbatim.
       const labelled =
@@ -317,6 +320,7 @@ export class TurnLoop {
       for (const agentId of running) {
         try {
           await this.pi.prompt(agentId, { message: labelled, streamingBehavior: "steer" });
+          steered.push(agentId);
         } catch (e) {
           // A steer that cannot be delivered is a notice, never the end of the chain: the turn it was
           // meant to reach is still running, and the room's job is to keep talking.
@@ -347,8 +351,9 @@ export class TurnLoop {
     }
     // Every agent the line did not reach ingests it as context (D8). This used to run on the submit path only,
     // so an interjected line could be announced as "all N agents have it" while reaching none of them, and an
-    // interjected line that steered one agent left the others with nothing — not even the notice (#123).
-    await this.syncContext(chain, text, [...running, ...resolved]);
+    // interjected line that steered one agent left the others with nothing — not even the notice (#123). A
+    // steer that threw counts as not reached, so that agent is pushed instead of losing the line (#127).
+    await this.syncContext(chain, text, [...steered, ...resolved]);
     if (running.length === 0 && resolved.length === 0) {
       await this.append(
         chain,

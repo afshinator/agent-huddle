@@ -1431,6 +1431,38 @@ describe("a human line joins the wave already running (#100)", () => {
     );
   });
 
+  // #127: a steer that throws leaves that agent with the line on neither route — it was counted as reached
+  // because it was in flight, so the context push skipped it too. The push follows what was actually steered.
+  test("an agent whose steer failed is pushed the line instead of losing it", async () => {
+    await harness(
+      async ({ loop, pi, msgs }) => {
+        pi.script("dev1", [{ lastText: "working", hold: true }]);
+        pi.script("dev2", [{ lastText: "working too", hold: true }]);
+
+        const chain = loop.submit("@dev1 @dev2 start");
+        await waitUntil(() => pi.calls.filter((c) => c.op === "prompt").length >= 2, 2000);
+        // The second steer throws; the first goes through. Running order is the order they were dispatched.
+        pi.failOn("prompt", new Error("steer refused"), 1, 1);
+
+        expect(await loop.interject("this only reached one of you")).toBe(true);
+
+        const pushed = pi.calls
+          .filter((c) => c.op === "pushContext" && c.payload === "this only reached one of you")
+          .map((c) => c.agentId);
+        // Exactly one route per agent: dev2 has the context push, dev1 has the steer.
+        expect(pushed).toEqual(["dev2"]);
+
+        const notices = (await msgs()).filter((m) => m.kind === "notice").map((m) => m.text);
+        expect(notices.some((t) => /steer to dev2 failed/.test(t))).toBe(true);
+
+        pi.release("dev1", "done");
+        pi.release("dev2", "done too");
+        await chain;
+      },
+      { agents: devs, leadless: true, interject: true },
+    );
+  });
+
   // #118: a steer reaches the turns in flight, and a mention of anyone else waits for the next wave.
   // Before this, the resolved mention list was dropped: the room looked like it ignored the human.
   test("a mention of an agent with no turn in flight is dispatched at the next wave head", async () => {
