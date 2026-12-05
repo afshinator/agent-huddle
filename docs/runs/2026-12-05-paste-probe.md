@@ -107,3 +107,47 @@ named; the observation stands on the command that was run and its output, not on
 
 What this does not settle: whether the relay could preserve newlines if it read in raw mode. That is `#115`'s
 job, and this note is the measurement it starts from.
+
+## Second probe, 2026-12-05 — the strip built for this, in a live room
+
+The first probe measured the old relay. This one measures what replaced it, in room `016-open-tickets`, on the
+same machine and the same terminal emulator, from the checkout that `git rev-parse HEAD` names when the note was
+written; the room's input pane reported its own tty through `herdr pane list`.
+
+Two observations, each with the command that re-derives it. Both drove the pane through herdr rather than
+through a keyboard, so what is verified is the strip's behaviour given those bytes, not a human's keystrokes.
+
+**A pasted block is one message, newlines and spaces kept.** A three-line block with indentation and a trailing
+double space was pasted into the input pane and sent:
+
+```bash
+herdr pane send-text <input pane> "$(printf 'line one\nline two\n  indented tail  ')"
+herdr pane send-text <input pane> "$(printf '\026')"   # Ctrl-V: send the block
+rg -o '"text":"[^"]*"' _run/016-open-tickets/messages.jsonl | head -1
+```
+
+The stored text was `line one\nline two\n  indented tail  ` — one `supervisor` record, every newline kept, the
+indentation and the trailing spaces intact, and nothing was sent before the send key. The room recorded one
+`brief` notice for it, and its telemetry held one `context.push` per agent (`rg -c '"context.push"'
+_run/016-open-tickets/telemetry.jsonl`), which is the interject path's missing behaviour in `#123`, not this
+ticket's.
+
+**Text appended before the send joins the same block.** A two-line block was pasted, characters were appended
+to it while it was still unsent, and then it was sent:
+
+```bash
+herdr pane send-text <input pane> "$(printf 'first line\nsecond')"
+herdr pane send-text <input pane> "-appended"
+herdr pane send-text <input pane> "$(printf '\026')"
+rg -o '"text":"[^"]*"' _run/016-open-tickets/messages.jsonl | sed -n '<the last supervisor record>p'
+```
+
+The stored text was `first line\nsecond-appended`: the append landed in the block it was typed into, and the
+message was still one record.
+
+What this does not cover, and `#125`/`#126` hold: the pane was two rows tall, so the paint scrolled while the
+buffer was being built — the buffer was right, its display was not — and a cursor-position edit (changing text
+already written, rather than appending to its end) is still not claimed: the reader deletes from the end and
+swallows arrow keys. The reading of the buffer was verified by what the room stored, not by what the pane
+showed.
+

@@ -4,6 +4,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { TurnLoop, wrapUpPrompt, CONCLUDE_PROMPT, NUDGE_PROMPT, hasDoneSignal, hasAck, mergeReplies, roomLabel } from "../src/turn-loop";
+import { frameMessage, messageText } from "../src/input-buffer";
 import { stampOf } from "../src/stamp";
 import { RoomStore } from "../src/store";
 import type { Telemetry } from "../src/telemetry";
@@ -142,6 +143,30 @@ describe("TurnLoop", () => {
       expect(m.map((x) => `${x.kind}:${x.from}`)).toEqual(["user:supervisor", "notice:room"]);
       expect(m[1].text).toBe("no agent addressed; 4 agents have the message as context");
       expect(m[1].hop).toBe(0);
+    });
+  });
+
+  // #115: the strip hands the room one framed line, and what the room stores must be the block the human
+  // built — one message, every newline and trailing space kept — not one message per line. This is the
+  // room's own end of that path: `messageText` decodes, `submit` records and dispatches once.
+  test("a framed block reaches the room as one supervisor message, newlines and all", async () => {
+    await harness(async ({ loop, pi, msgs }) => {
+      const block = "line one\nline two\n\n  indented tail  ";
+      const result = await loop.submit(messageText(frameMessage(block)));
+
+      expect(result.hopCount).toBe(0);
+      const m = await msgs();
+      expect(m.filter((x) => x.from === "supervisor")).toHaveLength(1);
+      expect(m[0].text).toBe(block);
+      // One decision, not one per line: a block that mentioned no handle dispatches nothing and pushes
+      // once per agent, exactly as a typed line does.
+      expect(pi.calls.filter((c) => c.op === "prompt")).toEqual([]);
+      expect(pi.calls.filter((c) => c.op === "pushContext").map((c) => c.agentId)).toEqual([
+        "lead",
+        "dev1",
+        "dev2",
+        "reviewer",
+      ]);
     });
   });
 
