@@ -15,7 +15,17 @@ import { frameMessage, type Action, InputBuffer } from "./input-buffer";
 import { INPUT_ROWS } from "./layout";
 
 const CLEAR = "\u001b[2J\u001b[H";
-const HINT = "Enter sends · Ctrl-V: paste block (Enter=line, Ctrl-V sends) · Ctrl-C: discard";
+const HINT = "Enter sends · Ctrl-V: block (Enter=line, Ctrl-V sends) · paste fills the block · Ctrl-C: discard";
+
+/** How long a `herdr` call may take before the strip stops waiting for it and says so. */
+export const SEND_TIMEOUT_MS = 5000;
+
+/** What a send may be given, so a test can drive it without a herdr binary. */
+export interface SendOptions {
+  spawn?: typeof spawnSync;
+  timeoutMs?: number;
+  write?: (text: string) => void;
+}
 
 export interface StripOptions {
   roomPane: string;
@@ -25,15 +35,35 @@ export interface StripOptions {
   /** How this program hands a finished message to the room pane. Injected so a test can watch it. */
   send?: (line: string) => void;
   out?: (text: string) => void;
+  /** What the send does while a test watches it: the real `herdr` call, or a stand-in (#126). */
+  sendOptions?: SendOptions;
 }
 
-function herdrSend(roomPane: string): (line: string) => void {
+export function herdrSend(roomPane: string, opts: SendOptions = {}): (line: string) => void {
+  const spawn = opts.spawn ?? spawnSync;
+  const timeout = opts.timeoutMs ?? SEND_TIMEOUT_MS;
+  const write = opts.write ?? ((text: string) => process.stderr.write(text));
   return (line) => {
     // `pane run` is send-text and Enter in one call: the room reads a line and trims it, as it always has.
-    const result = spawnSync("herdr", ["pane", "run", roomPane, line], { encoding: "utf8" });
-    if (result.status !== 0) {
-      process.stderr.write(`input strip: herdr refused the line: ${result.stderr ?? ""}\n`);
+    // The timeout is what keeps a wedged herdr from freezing the reader, which would also stop the repaint
+    // and swallow Ctrl-C (#126).
+    const result = spawn("herdr", ["pane", "run", roomPane, line], { encoding: "utf8", timeout });
+    if (result.status === 0) return;
+    if (result.error?.message) {
+      // A process that never started or was killed says why here; `stderr` is empty in exactly those cases.
+      const timedOut = (result.error as NodeJS.ErrnoException).code === "ETIMEDOUT";
+      write(
+        timedOut
+          ? `input strip: herdr did not answer in ${timeout}ms — the line may or may not have arrived\n`
+          : `input strip: herdr did not take the line: ${result.error.message}\n`,
+      );
+      return;
     }
+    if (result.signal !== null && result.signal !== undefined) {
+      write(`input strip: herdr was killed by ${result.signal} — the line may or may not have arrived\n`);
+      return;
+    }
+    write(`input strip: herdr exited ${result.status ?? "with no status"}: ${result.stderr ?? "no reason given"}\n`);
   };
 }
 
@@ -42,6 +72,8 @@ export class Strip {
   private statusText = "";
   /** The terminal's height. `INPUT_ROWS` is only the answer when the terminal cannot give one. */
   private height: number;
+  /** What the last send handed over, painted where the room's own note goes until the next keystroke. */
+  private sent: string | null = null;
 
   constructor(private readonly opts: StripOptions) {
     this.height = opts.rows ?? process.stdout.rows ?? INPUT_ROWS;
@@ -56,6 +88,8 @@ export class Strip {
 
   /** One read of bytes. Returns true when the strip should end. */
   feed(chunk: string): boolean {
+    // A new keystroke is newer than the last send's confirmation.
+    if (chunk !== "") this.sent = null;
     for (const action of this.input.feed(chunk)) {
       if (this.apply(action)) return true;
     }
@@ -72,6 +106,10 @@ export class Strip {
           return false;
         }
         this.deliver(frameMessage(text));
+        // One line saying what left this pane: a hop that goes nowhere is otherwise invisible to the human and
+        // readable only by comparing the transcript with what they thought they typed (#126).
+        const lines = text.split("\n").length;
+        this.sent = lines === 1 ? "sent one line" : `sent ${lines} lines`;
         this.statusText = "";
         this.render();
         return false;
@@ -93,7 +131,7 @@ export class Strip {
   }
 
   private deliver(line: string): void {
-    (this.opts.send ?? herdrSend(this.opts.roomPane))(line);
+    (this.opts.send ?? herdrSend(this.opts.roomPane, this.opts.sendOptions ?? {}))(line);
   }
 
   /** The status note the room wrote, read at paint time: what happened to a line is not this pane's guess. */
@@ -112,7 +150,9 @@ export class Strip {
   }
 
   render(): void {
-    const status = this.status();
+    const fromRoom = this.status();
+    // The room's own note wins over this pane's confirmation: it says what became of the line.
+    const status = fromRoom === "" ? (this.sent ?? "") : fromRoom;
     const rows = this.height;
     // The paint fits the rows the terminal actually has, because it is the terminal that decides and not the
     // plan: herdr handed the strip two rows where the layout reserved four (#125). Rows are spent in priority

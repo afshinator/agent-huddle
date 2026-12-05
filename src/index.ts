@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { createInterface } from "node:readline";
 import { join } from "node:path";
 import { loadConfig } from "./config";
-import { messageText } from "./input-buffer";
+import { damagedFrame, messageText } from "./input-buffer";
 import { RoomStore } from "./store";
 import { JsonlTelemetry } from "./telemetry";
 import { RealPiAgentClient } from "./real/pi-agent-client-real";
@@ -116,8 +116,14 @@ async function main(): Promise<void> {
     // #115: a pasted block crosses this reader as one framed line, so it is decoded before the trim that
     // exists for typed lines. A block keeps its leading spaces, its blank lines and its trailing spaces; a
     // typed line is trimmed exactly as it always was, and `DONE` still means DONE either way.
-    const framed = messageText(line);
-    const text = framed;
+    // #126: a block that arrived damaged is said in the room and never stored as text — the base64 of a
+    // human's message looks like a message, which is the one outcome worth ruling out.
+    const damage = damagedFrame(line);
+    if (damage !== null) {
+      coordinator.undeliverableBlock(damage);
+      return;
+    }
+    const text = messageText(line);
     if (text === "" || closePromise !== null) return;
     // The human's `DONE` ends a room with no lead (#99). `closeRoom` waits for the wave in flight, so a
     // `DONE` typed mid-turn closes after that turn's reply is recorded. A room with a lead never reaches

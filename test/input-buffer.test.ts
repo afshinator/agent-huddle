@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { frameMessage, InputBuffer, messageText, unframeMessage } from "../src/input-buffer";
+import { damagedFrame, frameMessage, InputBuffer, messageText, unframeMessage, FRAME } from "../src/input-buffer";
 
 /**
  * #115: the strip holds a block and sends it as one message, on a terminal that gives no paste markers.
@@ -138,5 +138,39 @@ describe("a block crosses the room's line reader in one piece (#115)", () => {
     // This is the wiring the room's stdin uses; without it a block would be trimmed back into a mess.
     expect(messageText("  hello  ")).toBe("hello");
     expect(messageText(frameMessage("  one\n\n  two  "))).toBe("  one\n\n  two  ");
+  });
+});
+
+describe("a damaged block is a failure, not a shorter message (#126)", () => {
+  const block = "first\nsecond";
+
+  test("the frame carries the size it claims, in bytes rather than characters", () => {
+    // A multi-byte character is where a character count would disagree with the bytes on the wire.
+    const text = "héllo\nwörld";
+    const framed = frameMessage(text);
+    expect(framed.slice(FRAME.length).split(":")[0]).toBe(String(Buffer.byteLength(text, "utf8")));
+    expect(unframeMessage(framed)).toBe(text);
+    expect(damagedFrame(framed)).toBeNull();
+  });
+
+  test("a line cut short is refused, not decoded into a prefix of the text", () => {
+    const framed = frameMessage(block);
+    const cut = framed.slice(0, -4);
+    expect(unframeMessage(cut)).toBeNull();
+    expect(damagedFrame(cut)).toContain("short");
+  });
+
+  test("a prefix that lost the frame marker is not a frame at all", () => {
+    const payload = frameMessage(block).slice(FRAME.length);
+    expect(unframeMessage(payload)).toBeNull();
+    expect(damagedFrame(payload)).toBeNull();
+    // The room trims it as an ordinary line rather than treating it as a block.
+    expect(messageText(payload)).toBe(payload.trim());
+  });
+
+  test("characters base64 cannot carry, and a missing size, are both damage", () => {
+    expect(damagedFrame(`${FRAME}9:not base64!`)).toContain("base64");
+    expect(damagedFrame(`${FRAME}not-a-size:YWJj`)).toContain("size");
+    expect(unframeMessage(`${FRAME}9:not base64!`)).toBeNull();
   });
 });

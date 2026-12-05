@@ -137,15 +137,52 @@ export class InputBuffer {
  */
 export const FRAME = "\u0001M";
 
+/**
+ * A block crosses the room's line reader as one line, and that line carries the size it claims to be.
+ *
+ * The size is what makes a damaged block visible: base64 decodes whatever bytes it is given, so a line cut
+ * short at the terminal's own buffer would arrive as a shorter message rather than as a failure. Framing
+ * happens only on the wire, so there is nothing stored to migrate.
+ */
 export function frameMessage(text: string): string {
   if (!text.includes("\n")) return text;
-  return FRAME + Buffer.from(text, "utf8").toString("base64");
+  return `${FRAME}${Buffer.byteLength(text, "utf8")}:${Buffer.from(text, "utf8").toString("base64")}`;
 }
 
-/** The room side: a framed line back to its text, or null when the line is ordinary. */
-export function unframeMessage(line: string): string | null {
+/** A frame's text, why it is unreadable, or null when the line is not a frame at all. */
+type FrameParse = { text: string } | { damage: string } | null;
+
+function parseFrame(line: string): FrameParse {
   if (!line.startsWith(FRAME)) return null;
-  return Buffer.from(line.slice(FRAME.length), "base64").toString("utf8");
+  const rest = line.slice(FRAME.length);
+  const at = rest.indexOf(":");
+  if (at === -1) return { damage: "the block arrived without its size" };
+  const declared = Number(rest.slice(0, at));
+  if (!Number.isInteger(declared) || declared < 1) return { damage: "the block arrived with an unreadable size" };
+  const body = rest.slice(at + 1);
+  if (!/^[A-Za-z0-9+/]*={0,2}$/.test(body)) return { damage: "the block arrived with characters base64 cannot carry" };
+  const decoded = Buffer.from(body, "base64");
+  if (decoded.length !== declared) {
+    return { damage: `the block arrived short: ${decoded.length} of ${declared} bytes` };
+  }
+  return { text: decoded.toString("utf8") };
+}
+
+/** The room side: a framed line back to its text, or null when the line is ordinary or unreadable. */
+export function unframeMessage(line: string): string | null {
+  const parsed = parseFrame(line);
+  return parsed === null || "damage" in parsed ? null : parsed.text;
+}
+
+/**
+ * Why a line that looks like a block cannot be read, or null when it is fine or is not a block.
+ *
+ * The room asks this before deciding what to store: a block it cannot decode is announced, never kept as
+ * text, because the base64 of a human's message stored in the transcript is worse than a notice (#126).
+ */
+export function damagedFrame(line: string): string | null {
+  const parsed = parseFrame(line);
+  return parsed !== null && "damage" in parsed ? parsed.damage : null;
 }
 
 /**

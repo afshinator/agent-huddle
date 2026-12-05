@@ -3,7 +3,7 @@ import { rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { unframeMessage } from "../src/input-buffer";
-import { Strip } from "../src/input-strip";
+import { Strip, herdrSend } from "../src/input-strip";
 
 /**
  * #115: the strip's own path from reads to what the room receives.
@@ -162,5 +162,97 @@ describe("the paint fits the rows the terminal has, not the rows the plan reserv
     s.setRows(3);
     expect(rowsUsed(painted)).toBeLessThanOrEqual(3);
     expect(painted).toContain("e");
+  });
+});
+
+describe("a send that fails says so, and the reader keeps reading (#126)", () => {
+  /** A stand-in for `spawnSync`: the fields the strip reads, which is all this ever touches. */
+  const fakeSpawn = (result: Record<string, unknown>): typeof import("node:child_process").spawnSync =>
+    (() => result) as unknown as typeof import("node:child_process").spawnSync;
+
+  test("a send that times out says the line may or may not have arrived", () => {
+    const said: string[] = [];
+    const send = herdrSend("w1:p1", {
+      spawn: fakeSpawn({ status: null, signal: "SIGTERM", stderr: null, error: Object.assign(new Error("spawnSync herdr ETIMEDOUT"), { code: "ETIMEDOUT" }) }),
+      timeoutMs: 50,
+      write: (text) => void said.push(text),
+    });
+    send("hello");
+    expect(said).toHaveLength(1);
+    expect(said[0]).toContain("may or may not have arrived");
+  });
+
+  test("a send that cannot start names the cause instead of a colon", () => {
+    const said: string[] = [];
+    const send = herdrSend("w1:p1", {
+      spawn: fakeSpawn({
+        status: null,
+        signal: null,
+        stderr: null,
+        error: Object.assign(new Error("spawnSync herdr ENOENT"), { code: "ENOENT" }),
+      }),
+      write: (text) => void said.push(text),
+    });
+    send("hello");
+    expect(said[0]).toContain("ENOENT");
+  });
+
+  test("a send herdr refuses quotes what herdr said", () => {
+    const said: string[] = [];
+    herdrSend("w1:p1", {
+      spawn: fakeSpawn({ status: 1, signal: null, stderr: "pane not found" }),
+      write: (text) => void said.push(text),
+    })("hello");
+    expect(said[0]).toContain("pane not found");
+  });
+
+  test("a successful send says nothing on stderr", () => {
+    const said: string[] = [];
+    herdrSend("w1:p1", { spawn: fakeSpawn({ status: 0, signal: null, stderr: "" }), write: (text) => void said.push(text) })(
+      "hello",
+    );
+    expect(said).toEqual([]);
+  });
+
+  test("the strip keeps taking keystrokes after a send fails", () => {
+    let painted = "";
+    const s = new Strip({
+      roomPane: "w1:p1",
+      status: null,
+      rows: 6,
+      sendOptions: { spawn: fakeSpawn({ status: null, signal: null, stderr: null, error: new Error("ENOENT") }), write: () => {} },
+      out: (t) => void (painted = t),
+    });
+    for (const ch of "hello") s.feed(ch);
+    expect(s.feed("\r")).toBe(false);
+    s.feed("again");
+    expect(painted).toContain("again");
+  });
+});
+
+describe("the strip says what it sent, so a silent hop is visible (#126)", () => {
+  test("one line after a typed line, and the line count after a block", () => {
+    let painted = "";
+    const sent: string[] = [];
+    const s = new Strip({ roomPane: "w1:p1", status: null, rows: 6, send: (line) => void sent.push(line), out: (t) => void (painted = t) });
+    s.feed("hello\r");
+    expect(sent).toHaveLength(1);
+    expect(painted).toContain("sent one line");
+    expect(painted).not.toContain("sent 3 line");
+    s.feed("a\nb\nc");
+    s.feed("\u0016");
+    expect(painted).toContain("sent 3 lines");
+  });
+
+  test("a discarded block says nothing was sent, and the next keystroke clears the line", () => {
+    let painted = "";
+    const s = new Strip({ roomPane: "w1:p1", status: null, rows: 6, send: () => {}, out: (t) => void (painted = t) });
+    s.feed("one\ntwo");
+    s.feed("\u0003");
+    expect(painted).not.toContain("sent");
+    s.feed("hello\r");
+    expect(painted).toContain("sent one line");
+    s.feed("x");
+    expect(painted).not.toContain("sent one line");
   });
 });

@@ -1959,7 +1959,7 @@ describe("the input strip (#108)", () => {
         expect(inputs).toHaveLength(1);
         const spec = inputs[0]!.payload as { id: string; title: string; command: string[] };
         expect(spec.title).toContain("input");
-        // bash, because the relay's line editing is `read -e`.
+        // bash, because the script that clears and execs the strip is written for bash.
         expect(spec.command[0]).toBe("bash");
         // #115: the reader is this repo's program, so the script's job is only to clear and exec it, naming
         // the pane the coordinator runs in rather than a guessed one.
@@ -2066,6 +2066,18 @@ describe("the input strip (#108)", () => {
 // #117: an agent whose tool call cannot find the room's own directory is not making an agent mistake. The
 // room cannot dispatch, cannot push context, cannot report; it can only spend turns printing failures, and
 // the human has to notice. One notice, then no more dispatch until the directory is back.
+describe("a block that arrived damaged is announced, never stored (#126)", () => {
+  test("the room says one line and records nothing", async () => {
+    await harness({}, async ({ coordinator, out, store }) => {
+      coordinator.undeliverableBlock("the block arrived short: 8 of 40 bytes");
+      expect(out.join("")).toContain("a pasted block was not delivered");
+      expect(out.join("")).toContain("short");
+      // Nothing reaches the transcript: a stored base64 payload would look exactly like a message.
+      expect((await store.readMessages()).messages).toEqual([]);
+    });
+  });
+});
+
 describe("a room whose working directory is gone (#117)", () => {
   const GONE = (dir: string) => `Working directory does not exist: ${dir} Cannot execute bash commands.`;
 

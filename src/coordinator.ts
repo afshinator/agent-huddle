@@ -423,6 +423,18 @@ export class Coordinator {
     return result;
   }
 
+  /**
+   * A line that arrived as a block could not be decoded (#126).
+   *
+   * Announced in the room and never stored: the base64 of a human's message sitting in the transcript looks
+   * exactly like a message, so silence plus garbage is the one outcome worth ruling out.
+   */
+  undeliverableBlock(reason: string): void {
+    this.stdout.write(
+      roomLine("room", stampNow(), `· a pasted block was not delivered: ${reason}\n`, (h) => this.colourFor(h)),
+    );
+  }
+
   /** `targets` pins the first dispatch (pane input, #40); the chat pane leaves it unset. */
   submit(text: string, targets?: readonly string[]): Promise<SubmitResult> {
     this.inFlight += 1;
@@ -1036,7 +1048,9 @@ export class Coordinator {
         }),
         "utf8",
       );
-      // `bash`, not `sh`: `read -e` is what gives the strip line editing (arrow keys, history).
+      // `bash`, not `sh` for the pane scripts: a pane that needs line editing gets it from bash's readline.
+      // The input strip is not a `read -e` loop any more (#115): it is `src/input-strip.ts`, read in raw mode,
+      // and the arrow keys it swallows are the ones no reader here can use.
       this.inputPaneId = await this.panes.openInputPane({
         id: "input",
         title: "› input",

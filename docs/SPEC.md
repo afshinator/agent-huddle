@@ -557,8 +557,13 @@ markers, so the boundary that identifies a paste is the read: one chunk carrying
 it is a block, and it is held until the human sends it. Inside a block Enter adds a line, `Ctrl-V` starts one
 or sends it, `Ctrl-C` throws it away, and backspace deletes the last character. A typed line is unchanged: Enter
 sends it, and the room trims it as it always did. A message whose text contains a newline crosses the room's
-line reader as one framed line (`FRAME` in `src/input-buffer.ts`) and is decoded before the trim, so a block
-keeps its blank lines, its indentation and its trailing spaces. A block is one message: one dispatch decision,
+line reader as one framed line (`frameMessage` in `src/input-buffer.ts`), carrying the size it claims to be, and
+is decoded before the trim, so a block keeps its blank lines, its indentation and its trailing spaces. A frame
+that arrives damaged — cut short, altered, or carrying something base64 cannot hold — is announced in the room
+and not stored: the payload of a block looks exactly like a message, so storing it silently is the outcome the
+size exists to rule out. After a send the strip paints one line saying what left it, so a hop that goes nowhere
+is visible where the human is looking. A send that cannot start, is refused, or outlives its wait says why on
+the strip's own pane and leaves the reader reading. A block is one message: one dispatch decision,
 not one per line.
 
 The drawing above is an illustration, not a promise: the actual shape follows the tab. The manager
