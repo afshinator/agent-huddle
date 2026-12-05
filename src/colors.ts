@@ -16,6 +16,7 @@ export type Rgb = [number, number, number];
 export const AGENT_RGB: Record<string, Rgb> = {
   lead: [238, 180, 0], // 🟨, sampled from the system emoji font
   dev1: [5, 93, 242], // 🟦
+  dev2: [212, 33, 17], // 🟥, named so the slot cannot decide it (#114)
   reviewer: [185, 49, 255], // 🟪
 };
 
@@ -26,6 +27,7 @@ export const AGENT_RGB: Record<string, Rgb> = {
 export const AGENT_MARK: Record<string, string> = {
   lead: "🟨",
   dev1: "🟦",
+  dev2: "🟥",
   reviewer: "🟪",
 };
 
@@ -58,6 +60,14 @@ export const STAMP_RGB: Rgb = [120, 120, 132];
 
 const RESET = "\u001b[0m";
 
+/**
+ * The line an agent's pane carries when a turn finishes cleanly (#113).
+ *
+ * Bold, because the pane is a log: a state change has to look unlike one more `[tool]` line. It lives here
+ * with the other payloads so the escape is named once and tweaked in one place.
+ */
+export const TURN_DONE_LINE = `\u001b[1mTurn done.${RESET}`;
+
 /** `r;g;b` in the form the escape needs, or `38;5;n` in 256-colour mode. */
 function fg(rgb: Rgb): string {
   if (PALETTE_MODE === "256") return `38;5;${toAnsi256(rgb)}`;
@@ -69,9 +79,30 @@ export function paintStamp(stamp: string): string {
   return `\u001b[${fg(STAMP_RGB)}m${stamp}${RESET}`;
 }
 
-/** The SGR payload for an agent's tag, or for a fallback slot. */
+/** The SGR payload for an agent, or for a fallback slot. */
 export function colorOf(id: string, slot: number, table: Record<string, Rgb> = AGENT_RGB): string {
   return fg(table[id] ?? FALLBACK_RGB[slot % FALLBACK_RGB.length]!);
+}
+
+/**
+ * The speakers that are not agents: the human and the room itself (#114).
+ *
+ * Fixed by name, never by a roster slot: `supervisor` is the human's line and `room` is the room's own
+ * notice. The payload is the whole SGR body for the tag, so bold and colour stay one decision in one file.
+ */
+export const SPEAKER_STYLE: Record<string, { bold?: boolean; rgb?: Rgb }> = {
+  supervisor: { bold: true, rgb: [0, 168, 168] }, // teal, and no agent or fallback is that colour
+  room: { bold: true },
+};
+
+/** The SGR payload for a speaker that is not an agent, or null when the name is nobody's. */
+export function speakerStyle(handle: string): string | null {
+  const style = SPEAKER_STYLE[plainName(handle)];
+  if (style === undefined) return null;
+  const parts: string[] = [];
+  if (style.bold === true) parts.push("1");
+  if (style.rgb !== undefined) parts.push(fg(style.rgb));
+  return parts.join(";");
 }
 
 /** Rough 6x6x6 cube mapping, only used when `PALETTE_MODE` is `"256"`. */

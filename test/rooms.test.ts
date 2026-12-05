@@ -128,6 +128,14 @@ test("the dev room states its authority in every prompt, and keeps the reviewer 
     expect(text).toMatch(/`DONE`/);
   }
 
+  // The wrong-tree incident: dev2 followed the human's paste into a sibling checkout and lost its footing.
+  // The authority sentence is in both dev prompts, so a named path reads as a place to look, not to move to.
+  for (const role of ["dev1", "dev2"]) {
+    const text = await readFile(join(dir, "prompts", `${role}.md`), "utf8");
+    expect(text).toMatch(/worktree you are in is the base/i);
+    expect(text).toMatch(/never `git reset --hard origin\/main`/i);
+  }
+
   // A reviewer that can write is a third dev with no diff of its own: the tools list is the promise.
   const reviewer = loaded.allAgents.find((agent) => agent.id === "reviewer");
   expect(reviewer?.tools).not.toContain("write");
@@ -136,8 +144,7 @@ test("the dev room states its authority in every prompt, and keeps the reviewer 
   expect(new Set(loaded.allAgents.map((agent) => agent.model)).size).toBe(loaded.allAgents.length);
 });
 
-test("the repo room seats one agent per weakness, and the human still leads", async () => {
-  const dir = join(templatesDir, "repo-dev");
+test("the repo room seats one agent per weakness, and the human still leads", async () => {  const dir = join(templatesDir, "repo-dev");
   const loaded = await loadConfig(join(dir, "template.yaml"), process.cwd());
   // Same live-room shape as dev-room: the human types the work, so no lead and no ask.
   expect(loaded.config.lead).toBeUndefined();
@@ -154,6 +161,8 @@ test("the repo room seats one agent per weakness, and the human still leads", as
     expect(text).toMatch(/`DONE`/);
     // The defect a whole run was spent on: an agent that wanders into a sibling checkout.
     expect(text).toMatch(/sibling worktree/i);
+    // And the handle it kept addressing: this room has no `@lead`, so the notice was correct and useless.
+    expect(text).toMatch(/never address a handle this room does not have/i);
   }
 
   // dev1's job is verification, and the failure it is told about is prose that caches a figure.
@@ -168,6 +177,14 @@ test("the repo room seats one agent per weakness, and the human still leads", as
   const reviewer = await readFile(join(dir, "prompts", "reviewer.md"), "utf8");
   expect(reviewer).toMatch(/confident and wrong/i);
   expect(reviewer).toMatch(/proves nothing/i);
+
+  // Run 013: a reviewer that passed several paths to `grep` failed the call three times, and a dev1 that
+  // quoted five-line repeats failed `edit` five times. Both are tool shapes, so both are prompt rules.
+  expect(reviewer).toMatch(/one path per `grep` call/i);
+  for (const text of [dev1, dev2]) {
+    expect(text).toMatch(/`oldText` must be unique/i);
+    expect(text).toMatch(/edits disjoint/i);
+  }
 
   // A reviewer that can write is a third dev with no diff of its own.
   const reviewAgent = loaded.allAgents.find((agent) => agent.id === "reviewer");

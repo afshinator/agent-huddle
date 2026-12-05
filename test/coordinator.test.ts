@@ -5,8 +5,7 @@ import { execFile } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Coordinator, FAILURE_LEVEL, roomStatusOf, type FailureOp } from "../src/coordinator";
-import { colorOf } from "../src/colors";
-import { RoomStore } from "../src/store";
+import { colorOf, STAMP_RGB, stripAnsi, TURN_DONE_LINE } from "../src/colors";import { RoomStore } from "../src/store";import { turnTimings } from "../src/timings";
 import { RecordingTelemetry } from "./recording-telemetry";
 import { FakePiAgentClient } from "../src/seams/pi-agent-client";
 import { FakeHerdrPaneManager } from "../src/seams/herdr-pane-manager";
@@ -77,6 +76,9 @@ async function harness(
     debate?: boolean;
     interject?: boolean;
     restoreEcho?: () => void;
+    /** #116: the transcript width a notice is bounded to, supplied so the test does not need a terminal.
+     *  `"derived"` passes no width, so the room derives it (pane geometry, terminal, or fallback). */
+    noticeWidth?: number | "derived";
   },
   fn: (h: Harness) => Promise<void>,
 ): Promise<void> {
@@ -108,6 +110,13 @@ async function harness(
       // The strip watcher runs on a timer; tests drive it fast and supply the echo restore they can see.
       inputWatchMs: 5,
       ...(opts.restoreEcho ? { restoreEcho: opts.restoreEcho } : {}),
+      // A test room has no terminal: unless the test names a width, the width is infinite — which still
+      // reduces a multiline notice to its first line, so a test about multiline text names a width.
+      ...(opts.noticeWidth === undefined
+        ? { noticeWidth: Number.POSITIVE_INFINITY }
+        : opts.noticeWidth === "derived"
+          ? {}
+          : { noticeWidth: opts.noticeWidth }),
       ...(opts.agentStream ? { agentStream: opts.agentStream } : {}),
       ...(opts.inboxRead ? { inboxRead: opts.inboxRead } : {}),
       ...(opts.roomLogPath ? { roomLogPath: opts.roomLogPath } : {}),
@@ -317,6 +326,52 @@ describe("A pane says whether its agent has been used (#62)", () => {
     });
   }, 20_000);
 
+  // #113: the pane's last line after a turn was `<agent> — working`, so a finished agent looked like
+  // one still going. The completion line is the pane's, so the assertions read the pane stream itself.
+  test("a turn that finishes says so in the pane, after the working line", async () => {
+    await harness({ task: "do the work" }, async ({ coordinator, pi, dir }) => {
+      pi.script("lead", [{ lastText: "Got it: start\n@dev1 go" }, { lastText: "verified\nDONE" }]);
+      pi.script("dev1", [{ lastText: "Got it: go\nworked" }]);
+
+      await coordinator.boot();
+
+      const dev1 = await readFile(join(dir, "agents", "dev1", "output.log"), "utf8");
+      const lines = dev1.split("\n");
+      expect(lines).toContain("dev1 — working");
+      expect(lines).toContain(TURN_DONE_LINE);
+      expect(lines.indexOf("dev1 — working")).toBeLessThan(lines.indexOf(TURN_DONE_LINE));
+      // The bold is the whole payload in one place, so this is the token the file defines (#114's rule).
+      expect(TURN_DONE_LINE).toBe("\u001b[1mTurn done.\u001b[0m");
+    });
+  }, 20_000);
+
+  test("a turn the provider cut twice is not marked done, and its error stays visible", async () => {
+    await harness({ task: "do the work" }, async ({ coordinator, pi, dir }) => {
+      // Two cuts: the room retries a cut turn once (#119), so one cut is a retry, not a failure.
+      pi.script("lead", [
+        { lastText: null, stopReason: "error", errorMessage: "529 overloaded" },
+        { lastText: null, stopReason: "error", errorMessage: "529 overloaded" },
+      ]);
+
+      await coordinator.boot();
+
+      const lead = await readFile(join(dir, "agents", "lead", "output.log"), "utf8");
+      expect(lead).toContain("[error] turn ended on a provider error: 529 overloaded");
+      expect(lead).not.toContain(TURN_DONE_LINE);
+    });
+  }, 20_000);
+
+  test("an aborted turn is not marked done either", async () => {
+    await harness({ task: "do the work" }, async ({ coordinator, pi, dir }) => {
+      pi.script("lead", [{ aborted: true }]);
+
+      await coordinator.boot();
+
+      const lead = await readFile(join(dir, "agents", "lead", "output.log"), "utf8");
+      expect(lead).not.toContain(TURN_DONE_LINE);
+    });
+  }, 20_000);
+
   test("the idle line gives way to a working line at the agent's first activity, once", async () => {
     await harness({ task: "do the work" }, async ({ coordinator, pi, dir }) => {
       pi.script("lead", [
@@ -387,6 +442,115 @@ describe("What one turn cost (§T12)", () => {
       // Order matters: the readout closes a turn at `settled`, so a stats line after it is lost.
       expect(statsIndex).toBeLessThan(settledIndex);
       expect(JSON.parse(lines[statsIndex]!.text!)).toEqual({ tokens: 1500, cost: 0.12, toolCalls: 3 });
+    });
+  }, 20_000);
+});
+
+// #122: `onDispatch` writes the `turn_start` the readout pairs with a `settled`, and a retry is a turn
+// in fact. It has to be one in the record too — and the settle that ended attempt one has to be on disk
+// before the retry's start, or the retry's start takes attempt one's window and the readout still loses it.
+describe("A retried turn is a turn in the record (#122)", () => {
+  test("a provider cut and its retry leave one start for each settle, and one row for each", async () => {
+    await harness({ task: "do the work", color: false }, async ({ coordinator, pi, dir }) => {
+      pi.script("lead", [
+        { errorMessage: "Upstream stream ended before terminal chunk" },
+        { hold: true },
+      ]);
+      // `appendTurnStats` writes nothing for an agent whose session total is zero, so seed a spend.
+      pi.setSessionStats("lead", {
+        tokens: { input: 1200, output: 300, cacheRead: 0, cacheWrite: 0, total: 1500 },
+        cost: 0.12,
+        toolCalls: 3,
+      });
+      const run = coordinator.boot();
+
+      type Line = { ts: string; event: string; text: string };
+      const logPath = join(dir, "agents", "lead", "log.jsonl");
+      const readLog = async (): Promise<Line[]> => {
+        const out: Line[] = [];
+        // The file does not exist until the agent is spawned, and a line mid-write is not a record yet.
+        for (const raw of (await readFile(logPath, "utf8").catch(() => "")).split("\n")) {
+          if (raw.trim() === "") continue;
+          try {
+            out.push(JSON.parse(raw) as Line);
+          } catch {
+            // a line still being written is not a record yet
+          }
+        }
+        return out;
+      };
+      // The log writes are queued behind the turn, so wait for the record rather than reading once.
+      const waitForSettles = async (count: number): Promise<Line[]> => {
+        const deadline = Date.now() + 5000;
+        for (;;) {
+          const lines = await readLog();
+          if (lines.filter((l) => l.event === "settled").length >= count || Date.now() > deadline) return lines;
+          await new Promise((resolve) => setTimeout(resolve, 5));
+        }
+      };
+
+      // Let attempt one's close land, then charge the retry a larger session total: with one total for both
+      // attempts the second row would carry the delta of nothing, and "attributed to it" would be a sum.
+      await waitForSettles(1);
+      pi.setSessionStats("lead", {
+        tokens: { input: 1400, output: 600, cacheRead: 0, cacheWrite: 0, total: 2000 },
+        cost: 0.2,
+        toolCalls: 4,
+      });
+      await waitUntil(() => pi.calls.filter((c) => c.op === "prompt").length >= 2, 2000);
+      pi.release("lead", "done\nDONE");
+      await run;
+
+      const lines = await waitForSettles(2);
+      const events = lines.map((l) => l.event);
+      const firstTurn = events.indexOf("turn_start");
+      // No `deltas` in the script: each streamed chunk would add a line to the window.
+      expect(events.slice(firstTurn)).toEqual([
+        "turn_start",
+        "error",
+        "stats",
+        "settled",
+        "turn_start",
+        "stats",
+        "settled",
+      ]);
+
+      // `turnTimings` closes a turn at `settled`, so one row per settle is what the readout needs — and each
+      // row carries its own attempt's spend, compared line for line with the `stats` records.
+      const rows = turnTimings("lead", lines);
+      expect(rows).toHaveLength(lines.filter((l) => l.event === "settled").length);
+      const recorded = lines
+        .filter((l) => l.event === "stats")
+        .map((l) => (JSON.parse(l.text) as { tokens: number }).tokens);
+      expect(rows.map((r) => r.tokens)).toEqual(recorded);
+      // The attempts were charged different totals, so the last row is the retry's own spend, not a neighbour's.
+      expect(rows.at(-1)!.tokens).toBeGreaterThan(0);
+
+      // One retried turn still posts one agent message: the room's contract does not change.
+      const messages = (await readFile(join(dir, "messages.jsonl"), "utf8"))
+        .trim()
+        .split("\n")
+        .map((l) => JSON.parse(l) as { kind: string; from: string });
+      expect(messages.filter((m) => m.kind === "agent" && m.from === "lead")).toHaveLength(1);
+    });
+  }, 20_000);
+
+  test("the retry starts with a fresh record: attempt one's streamed text is not attempt two's reply", async () => {
+    await harness({ task: "do the work", color: false, turnTimeoutMs: 250 }, async ({ coordinator, pi, dir }) => {
+      // Attempt one says something and is cut; the retry never settles, so it ends on the turn timeout.
+      pi.script("lead", [
+        { deltas: ["attempt one's words"], errorMessage: "Upstream stream ended before terminal chunk" },
+        { hold: true },
+      ]);
+      await coordinator.boot();
+
+      const messages = (await readFile(join(dir, "messages.jsonl"), "utf8"))
+        .trim()
+        .split("\n")
+        .map((l) => JSON.parse(l) as { kind: string; from: string; text: string });
+      // `trace.begin` before the retry prompt is what clears the streamed record: without it, the retry
+      // times out holding attempt one's text, and posts it as its own reply (#119's guard, #122).
+      expect(messages.filter((m) => m.kind === "agent" && m.text.includes("attempt one's words"))).toHaveLength(0);
     });
   }, 20_000);
 });
@@ -522,9 +686,10 @@ describe("What a room message is allowed to look like (§room)", () => {
 
       const text = out.join("");
       // The room speaks as itself, with a clock and a `·` marker: attributable, and still not a
-      // participant's message (#65).
-      expect(text).toMatch(/\d\d:\d\d:\d\d \[room\] · @lead answered a direct message without "Got it: …"/);
-      expect(text).not.toMatch(/\d\d:\d\d:\d\d \[lead\] @lead answered/);
+      // participant's message (#65). Styling is #114's business, so the claim is read off the plain text.
+      const plain = stripAnsi(text);
+      expect(plain).toMatch(/\d\d:\d\d:\d\d \[room\] · @lead answered a direct message without "Got it: …"/);
+      expect(plain).not.toMatch(/\d\d:\d\d:\d\d \[lead\] @lead answered/);
     });
   }, 20_000);
 });
@@ -549,8 +714,26 @@ describe("Agent colours in the room (#66)", () => {
     });
   }, 20_000);
 
-  test("a pane title carries a coloured mark, since it cannot carry an escape", async () => {
-    await harness({ task: "do the work", color: true }, async ({ coordinator, pi, panes }) => {
+  // #114: the supervisor and the room are speakers too. Their styles are fixed by name, and the clock
+  // beside each line keeps its own colour, so nothing about a speaker's style lands on the time.
+  test("the supervisor and the room are styled by name, and dev2 by identity", async () => {
+    await harness({ leadless: true, debate: true, color: true }, async ({ coordinator, pi, out }) => {
+      pi.script("dev2", [{ lastText: "nothing to report" }]);
+      await coordinator.boot();
+      await coordinator.submit("@dev2 say hi");
+      // A line that addresses nobody prints the room's own notice, the other speaker in the transcript.
+      await coordinator.submit("just thinking out loud");
+
+      const text = out.join("");
+      const clock = `\\u001b\\[38;2;${STAMP_RGB.join(";")}m\\d{2}:\\d{2}:\\d{2}\\u001b\\[0m`;
+      // Bold teal on the tag, the clock's own grey on the clock: the style is the speaker's, not the line's.
+      expect(text).toMatch(new RegExp(`${clock} \\u001b\\[1;38;2;0;168;168m\\[supervisor\\]\\u001b\\[0m`));
+      expect(text).toMatch(new RegExp(`${clock} \\u001b\\[1m\\[room\\]\\u001b\\[0m`));
+      expect(text).toContain(`\u001b[${colorOf("dev2", 2)}m[dev2]\u001b[0m`);
+    });
+  }, 20_000);
+
+  test("a pane title carries a coloured mark, since it cannot carry an escape", async () => {    await harness({ task: "do the work", color: true }, async ({ coordinator, pi, panes }) => {
       pi.script("lead", [{ lastText: "Got it: start\nDONE" }]);
       await coordinator.boot();
 
@@ -1457,6 +1640,139 @@ describe("a failure the harness reported reaches the room (#82)", () => {
       expect(lines.some((l) => l.includes("grep never ran"))).toBe(true);
       expect(lines.some((l) => l.includes("bash 0ms"))).toBe(true);
       expect(lines.some((l) => l.includes("grep 0ms"))).toBe(false);
+
+      await coordinator.shutdown();
+      await boot.catch(() => undefined);
+    });
+  }, 20_000);
+});
+
+describe("a failure notice is bounded to the room's width (#116)", () => {
+  const WIDTH = 100;
+  const DUMP =
+    "Tool call was not executed: the response hit the output token limit while writing the file\n" +
+    "second line that must not reach the room\n" +
+    "third line that must not reach the room either";
+
+  test("a multiline tool failure is one bounded notice, and the pane and log keep the whole reason", async () => {
+    await harness({ task: "write the file", noticeWidth: WIDTH }, async ({ coordinator, pi, out, store, dir }) => {
+      pi.script("lead", [{ hold: true }]);
+      const boot = coordinator.boot();
+      await waitUntil(() => pi.calls.some((c) => c.op === "prompt"), 2000);
+
+      pi.toolFailed("lead", "write", DUMP, { toolCallId: "c116" });
+      const notice = await waitForMessage(store, (m) => m.kind === "notice" && m.text.includes("tool write failed"), 5_000);
+      expect(notice.text).not.toContain("second line");
+
+      // The store write and its print are two steps: wait for the printed line, not just the record.
+      await waitUntil(() => out.some((line) => line.includes("tool write failed")), 5_000);
+      const printed = out.filter((line) => line.includes("tool write failed"));
+      expect(printed).toHaveLength(1);
+      const visible = printed[0]!.trimEnd();
+      expect(visible.split("\n")).toHaveLength(1);
+      expect(visible.endsWith("…")).toBe(true);
+      expect(visible.length).toBeLessThanOrEqual(WIDTH);
+
+      // The full reason stays where the ticket says it does: the agent's pane and its machine log.
+      const pane = await waitForText(join(dir, "agents", "lead", "output.log"), "third line", 5_000);
+      expect(pane).toContain(DUMP);
+      const log = await waitForText(join(dir, "agents", "lead", "log.jsonl"), "third line", 5_000);
+      expect(log).toContain("second line that must not reach the room");
+
+      await coordinator.shutdown();
+      await boot.catch(() => undefined);
+    });
+  }, 20_000);
+
+  test("a multiline provider error uses the same summary rule", async () => {
+    await harness({ task: "do the work", noticeWidth: WIDTH }, async ({ coordinator, pi, out, telemetry, dir }) => {
+      pi.script("lead", [{ lastText: null, stopReason: "error", errorMessage: DUMP }]);
+      await coordinator.boot();
+
+      await waitUntil(() => out.some((line) => line.includes("turn ended on a provider error")), 5_000);
+      const printed = out.filter((line) => line.includes("turn ended on a provider error"));
+      expect(printed).toHaveLength(1);
+      const visible = printed[0]!.trimEnd();
+      expect(visible.split("\n")).toHaveLength(1);
+      expect(visible.endsWith("…")).toBe(true);
+      expect(visible.length).toBeLessThanOrEqual(WIDTH);
+
+      const log = await waitForText(join(dir, "agents", "lead", "log.jsonl"), "third line", 5_000);
+      expect(log).toContain("second line that must not reach the room");
+      expect(telemetry.errors).toEqual(["turn ended on a provider error"]);
+    });
+  }, 20_000);
+
+  test("an agent error's multiline message is bounded by the same rule, and the log keeps it whole", async () => {
+    await harness({ task: undefined, noticeWidth: WIDTH }, async ({ coordinator, pi, out, store, dir }) => {
+      await coordinator.boot();
+      pi.script("lead", [{ hold: true }]);
+      const submit = coordinator.submit("@lead go");
+      await waitUntil(() => pi.calls.some((c) => c.op === "prompt"), 2000);
+
+      // The second builder: the agent client's `error` event while the chain is still active, so
+      // `handleAgentError` builds the notice. Scripting the error into the turn instead would reject the
+      // settle first, the chain would halt, and the notice that lands is the turn loop's own (out of scope).
+      pi.agentError("lead", new Error(DUMP));
+      const notice = await waitForMessage(store, (m) => m.kind === "notice" && m.text.includes("Tool call was not executed"), 5_000);
+      expect(notice.text).not.toContain("second line");
+
+      await waitUntil(() => out.some((line) => line.includes("Tool call was not executed")), 5_000);
+      const printed = out.filter((line) => line.includes("Tool call was not executed"));
+      expect(printed).toHaveLength(1);
+      const visible = printed[0]!.trimEnd();
+      expect(visible.split("\n")).toHaveLength(1);
+      expect(visible.endsWith("…")).toBe(true);
+      expect(visible.length).toBeLessThanOrEqual(WIDTH);
+
+      const pane = await waitForText(join(dir, "agents", "lead", "output.log"), "third line", 5_000);
+      expect(pane).toContain(DUMP);
+      const log = await waitForText(join(dir, "agents", "lead", "log.jsonl"), "third line", 5_000);
+      expect(log).toContain("second line that must not reach the room");
+
+      pi.release("lead");
+      await submit.catch(() => undefined);
+    });
+  }, 20_000);
+
+  test("the width comes from the pane manager's own chat pane when the room reports one", async () => {
+    await harness({ task: "write the file", noticeWidth: "derived" }, async ({ coordinator, pi, out, panes }) => {
+      // No noticeWidth: this is the derivation the ticket names, not the test seam.
+      panes.setLayoutReport({
+        tab: { width: 160, height: 40 },
+        orientation: "beside",
+        chat: { x: 0, y: 0, width: 70, height: 40 },
+        panes: [],
+      });
+      pi.script("lead", [{ hold: true }]);
+      const boot = coordinator.boot();
+      await waitUntil(() => pi.calls.some((c) => c.op === "prompt"), 2000);
+
+      pi.toolFailed("lead", "write", DUMP, { toolCallId: "c116c" });
+      await waitUntil(() => out.some((line) => line.includes("tool write failed")), 5_000);
+      const visible = out.find((line) => line.includes("tool write failed"))!.trimEnd();
+      expect(visible.endsWith("…")).toBe(true);
+      expect(visible.length).toBeLessThanOrEqual(70);
+
+      await coordinator.shutdown();
+      await boot.catch(() => undefined);
+    });
+  }, 20_000);
+
+  test("a short reason is printed as it was said, with no ellipsis", async () => {
+    const SHORT = "Tool call was not executed: the response hit the output token limit";
+    // Wider than the short line: this case is about not truncating what fits, so the width must fit it.
+    await harness({ task: "write the file", noticeWidth: 140 }, async ({ coordinator, pi, out }) => {
+      pi.script("lead", [{ hold: true }]);
+      const boot = coordinator.boot();
+      await waitUntil(() => pi.calls.some((c) => c.op === "prompt"), 2000);
+
+      pi.toolFailed("lead", "write", SHORT, { toolCallId: "c116b" });
+      await waitUntil(() => out.some((line) => line.includes("tool write failed")), 5_000);
+      const visible = out.find((line) => line.includes("tool write failed"))!.trimEnd();
+      expect(visible.endsWith("…")).toBe(false);
+      expect(visible).toContain(`agent lead: tool write failed: ${SHORT}`);
+      expect(visible.length).toBeLessThanOrEqual(140);
 
       await coordinator.shutdown();
       await boot.catch(() => undefined);

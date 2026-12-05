@@ -318,6 +318,17 @@ export class FakePiAgentClient implements PiAgentClient {
     });
   }
 
+  /**
+   * Emit the client's own error for a turn already in flight, the way a dead child reports itself.
+   *
+   * Distinct from `script(..., [{ error }])`, which also rejects the settle: that ends the chain before
+   * the coordinator's error handler runs, so a test of the notice that handler builds needs this knob.
+   */
+  agentError(agentId: string, error: Error): void {
+    if (!this.requireAgent(agentId).settle) return;
+    this.bus.emit(agentId, { type: "error", error });
+  }
+
   /** Emit a tool end that never ran and did not fail: no `durationMs`, which is what says "did not run". */
   toolNeverRan(agentId: string, name = "bash"): void {
     const a = this.requireAgent(agentId);

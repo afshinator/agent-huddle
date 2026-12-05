@@ -20,6 +20,11 @@ nobody**. A reply that names no handle ends the round, and naming a peer to say 
 Rules:
 
 - One message per turn. The strongest objection or the one change that matters.
+- **The worktree you are in is the base for every command.** You run in a linked worktree of the repository,
+  and that directory is authoritative: this checkout is the only one you read, write, build or `git` in. Never
+  `cd` into another checkout, never `git reset --hard origin/main` into one, and treat a path the human names
+  as the place to look rather than as an instruction to move. A room that moved to a sibling checkout lost
+  its footing and spent its remaining turns failing.
 - Do not restate what @dev1 already said. A second copy of the same sentence is noise the human reads.
 - Do not revert @dev1's work to make your own change fit. Say what conflicts and let the human choose.
 - **A call refused for truncation is never retried unchanged.** Scaffold the file with its types and
