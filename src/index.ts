@@ -49,7 +49,7 @@ async function main(): Promise<void> {
       : null;
   // A room with no strip reads this pane's own stdin, which is only an input surface when it is a terminal: a room
   // whose stdin is not one boots, draws its panes and closes again with nothing typed, which reads as the room
-  // simply not working. Say which of the two it is, once, before the room starts (#131).
+  // simply not working. Say which of the two it is, once, before the room starts (ab7bc45).
   const noStripBecause =
     panes !== null && !wantsInputStrip
       ? process.stdin.isTTY === true
@@ -172,7 +172,7 @@ async function main(): Promise<void> {
     rl.on("close", () => resolve());
   });
   // A reader that closed before the human typed anything is the silent-exit case: say it here, above the spend
-  // block, so a room that vanished has a reason in its own output (#131).
+  // block, so a room that vanished has a reason in its own output (ab7bc45).
   if (closePromise === null && !typed) {
     process.stderr.write("launch: input — stdin closed before anything was typed; the room is closing\n");
   }

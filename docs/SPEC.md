@@ -555,7 +555,7 @@ if it dies, echo comes back and the room says once that typing has moved to the 
 strip that cannot be opened fails the boot instead, since there is nothing to fall back to. A room started with
 no input surface at all — `HERDR_PANE_ID` unset, or stdin not a terminal — prints why, once, before it boots:
 that room draws its panes and closes the moment boot ends, and silence there reads as a room that simply does
-not work (#131).
+not work (ab7bc45).
 
 **The room hears itself once at boot (#124).** A room whose relay cannot reach its own stdin looks alive — panes laid out, transcript header printed, the strip taking keystrokes — and loses every line. That was seen in run `015-open-tickets` and never explained, so the room does not ask why: after its reader is listening it types a nonce through the same `herdr pane run` the human's lines use, swallows it when it comes back, and otherwise notices once that input is not reaching it, naming the pane the relay was told to use. A room that hears its own probe says nothing. The probe is not a message: it is never stored and never dispatched.
 
@@ -587,7 +587,7 @@ panes using herdr's measured rule that the pane being split keeps `(n-k)/(n-k+1)
 order does not depend on which end a split lands on. When the tab cannot meet those floors the manager
 asks for a plan under the small floors (`SMALL_*` in the same file) and boots with it, saying once that
 the panes are below the readable size: a tab narrower than the readable floors is an ordinary terminal,
-and "open the room in a bigger tab" is an instruction its owner cannot follow (#130). A tab that cannot
+and "open the room in a bigger tab" is an instruction its owner cannot follow (f8d273e). A tab that cannot
 meet the small floors either fails with one line naming the size and the agent count (#56).
 
 Rules:

@@ -128,7 +128,7 @@ describe("HerdrPaneManagerReal layout", () => {
     });
   }, 20_000);
 
-  test("panes smaller than the readable floor are used and said out loud, not refused (#130)", async () => {
+  test("panes smaller than the readable floor are used and said out loud, not refused (f8d273e)", async () => {
     // A 120x40 terminal is an ordinary laptop size, and the readable floors refused it outright: "open the room in a
     // bigger tab" is an instruction a human on a fixed terminal cannot follow. Twelve panes in 176x49 are below
     // those floors too, and that is the case this pins.

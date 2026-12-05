@@ -203,7 +203,7 @@ export class HerdrPaneManagerReal implements HerdrPaneManager {
       inputRows: 0,
     });
     // A tab narrower than the readable floors was refused outright, which asks a human on a fixed terminal to do
-    // something they cannot (#130). Small panes beat no room; the room says once that it settled for them.
+    // something they cannot (f8d273e). Small panes beat no room; the room says once that it settled for them.
     const small =
       readable === null
         ? chooseLayout({

@@ -45,7 +45,7 @@ export const CHAT_SHARE = 0.5;
 export const INPUT_ROWS = 4;
 
 /**
- * The floors a tab gets when it cannot meet the readable ones (#130).
+ * The floors a tab gets when it cannot meet the readable ones (f8d273e).
  *
  * A terminal narrower than the readable floors was refused outright — "open the room in a bigger tab" — which is
  * an instruction a human on a fixed terminal cannot follow. A small room beats no room: the plan relaxes to these

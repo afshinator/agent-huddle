@@ -139,7 +139,7 @@ describe("chooseLayout", () => {
     expect(chooseLayout({ width: 181, height: 40, count: 3, inputRows: INPUT_ROWS, minChatRows: 40 })).toBeNull();
   });
 
-  test("the small floors are what let an ordinary terminal host a room at all (#130)", () => {
+  test("the small floors are what let an ordinary terminal host a room at all (f8d273e)", () => {
     // 120x40 is the size of a laptop terminal, and the readable floors have no plan for it: the room refused to
     // boot with "open the room in a bigger tab". The relaxed floors give a chat pane across the full width and the
     // agents below it, which is what the manager asks for when the readable plan is null.
