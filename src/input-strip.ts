@@ -160,30 +160,34 @@ export class Strip {
     // The room's own note wins over this pane's confirmation: it says what became of the line.
     const status = fromRoom === "" ? (this.sent ?? "") : fromRoom;
     const rows = this.height;
-    // The paint fits the rows the terminal actually has, because it is the terminal that decides and not the
-    // plan: herdr handed the strip two rows where the layout reserved four (#125). Rows are spent in priority
-    // order from the bottom — the footer that says how to send, then the text being built, then the room's
-    // note, then the banner — so a pane too short for everything drops the least useful whole instead of
-    // scrolling the most useful away. The "… N earlier" counter is one of the body's rows, not an extra one.
+    // The text being typed goes on the prompt's own line, after it, exactly as in any text box: a prompt with a row
+    // to itself leaves the caret on an empty line while the characters appear above it, which reads as broken. The
+    // paint fits the rows the terminal actually has, because the terminal decides and not the plan (#125): the
+    // banner and the room's note are dropped whole when they do not fit, and the "… N earlier" counter counts as
+    // one of the text's own rows.
     const banner = `type here — ${HINT}`;
-    const footer = this.input.block ? "── Enter sends · Ctrl-C discards ──" : ">";
+    const prompt = "> ";
     const statusLines = status === "" ? [] : ["", status.trimEnd()];
-    let room = Math.max(0, rows - 1); // the footer's row, always spent
-    const all = this.input.buffer.split("\n");
-    const body: string[] = [];
-    // An empty buffer is no row at all: spending one on a blank line would starve the banner that tells the
-    // human the pane takes typing, in exactly the panes with no room to spare.
-    if (room > 0 && !(all.length === 1 && all[0] === "")) {
-      const truncated = all.length > room;
-      const tail = truncated ? Math.max(0, room - 1) : all.length;
-      if (truncated) body.push(`… ${all.length - tail} earlier line(s)`);
-      body.push(...(tail === 0 ? [] : all.slice(-tail)));
-    }
-    room -= body.length;
-    const shownStatus = statusLines.length <= room ? statusLines : [];
+    const shownBanner = rows >= 2 ? [banner] : [];
+    let room = rows - shownBanner.length;
+    const shownStatus = statusLines.length <= room - 1 ? statusLines : [];
     room -= shownStatus.length;
-    const shownBanner = room >= 1 ? [banner] : [];
-    const lines = [...shownBanner, ...shownStatus, ...body, footer];
+    // One row always belongs to the prompt line; what is left shows the earlier lines of a block.
+    const available = Math.max(1, room);
+    const all = this.input.buffer.split("\n");
+    let shown = all;
+    const head: string[] = [];
+    if (all.length > available) {
+      // The counter competes for the same rows as the lines it counts: with one row to spare there is room for a
+      // line, not for a line and a count of the ones it replaced.
+      const withCounter = available - 1 >= 1 ? 1 : 0;
+      const keep = Math.max(1, available - withCounter);
+      shown = all.slice(-keep);
+      if (withCounter === 1) head.push(`… ${all.length - keep} earlier line(s)`);
+    }
+    const above = [...head, ...shown.slice(0, -1)];
+    const current = shown[shown.length - 1] ?? "";
+    const lines = [...shownBanner, ...shownStatus, ...above, `${prompt}${current}`];
     // The clear goes before the first line rather than on one of its own: joined into the list it would spend a
     // newline, pushing every row down one and costing a row the pane may not have. And no trailing newline — it
     // moves the cursor a row past the paint, so a pane the paint fills scrolls on every keystroke and the caret

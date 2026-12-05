@@ -57,11 +57,13 @@ describe("the strip hands the room one message per send (#115)", () => {
     expect(fed("\u0004")).toBe(true);
   });
 
-  test("the paint shows the block and says Enter sends it", () => {
+  test("the paint shows the block with the prompt in front of the line being typed", () => {
     const { fed, painted } = strip();
     fed("one\ntwo");
     expect(painted()).toContain("Enter sends");
-    expect(painted()).toContain("one\ntwo");
+    expect(painted()).toContain("one");
+    // The caret's row carries the prompt and the text it is typing, not the prompt alone.
+    expect(painted()).toContain("> two");
   });
 
   test("a block taller than the pane shows its tail, so the send hint stays on screen", () => {
@@ -107,14 +109,16 @@ describe("the paint fits the rows the terminal has, not the rows the plan reserv
     return path;
   };
 
-  test("a paint leaves the cursor on its last line, so nothing scrolls and a caret is visible", () => {
-    // A trailing newline moves the cursor a row past the paint: in a pane the paint fills, the terminal scrolls
-    // on every keystroke and the caret ends up below the visible area (#128).
+  test("a paint leaves the cursor after what is being typed, on the prompt's own line", () => {
+    // A trailing newline moves the cursor a row past the paint: in a pane the paint fills, the terminal scrolls on
+    // every keystroke and the caret ends up below the visible area (#128). A prompt with a row to itself leaves the
+    // caret on an empty line while the characters land above it.
     const one = paint(4, "hello");
     expect(one.endsWith("\n")).toBe(false);
-    expect(one.endsWith(">")).toBe(true);
+    expect(one.endsWith("> hello")).toBe(true);
     const block = paint(4, "one\ntwo");
     expect(block.endsWith("\n")).toBe(false);
+    expect(block.endsWith("> two")).toBe(true);
   });
 
   test("a plain paint, a truncated block and a status note each stay inside the pane", () => {
@@ -140,14 +144,14 @@ describe("the paint fits the rows the terminal has, not the rows the plan reserv
     }
   });
 
-  test("a two-row pane still shows the buffer and how to send it", () => {
+  test("a two-row pane still shows the hint and the line being typed", () => {
     const typed = paint(2, "hello");
     expect(rowsUsed(typed)).toBeLessThanOrEqual(2);
-    expect(typed).toContain("hello");
-    expect(typed).toContain(">");
+    expect(typed).toContain("> hello");
     const block = paint(2, "one\ntwo");
     expect(rowsUsed(block)).toBeLessThanOrEqual(2);
     expect(block).toContain("Enter sends");
+    expect(block).toContain("> two");
   });
 
   test("an empty buffer spends no row, so a short pane can still say it takes typing", () => {
@@ -157,12 +161,11 @@ describe("the paint fits the rows the terminal has, not the rows the plan reserv
     expect(empty).toContain(">");
   });
 
-  test("a one-row pane paints the footer and nothing else", () => {
+  test("a one-row pane paints the prompt line and nothing else", () => {
     const one = paint(1, "hello");
     expect(rowsUsed(one)).toBeLessThanOrEqual(1);
-    expect(one).toContain(">");
+    expect(one).toContain("> hello");
     expect(one).not.toContain("type here");
-    expect(one).not.toContain("hello");
   });
 
   test("a resize repaints to the new height instead of scrolling the old one", () => {
