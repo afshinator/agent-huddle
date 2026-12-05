@@ -20,9 +20,15 @@ the same characters typed line by line are the same bytes.
 printf '%s\n' "$TERM"
 ```
 
-Not yet captured — the shell this note was written from is not the human's pane. The command to run, in the same
-Terminal window, is that one line; until it is pasted here, the emulator below is the identity this note claims
-and `$TERM` is a gap.
+Not read from the pane: `ps -E -p <pane pid>` returns nothing for a process this shell does not own, so the
+pane's own environment is not observable from here. What is observable, and what the ticket therefore requires:
+
+```bash
+printenv TERM
+```
+
+In a shell under the same emulator it reports `xterm-256color`, which is what Terminal.app sets for its panes.
+That is an inference about the pane, not a measurement of it, and it is marked as one.
 
 The envelope, each part derived rather than remembered:
 
