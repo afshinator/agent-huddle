@@ -106,6 +106,16 @@ describe("the paint fits the rows the terminal has, not the rows the plan reserv
     return path;
   };
 
+  test("a paint leaves the cursor on its last line, so nothing scrolls and a caret is visible", () => {
+    // A trailing newline moves the cursor a row past the paint: in a pane the paint fills, the terminal scrolls
+    // on every keystroke and the caret ends up below the visible area (#128).
+    const one = paint(4, "hello");
+    expect(one.endsWith("\n")).toBe(false);
+    expect(one.endsWith(">")).toBe(true);
+    const block = paint(4, "one\ntwo");
+    expect(block.endsWith("\n")).toBe(false);
+  });
+
   test("a plain paint, a truncated block and a status note each stay inside the pane", () => {
     expect(rowsUsed(paint(4, "hello"))).toBeLessThanOrEqual(4);
     expect(rowsUsed(paint(4, "l1\nl2\nl3\nl4\nl5\nl6"))).toBeLessThanOrEqual(4);

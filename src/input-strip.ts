@@ -184,7 +184,9 @@ export class Strip {
     room -= shownStatus.length;
     const shownBanner = room >= 1 ? [banner] : [];
     const lines = [CLEAR, ...shownBanner, ...shownStatus, ...body, footer];
-    (this.opts.out ?? ((text: string) => process.stdout.write(text)))(`${lines.join("\n")}\n`);
+    // No trailing newline: writing one moves the cursor a row below the last line, so in a pane whose height is
+    // the paint's own height the terminal scrolls on every keystroke and the caret sits out of sight (#128).
+    (this.opts.out ?? ((text: string) => process.stdout.write(text)))(lines.join("\n"));
   }
 }
 
