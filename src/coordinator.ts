@@ -134,6 +134,15 @@ export class Coordinator {
   private persistQueue: Promise<void> = Promise.resolve();
   private submitQueue: Promise<unknown> = Promise.resolve();
   private readonly agentLogs = new Map<string, string>();
+  /**
+   * One agent's log writes, chained in the order the room decided them (#122).
+   *
+   * A settle is two lines — `stats` then `settled` — and the turn loop is free to dispatch the next turn
+   * the moment the settle resolves. Written independently, the next turn's `turn_start` could land between
+   * them, and the readout pairs a start with the next settle: the attempt whose start was overwritten is
+   * then dropped along with its tokens.
+   */
+  private readonly agentLogQueue = new Map<string, Promise<void>>();
   /** Last spend snapshot per agent, so each turn records its own delta (#T12). */
   private readonly lastStats = new Map<string, { tokens: number; cost: number | null }>();
   private readonly agentStream: AgentStream;
@@ -367,14 +376,8 @@ export class Coordinator {
               runtime.lastActivityAt = this.now();
             }
             // Stats first: the readout closes a turn at `settled`, so anything after it belongs to no turn.
-            this.watchFailure(
-              "agent log write",
-              agent.id,
-              (async () => {
-                await this.appendTurnStats(agent.id);
-                await this.appendAgentLog(agent.id, "settled", r.lastText ?? "");
-              })(),
-            );
+            // Both lines are one queued write, so the next turn's start cannot land between them (#122).
+            this.watchFailure("agent log write", agent.id, this.recordSettled(agent.id, r.lastText ?? ""));
             // One call closes the turn: the stream prints the settled text itself when the turn
             // showed nothing, so the room has no fallback condition of its own (#87).
             this.chat.end(agent.id);
@@ -852,10 +855,31 @@ export class Coordinator {
     this.watchFailure("agent pane write", agentId, this.agentStream.line(agentId, `${plainName(handle)} — working`));
   }
 
-  private async appendAgentLog(agentId: string, event: string, text: string): Promise<void> {
+  private appendAgentLog(agentId: string, event: string, text: string): Promise<void> {
+    return this.enqueueAgentLog(agentId, () => this.writeAgentLogLine(agentId, event, text));
+  }
+
+  /** One agent's turn close: what it spent, then the line that closes it, as one ordered write. */
+  private recordSettled(agentId: string, text: string): Promise<void> {
+    return this.enqueueAgentLog(agentId, async () => {
+      await this.appendTurnStats(agentId);
+      await this.writeAgentLogLine(agentId, "settled", text);
+    });
+  }
+
+  /** One line, now: the caller has already ordered it (see `enqueueAgentLog`). */
+  private async writeAgentLogLine(agentId: string, event: string, text: string): Promise<void> {
     const path = this.agentLogs.get(agentId);
     if (!path) return;
     await appendFile(path, JSON.stringify({ ts: this.now(), event, text }) + "\n", "utf8");
+  }
+
+  /** Queue a log write behind the ones already decided for that agent, so call order is file order. */
+  private enqueueAgentLog(agentId: string, write: () => Promise<void>): Promise<void> {
+    const pending = (this.agentLogQueue.get(agentId) ?? Promise.resolve()).then(write, write);
+    // The chain keeps going when a write fails: one refused line must not silence the rest of the log.
+    this.agentLogQueue.set(agentId, pending.catch(() => undefined));
+    return pending;
   }
 
   /**
@@ -898,7 +922,9 @@ export class Coordinator {
     // One unknown cost makes the turn's cost unknown, never partly known.
     const cost = stats.cost === null || prev.cost === null ? null : stats.cost - prev.cost;
     this.lastStats.set(agentId, { tokens: stats.tokens.total, cost: stats.cost });
-    await this.appendAgentLog(
+    // Inside the settle's queued write (`recordSettled`), so this line cannot drift past the `settled` it
+    // belongs to.
+    await this.writeAgentLogLine(
       agentId,
       "stats",
       JSON.stringify({ tokens: stats.tokens.total - prev.tokens, cost, toolCalls: stats.toolCalls }),
