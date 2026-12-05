@@ -15,10 +15,7 @@ import { frameMessage, type Action, InputBuffer } from "./input-buffer";
 import { INPUT_ROWS } from "./layout";
 
 const CLEAR = "\u001b[2J\u001b[H";
-const HINT = "Enter sends · paste fills the box, then Enter · Ctrl-C: discard";
-
-/** How long a `herdr` call may take before the strip stops waiting for it and says so. */
-export const SEND_TIMEOUT_MS = 5000;
+/** How long a `herdr` call may take before the strip stops waiting for it and says so. */export const SEND_TIMEOUT_MS = 5000;
 
 /** What a send may be given, so a test can drive it without a herdr binary. */
 export interface SendOptions {
@@ -77,8 +74,6 @@ export class Strip {
   private statusText = "";
   /** The terminal's height. `INPUT_ROWS` is only the answer when the terminal cannot give one. */
   private height: number;
-  /** What the last send handed over, painted where the room's own note goes until the next keystroke. */
-  private sent: string | null = null;
 
   constructor(private readonly opts: StripOptions) {
     this.height = opts.rows ?? process.stdout.rows ?? INPUT_ROWS;
@@ -93,8 +88,6 @@ export class Strip {
 
   /** One read of bytes. Returns true when the strip should end. */
   feed(chunk: string): boolean {
-    // A new keystroke is newer than the last send's confirmation.
-    if (chunk !== "") this.sent = null;
     for (const action of this.input.feed(chunk)) {
       if (this.apply(action)) return true;
     }
@@ -112,10 +105,8 @@ export class Strip {
           return false;
         }
         this.deliver(frameMessage(text));
-        // One line saying what left this pane: a hop that goes nowhere is otherwise invisible to the human and
-        // readable only by comparing the transcript with what they thought they typed (#126).
-        const lines = text.split("\n").length;
-        this.sent = lines === 1 ? "sent one line" : `sent ${lines} lines`;
+        // Nothing is painted for a send that worked: the room's transcript shows the line, which is how every chat
+        // client confirms a message. Only a send that failed is said out loud (#126).
         this.statusText = "";
         this.render();
         return false;
@@ -157,20 +148,18 @@ export class Strip {
 
   render(): void {
     const fromRoom = this.status();
-    // The room's own note wins over this pane's confirmation: it says what became of the line.
-    const status = fromRoom === "" ? (this.sent ?? "") : fromRoom;
+    // The room's own note is the only thing that goes above the prompt: it says what became of the last line when
+    // something went wrong. A send that worked says nothing here — the transcript already has it.
+    const status = fromRoom;
     const rows = this.height;
-    // The text being typed goes on the prompt's own line, after it, exactly as in any text box: a prompt with a row
-    // to itself leaves the caret on an empty line while the characters appear above it, which reads as broken. The
-    // paint fits the rows the terminal actually has, because the terminal decides and not the plan (#125): the
-    // banner and the room's note are dropped whole when they do not fit, and the "… N earlier" counter counts as
-    // one of the text's own rows.
-    const banner = `type here — ${HINT}`;
+    // Nothing permanent is painted but the prompt and what is being typed. A pane two rows tall spends half its
+    // height on anything else, and a hint nobody can dismiss is text the human has already read: the keys are
+    // printed in the transcript once, at boot, where they scroll away. The note from the room is transient — it
+    // appears when there is something to say about the last line and goes on the next keystroke.
     const prompt = "> ";
     const statusLines = status === "" ? [] : ["", status.trimEnd()];
-    const shownBanner = rows >= 2 ? [banner] : [];
-    let room = rows - shownBanner.length;
-    const shownStatus = statusLines.length <= room - 1 ? statusLines : [];
+    let room = rows - statusLines.length;
+    const shownStatus = room >= 1 ? statusLines : [];
     room -= shownStatus.length;
     // One row always belongs to the prompt line; what is left shows the earlier lines of a block.
     const available = Math.max(1, room);
@@ -187,12 +176,14 @@ export class Strip {
     }
     const above = [...head, ...shown.slice(0, -1)];
     const current = shown[shown.length - 1] ?? "";
-    const lines = [...shownBanner, ...shownStatus, ...above, `${prompt}${current}`];
-    // The clear goes before the first line rather than on one of its own: joined into the list it would spend a
-    // newline, pushing every row down one and costing a row the pane may not have. And no trailing newline — it
-    // moves the cursor a row past the paint, so a pane the paint fills scrolls on every keystroke and the caret
-    // sits out of sight (#128).
-    (this.opts.out ?? ((text: string) => process.stdout.write(text)))(`${CLEAR}${lines.join("\n")}`);
+    const lines = [...shownStatus, ...above, `${prompt}${current}`];
+    // The paint is bottom-anchored with an absolute move, not with newlines: a chat input belongs on the pane's last
+    // row, and padding with newlines would scroll the pane the moment the padding outran its height (#128). No
+    // trailing newline either — it moves the cursor a row past the paint, so the caret sits off screen.
+    const top = Math.max(1, rows - (lines.length - 1));
+    (this.opts.out ?? ((text: string) => process.stdout.write(text)))(
+      `${CLEAR}\u001b[${top};1H${lines.join("\n")}`,
+    );
   }
 }
 

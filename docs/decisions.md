@@ -1440,3 +1440,31 @@ from the keyboard — so a block is edited from its end and its line breaks come
 mode also costs readline's history: the strip keeps no previous lines. And a block
 that arrives with the reader out of block mode still sends per line, which is the behaviour this decision
 removes only when the read carries the block whole.
+
+## D57 — The strip is the tab's last row, and its paint is the prompt and the text
+
+**Context.** The strip was carved out of the chat pane after the agent panes existed, which put it between the
+transcript and the agents — mid-screen, not where a chat input lives. Its paint also reserved a row for the keys,
+which in a pane herdr hands back short is half the pane, for text the human reads once.
+
+**Decision.** The strip is carved from the tab's own bottom before the agent region is laid out, so it is the
+tab's last rows, full width, under everything. A pane split out of a sibling afterwards can only land beside that
+sibling, which is why the order is the decision rather than a detail. The paint is the prompt and the text on one
+line, anchored to the pane's last row with an absolute cursor move, and nothing else: the keys are printed once in
+the transcript at boot, and the room's note about a failed line is transient. A send that worked paints nothing.
+herdr cannot focus a named pane, only move focus one pane in a direction, so the room walks focus down from
+wherever it is until it reaches the strip; an unfocused strip is a room whose keystrokes land in a pane with echo
+off.
+
+**Rejected:** keeping a hint row and shrinking it — any standing instruction row costs a row of a pane that may
+have two, and no client in the set surveyed for this (WeeChat, irssi, Slack, Discord, Element, readline, the Emacs
+minibuffer) keeps one; every one of them puts help behind a command and hints inside the input only while it is
+empty. Rejected: painting from the top and padding with newlines to reach the bottom — the padding scrolls the
+pane the moment it outruns the height. Rejected: focusing the strip by splitting into it, which only works if the
+strip is the last split, and it is not any more.
+
+**Cost.** The tab gives up the strip's rows before anything else is placed, so a tab that is short by those rows
+is refused at boot rather than quietly cropping an agent pane. The foot of the screen is the input even in a
+layout whose agents sit in a full-width band there, so that band is one band shorter than the tab allows. And the
+focus walk is a sequence of CLI calls at boot whose length depends on the layout; it stops on the first refusal,
+which leaves focus where it was rather than failing the room.

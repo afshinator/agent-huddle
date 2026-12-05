@@ -6,6 +6,9 @@ import { chooseLayout, sliceRatios, INPUT_ROWS, MIN_CHAT_ROWS } from "../layout"
 
 const execFileP = promisify(execFile);
 
+/** Focus moves tried when walking down to the strip: a tab has fewer panes than this, so it is a bound, not a plan. */
+const FOCUS_STEPS = 16;
+
 /**
  * Drives agent panes through the `herdr pane` CLI (D1/§8).
  *
@@ -39,6 +42,10 @@ export class HerdrPaneManagerReal implements HerdrPaneManager {
   /** Agent panes assigned to slots 1..n, in geometric order, once the region is laid out. */
   private assignment: PaneId[] | null = null;
   private inputPaneId: PaneId | null = null;
+  /** The pane the tab was created with: the room, and the first thing every split measures from. */
+  private chatPaneId: PaneId | null = null;
+  /** The strip's pane, carved from the tab's bottom before the agent region is laid out (#108). */
+  private reservedInputPaneId: PaneId | null = null;
   /** What the tab gave, for the room's banner (#59). */
   private report: PaneLayoutReport | null = null;
 
@@ -53,36 +60,17 @@ export class HerdrPaneManagerReal implements HerdrPaneManager {
   }
 
   /**
-   * Carve the human's input strip from the bottom of the chat pane (#108).
+   * The strip the human types in (#108).
    *
-   * Called after the agent panes exist, so the strip lands directly under the transcript and above the
-   * agents. `herdr pane split --ratio r` leaves `r` with the pane being split, so the room keeps everything
-   * but the strip.
+   * The pane itself is carved earlier, in `layoutAgentPanes`, because the strip is the tab's bottom row and a
+   * pane created afterwards can only be split out of a sibling — which put it mid-screen, between the transcript
+   * and the agents. This only starts the strip's reader in it and names it.
    */
   async openInputPane(spec: PaneSpec): Promise<PaneId> {
-    const before = await this.readLayout();
-    const room = before.panes.find((pane) => pane.paneId === before.chatPaneId);
-    if (room === undefined) {
-      throw new Error("herdr pane layout: the room pane is not in the measured layout");
-    }
-    // The strip comes out of the room pane's own height, not the tab's: in the top-chat layout the room
-    // pane is a share of the tab, and a ratio computed from the tab would take rows from the transcript
-    // the plan never agreed to give (#108).
-    const chatHeight = room.rect.height;
-    if (chatHeight - INPUT_ROWS < MIN_CHAT_ROWS) {
-      throw new Error(
-        `herdr pane layout: the room pane is ${chatHeight} rows; an input strip of ${INPUT_ROWS} ` +
-          `leaves fewer than the ${MIN_CHAT_ROWS} a readable transcript needs`,
-      );
-    }
-    const paneId = await this.splitPane(
-      before.chatPaneId,
-      "down",
-      (chatHeight - INPUT_ROWS) / chatHeight,
-      true,
-    );
-    // The ratio is a request, not the result: herdr gave two rows where four were asked for, and the strip
-    // then painted into a pane it could not fit (#125). Say so once instead of inferring it from a scrollback.
+    const reserved = this.reservedInputPaneId ?? (await this.carveInputPane());
+    const paneId = reserved;
+    // The ratio is a request, not the result: herdr gave two rows where four were asked for, and the strip then
+    // painted into a pane it could not fit (#125). Say so once instead of inferring it from a scrollback.
     try {
       const after = await this.readLayout();
       const strip = after.panes.find((pane) => pane.paneId === paneId);
@@ -98,12 +86,35 @@ export class HerdrPaneManagerReal implements HerdrPaneManager {
     try {
       if (spec.command && spec.command.length > 0) await this.run(paneId, spec.command);
       await this.rename(paneId, spec.title);
+      // herdr cannot focus a named pane, only move focus one pane in a direction, and an unfocused strip is a room
+      // whose keystrokes land in a pane with echo off: nothing appears (#112, measured in a live room).
+      await this.focusStrip(paneId);
       this.inputPaneId = paneId;
       return paneId;
     } catch (e) {
       await this.tryClose(paneId);
       throw e;
     }
+  }
+
+  /**
+   * Split the tab's bottom rows off for the strip, and remember them.
+   *
+   * Refused rather than squeezed when the transcript would lose its floor: an input strip is worth having, not
+   * worth a room that cannot be read.
+   */
+  private async carveInputPane(): Promise<PaneId> {
+    const before = await this.readLayout();
+    const height = before.area.height;
+    if (height - INPUT_ROWS < MIN_CHAT_ROWS) {
+      throw new Error(
+        `herdr pane layout: the tab is ${height} rows; an input strip of ${INPUT_ROWS} ` +
+          `leaves fewer than the ${MIN_CHAT_ROWS} a readable transcript needs`,
+      );
+    }
+    const paneId = await this.splitPane(before.chatPaneId, "down", (height - INPUT_ROWS) / height, true);
+    this.reservedInputPaneId = paneId;
+    return paneId;
   }
 
   async openAgentPane(spec: PaneSpec): Promise<PaneId> {    const paneId = await this.paneFor(spec.slot ?? 1, spec.slots ?? 1);
@@ -162,13 +173,25 @@ export class HerdrPaneManagerReal implements HerdrPaneManager {
    */
   private async layoutAgentPanes(count: number): Promise<void> {
     const before = await this.readLayout();
+    const area = before.area;
+    const stripRows = this.opts.inputStrip === true ? INPUT_ROWS : 0;
+    // The strip is the tab's last rows, so it is carved first: a pane created after the agents can only be their
+    // sibling, which put the input mid-screen between the transcript and the agents.
+    if (stripRows > 0 && this.reservedInputPaneId === null) {
+      if (area.height - stripRows < MIN_CHAT_ROWS) {
+        throw new Error(
+          `herdr pane layout: ${area.width}x${area.height} cannot hold ${count} agent panes, a readable ` +
+            "transcript and an input strip; open the room in a bigger tab",
+        );
+      }
+      await this.carveInputPane();
+    }
+    const regionHeight = stripRows > 0 ? area.height - stripRows : area.height;
     const plan = chooseLayout({
-      width: before.area.width,
-      height: before.area.height,
+      width: area.width,
+      height: regionHeight,
       count,
-      // The plan reserves the strip, so a tab whose chat cannot spare its rows is refused here rather than
-      // carved into something unreadable (#108).
-      inputRows: this.opts.inputStrip === true ? INPUT_ROWS : 0,
+      inputRows: 0,
     });
     if (plan === null) {
       throw new Error(
@@ -179,9 +202,7 @@ export class HerdrPaneManagerReal implements HerdrPaneManager {
 
     const stacked = plan.orientation === "above";
     const bandDirection = stacked ? "down" : "right";
-    const chatShare = stacked
-      ? plan.chat.height / before.area.height
-      : plan.chat.width / before.area.width;
+    const chatShare = stacked ? plan.chat.height / regionHeight : plan.chat.width / area.width;
 
     const host = await this.splitPane(before.chatPaneId, bandDirection, chatShare);
 
@@ -208,10 +229,16 @@ export class HerdrPaneManagerReal implements HerdrPaneManager {
 
     const after = await this.readLayout();
     const agentPanes = after.panes
-      .filter((pane) => pane.paneId !== after.chatPaneId)
+      .filter((pane) => pane.paneId !== after.chatPaneId && pane.paneId !== this.reservedInputPaneId)
       .sort((a, b) => a.rect.y - b.rect.y || a.rect.x - b.rect.x);
     if (agentPanes.length !== count) {
-      throw new Error(`herdr pane layout: expected ${count} agent panes, herdr reports ${agentPanes.length}`);
+      const seen = after.panes
+        .map((pane) => `${pane.paneId}@y${pane.rect.y}h${pane.rect.height}`)
+        .join(" ");
+      throw new Error(
+        `herdr pane layout: expected ${count} agent panes, herdr reports ${agentPanes.length} ` +
+          `(room ${after.chatPaneId}, strip ${this.reservedInputPaneId ?? "none"}; tab has ${seen})`,
+      );
     }
     this.assignment = agentPanes.map((pane) => pane.paneId);
     this.report = {
@@ -252,7 +279,10 @@ export class HerdrPaneManagerReal implements HerdrPaneManager {
     }
     return {
       area: { width: area.width, height: area.height },
-      chatPaneId,
+      // The room pane is the one the tab was created with, remembered once: focus moves afterwards (the strip takes
+      // it, because that is where the human types), so reading it from `focused_pane_id` again would name whatever
+      // happens to be focused instead.
+      chatPaneId: (this.chatPaneId ??= chatPaneId),
       panes: (panes as Array<{ pane_id?: unknown; rect?: Record<string, unknown> }>).map((pane) => {
         const rect = pane.rect ?? {};
         return {
@@ -297,6 +327,53 @@ export class HerdrPaneManagerReal implements HerdrPaneManager {
 
   // shortcut: command args are passed verbatim; a log path with spaces would
   // be split by the pane shell. Upgrade when room_dir may contain spaces.
+  /** The pane herdr would send a keystroke to, in the tab the CLI is reporting on. */
+  private async currentPane(): Promise<{ paneId: PaneId; tabId: string } | null> {
+    try {
+      const record = JSON.parse(await this.exec(["pane", "current"])) as {
+        result?: { pane?: { pane_id?: unknown; tab_id?: unknown } };
+      };
+      const pane = record.result?.pane;
+      if (typeof pane?.pane_id !== "string" || typeof pane.tab_id !== "string") return null;
+      return { paneId: pane.pane_id, tabId: pane.tab_id };
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Put the caret in the strip.
+   *
+   * The strip spans the tab's width on its last rows, so walking down from whatever has focus lands on it. The walk
+   * is bounded and stops on the first refusal: a tab whose geometry does not lead there is left as it was, which is
+   * better than focusing an agent's pane.
+   */
+  private async focusStrip(paneId: PaneId): Promise<void> {
+    let targetTab: unknown;
+    try {
+      const record = JSON.parse(await this.exec(["pane", "get", paneId])) as {
+        result?: { pane?: { tab_id?: unknown } };
+      };
+      targetTab = record.result?.pane?.tab_id;
+    } catch {
+      return;
+    }
+    for (let step = 0; step < FOCUS_STEPS; step++) {
+      const current = await this.currentPane();
+      if (current === null) return;
+      // A CLI report from another tab would move that tab's focus and leave the strip where it is.
+      if (current.tabId !== targetTab) return;
+      if (current.paneId === paneId) return;
+      try {
+        await this.exec(["pane", "focus", "--pane", current.paneId, "--direction", "down"]);
+      } catch {
+        return;
+      }
+      const next = await this.currentPane();
+      if (next === null || next.paneId === current.paneId) return;
+    }
+  }
+
   private async run(paneId: PaneId, command: string[]): Promise<void> {
     await this.exec(["pane", "run", paneId, ...command]);
   }

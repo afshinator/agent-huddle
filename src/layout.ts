@@ -35,8 +35,14 @@ export const CHAT_SHARE = 0.5;
  * The banner and the status share the pane because a prompt with no instructions is the state this strip was
  * built to end.
  */
+/**
+ * Rows reserved at the bottom of the tab for the line the human types (#108).
+ *
+ * The strip is the last row of the tab, full width, under everything else, because that is where a chat input
+ * belongs: the transcript and the agents keep the rows above it. Four is what the layout asks for; herdr hands
+ * back fewer in a tall tab, and the strip paints to the rows it actually has (#125).
+ */
 export const INPUT_ROWS = 4;
-
 export interface Rect {
   x: number;
   y: number;
@@ -126,20 +132,21 @@ export function chooseLayout(input: {
   const minChatRows = input.minChatRows ?? MIN_CHAT_ROWS;
   const chatShare = input.chatShare ?? CHAT_SHARE;
   const inputRows = input.inputRows ?? 0;
+  // The strip is a row of the tab, not a slice of the chat: what is left for the chat and the agents is the tab
+  // with the strip's rows taken off the bottom.
+  const usable = height - inputRows;
 
   let best: { plan: LayoutPlan; score: number } | null = null;
 
   for (const orientation of ["above", "beside"] as const) {
-    const chatHeight = orientation === "above" ? Math.round(height * chatShare) : height;
+    const chatHeight = orientation === "above" ? Math.round(usable * chatShare) : usable;
     const chatWidth = orientation === "beside" ? Math.round(width * chatShare) : width;
     if (chatWidth < minChatCols || chatHeight < minChatRows) continue;
-    // The strip comes out of the chat region, so the transcript has to keep its floor with it gone.
-    if (inputRows > 0 && chatHeight - inputRows < minChatRows) continue;
 
     const region: Rect =
       orientation === "above"
-        ? { x: 0, y: chatHeight, width, height: height - chatHeight }
-        : { x: chatWidth, y: 0, width: width - chatWidth, height };
+        ? { x: 0, y: chatHeight, width, height: usable - chatHeight }
+        : { x: chatWidth, y: 0, width: width - chatWidth, height: usable };
 
     for (let columns = 1; columns <= count; columns++) {
       const rows = Math.ceil(count / columns);
@@ -150,13 +157,13 @@ export function chooseLayout(input: {
         chat:
           orientation === "above"
             ? { x: 0, y: 0, width, height: chatHeight }
-            : { x: 0, y: 0, width: chatWidth, height },
+            : { x: 0, y: 0, width: chatWidth, height: usable },
         input:
           inputRows > 0
-            ? // Always the bottom of the chat region, whatever side the agents are on: the strip is carved by
-              // splitting the room pane downwards, so a rect that described a side strip would be geometry the
-              // carve never makes (#108).
-              { x: 0, y: chatHeight - inputRows, width: chatWidth, height: inputRows }
+            ? // The bottom of the tab, full width, whatever side the agents are on: the strip is carved by splitting
+              // the tab's root pane downwards, so a rect that described anything else would be geometry the carve
+              // never makes (#108).
+              { x: 0, y: usable, width, height: inputRows }
             : null,
         panes: rects,
         columns,

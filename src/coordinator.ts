@@ -1131,6 +1131,9 @@ export class Coordinator {
       // The pane the room's stdin lives in, kept for the boot probe (#124).
       this.roomPaneId = roomPane;
       this.watchInputPane();
+      // The keys are said once, here, and then they scroll away. Keeping them in the pane cost a row of a pane that
+      // may only have two, for text the human reads once.
+      this.printLine("input: type in the › input pane — Enter sends · paste fills the box, then Enter · Ctrl-C: discard");
     } catch (error: unknown) {
       // Fatal, not a fallback: the room pane's echo is already off by the time this runs, so "type in this
       // pane" would be a silent input surface — the one failure the strip exists to prevent (#108). Failing

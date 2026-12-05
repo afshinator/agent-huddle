@@ -60,13 +60,12 @@ describe("the strip hands the room one message per send (#115)", () => {
   test("the paint shows the block with the prompt in front of the line being typed", () => {
     const { fed, painted } = strip();
     fed("one\ntwo");
-    expect(painted()).toContain("Enter sends");
     expect(painted()).toContain("one");
     // The caret's row carries the prompt and the text it is typing, not the prompt alone.
     expect(painted()).toContain("> two");
   });
 
-  test("a block taller than the pane shows its tail, so the send hint stays on screen", () => {
+  test("a block taller than the pane shows its tail, and the prompt stays on screen", () => {
     const sent: string[] = [];
     let painted = "";
     const s = new Strip({
@@ -81,7 +80,7 @@ describe("the strip hands the room one message per send (#115)", () => {
     expect(rowsUsed(painted)).toBeLessThanOrEqual(4);
     expect(painted).toContain("earlier line(s)");
     expect(painted).toContain("l6");
-    expect(painted).toContain("Enter sends");
+    expect(painted).toContain("> ");
   });
 });
 
@@ -144,21 +143,33 @@ describe("the paint fits the rows the terminal has, not the rows the plan reserv
     }
   });
 
-  test("a two-row pane still shows the hint and the line being typed", () => {
+  test("a two-row pane shows only the line being typed", () => {
     const typed = paint(2, "hello");
     expect(rowsUsed(typed)).toBeLessThanOrEqual(2);
     expect(typed).toContain("> hello");
     const block = paint(2, "one\ntwo");
     expect(rowsUsed(block)).toBeLessThanOrEqual(2);
-    expect(block).toContain("Enter sends");
     expect(block).toContain("> two");
+    // No instruction row: in a two-row pane it would be half the pane, for keys the human reads once.
+    expect(block).not.toContain("Enter sends");
+    expect(block).not.toContain("type here");
   });
 
-  test("an empty buffer spends no row, so a short pane can still say it takes typing", () => {
+  test("an empty buffer paints the prompt and nothing else", () => {
     const empty = paint(2);
     expect(rowsUsed(empty)).toBeLessThanOrEqual(2);
-    expect(empty).toContain("type here");
     expect(empty).toContain(">");
+    expect(empty).not.toContain("type here");
+  });
+
+  test("the paint is anchored to the pane's last row, where a chat input belongs", () => {
+    // Painting from the top leaves the prompt floating at the top of a tall pane; newline padding to reach the
+    // bottom scrolls the pane the moment the padding outruns its height.
+    const tall = paint(9, "hello");
+    expect(tall).toContain("\u001b[9;1H");
+    expect(tall.endsWith("> hello")).toBe(true);
+    const short = paint(1, "hello");
+    expect(short).toContain("\u001b[1;1H");
   });
 
   test("a one-row pane paints the prompt line and nothing else", () => {
@@ -268,29 +279,30 @@ describe("a send that fails says so, and the reader keeps reading (#126)", () =>
   });
 });
 
-describe("the strip says what it sent, so a silent hop is visible (#126)", () => {
-  test("one line after a typed line, and the line count after a block", () => {
+describe("a send that worked says nothing in the pane, because the transcript already shows the line (#126)", () => {
+  test("a typed line and a block both leave the prompt clean", () => {
     let painted = "";
     const sent: string[] = [];
     const s = new Strip({ roomPane: "w1:p1", status: null, rows: 6, send: (line) => void sent.push(line), out: (t) => void (painted = t) });
     s.feed("hello\r");
     expect(sent).toHaveLength(1);
-    expect(painted).toContain("sent one line");
-    expect(painted).not.toContain("sent 3 line");
+    expect(painted).not.toContain("sent");
+    expect(painted.endsWith("> ")).toBe(true);
     s.feed("a\nb\nc");
     s.feed("\r");
-    expect(painted).toContain("sent 3 lines");
+    expect(sent).toHaveLength(2);
+    expect(painted).not.toContain("sent");
   });
 
-  test("a discarded block says nothing was sent, and the next keystroke clears the line", () => {
+  test("an empty Enter still says nothing, and typing after a send paints only the text", () => {
     let painted = "";
     const s = new Strip({ roomPane: "w1:p1", status: null, rows: 6, send: () => {}, out: (t) => void (painted = t) });
     s.feed("one\ntwo");
     s.feed("\u0003");
     expect(painted).not.toContain("sent");
     s.feed("hello\r");
-    expect(painted).toContain("sent one line");
+    expect(painted).not.toContain("sent");
     s.feed("x");
-    expect(painted).not.toContain("sent one line");
+    expect(painted.endsWith("> x")).toBe(true);
   });
 });

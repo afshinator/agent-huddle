@@ -65,15 +65,19 @@ describe("chooseLayout", () => {
     expect(plan.panes[0]!.width).toBeGreaterThanOrEqual(MIN_PANE_COLS);
   });
 
-  test("the strip is the bottom of the chat region in the beside layout too (#108)", () => {
-    // The carve splits the room pane downwards whatever side the agents are on, so a side strip would be a
-    // shape the plan promised and the code never made.
-    const plan = chooseLayout({ width: 220, height: 40, count: 2, inputRows: INPUT_ROWS })!;
-    expect(plan.orientation).toBe("beside");
-    expect(plan.input).not.toBeNull();
-    expect(plan.input!.height).toBe(INPUT_ROWS);
-    expect(plan.input!.width).toBe(plan.chat.width);
-    expect(plan.input!.y + plan.input!.height).toBe(plan.chat.y + plan.chat.height);
+  test("the strip is the tab's own bottom row, full width, in either layout (#108)", () => {
+    // The strip is carved from the tab's root pane downwards before anything else is laid out, so its rect is the
+    // last rows of the tab and nothing sits under it.
+    for (const height of [40, 60]) {
+      const plan = chooseLayout({ width: 220, height, count: 2, inputRows: INPUT_ROWS })!;
+      expect(plan.input).not.toBeNull();
+      expect(plan.input!.height).toBe(INPUT_ROWS);
+      expect(plan.input!.width).toBe(220);
+      expect(plan.input!.y + plan.input!.height).toBe(height);
+      for (const pane of [plan.chat, ...plan.panes]) {
+        expect(pane.y + pane.height).toBeLessThanOrEqual(plan.input!.y);
+      }
+    }
   });
 
   test("a short wide tab puts the agents beside the chat, because a top chat would be a letterbox", () => {
@@ -113,17 +117,17 @@ describe("chooseLayout", () => {
     }
   });
 
-  test("an input strip sits at the bottom of the chat region and costs it rows (#108)", () => {
+  test("an input strip sits at the bottom of the tab and costs the tab its rows (#108)", () => {
     const wide = chooseLayout({ width: 181, height: 57, count: 3, inputRows: INPUT_ROWS });
     expect(wide).not.toBeNull();
     const plan = wide!;
     expect(plan.input).not.toBeNull();
-    // Bottom edge of the chat region, same width, exactly the rows asked for.
+    // The tab's last rows, full width, exactly the rows asked for.
     expect(plan.input!.height).toBe(INPUT_ROWS);
-    expect(plan.input!.y + plan.input!.height).toBe(plan.chat.y + plan.chat.height);
-    expect(plan.input!.width).toBe(plan.chat.width);
-    // The transcript keeps its floor with the strip taken out of it.
-    expect(plan.chat.height - plan.input!.height).toBeGreaterThanOrEqual(MIN_CHAT_ROWS);
+    expect(plan.input!.y + plan.input!.height).toBe(57);
+    expect(plan.input!.width).toBe(181);
+    // The transcript keeps its floor above it.
+    expect(plan.chat.height).toBeGreaterThanOrEqual(MIN_CHAT_ROWS);
   });
 
   test("a tab too short for the strip and a readable transcript has no strip rather than a squeezed one", () => {
