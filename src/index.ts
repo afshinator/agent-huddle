@@ -47,6 +47,15 @@ async function main(): Promise<void> {
           },
         })
       : null;
+  // A room with no strip reads this pane's own stdin, which is only an input surface when it is a terminal: a room
+  // whose stdin is not one boots, draws its panes and closes again with nothing typed, which reads as the room
+  // simply not working. Say which of the two it is, once, before the room starts (#131).
+  const noStripBecause =
+    panes !== null && !wantsInputStrip
+      ? process.stdin.isTTY === true
+        ? "no HERDR_PANE_ID in this pane, so the room has no strip of its own"
+        : "stdin is not a terminal, so there is nowhere to type"
+      : null;
   // Typing moved to the input strip, so this pane is output only: its echo is what printed the human's
   // line a second time (#108). Restored on every exit path, including the Ctrl-C one, because a terminal
   // left silent is a terminal whose next command nobody can see.
@@ -100,6 +109,14 @@ async function main(): Promise<void> {
   debug("boot start");
   await coordinator.boot();
   debug("boot done");
+  if (noStripBecause !== null) {
+    process.stderr.write(`launch: input — ${noStripBecause}\n`);
+    process.stderr.write(
+      "launch: input — a room launched from a herdr pane gets a strip of its own; from anywhere else the keys\n" +
+        "launch: input — have no pane, and a stdin that is not a terminal closes the room as soon as boot ends\n",
+    );
+    telemetry.log("warn", "no input strip", { reason: noStripBecause });
+  }
 
   const rl = createInterface({ input: process.stdin });
   // Event-driven, not `for await`: a line typed while a chain runs has to be delivered *during* that
@@ -109,6 +126,8 @@ async function main(): Promise<void> {
   // Held so the close can be awaited before `shutdown` runs: `closeRoom` prints the spend block, and a
   // stop that overtook it would read stats from children that are already gone.
   let closePromise: Promise<void> | null = null;
+  /** Whether the human typed anything at all: a reader that closes on an empty hand is the silent exit. */
+  let typed = false;
   const failed = (e: unknown): void => {
     process.stderr.write(`${e instanceof Error ? e.message : String(e)}\n`);
   };
@@ -128,6 +147,7 @@ async function main(): Promise<void> {
     }
     const text = messageText(line);
     if (text === "" || closePromise !== null) return;
+    typed = true;
     // The human's `DONE` ends a room with no lead (#99). `closeRoom` waits for the wave in flight, so a
     // `DONE` typed mid-turn closes after that turn's reply is recorded. A room with a lead never reaches
     // this branch, because there `DONE` belongs to the agent (§6.5).
@@ -151,6 +171,11 @@ async function main(): Promise<void> {
   await new Promise<void>((resolve) => {
     rl.on("close", () => resolve());
   });
+  // A reader that closed before the human typed anything is the silent-exit case: say it here, above the spend
+  // block, so a room that vanished has a reason in its own output (#131).
+  if (closePromise === null && !typed) {
+    process.stderr.write("launch: input — stdin closed before anything was typed; the room is closing\n");
+  }
   await queued;
   if (closePromise !== null) await closePromise;
   await shutdown();

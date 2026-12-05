@@ -131,6 +131,8 @@ say what each turn cost.
 | `· agent <id> context push failed` | the agent's `pi` session is not answering | check `_run/<run>/agents/<id>/stderr.log`; the turn continues without it |
 | `· settle timeout` | the turn ran past `turn_timeout_ms` | what it wrote is kept and the chain continues; raise the template's timeout if it recurs |
 | run ends with no `DONE` | hop cap, halt, or a refusal | read the lead's last block and `docs/STATUS.md`'s known limits |
+| `launch: input — stdin is not a terminal, so there is nowhere to type` | the room was started where its own stdin is not a terminal, so it gets no strip and closes when boot ends | launch from a herdr pane: `HERDR_PANE_ID` set and a tty stdin are what earn the strip |
+| the room prints its banner and then returns to the prompt with nothing typed | same cause: the reader saw end-of-input at once and the room shut down | the line above says which of the two it is; relaunch from a herdr pane |
 | panes left open after a hard kill | `kill -9` skips shutdown | `herdr pane close <id>` for each labelled pane |
 | `_run/` not ignored | the repo's `.gitignore` | add it before the room writes there |
 | a room notice saying input is not reaching it, naming a pane | the pane named by `HERDR_PANE_ID` is not the terminal the room reads — the room booted somewhere else, or another program is reading that pane | launch into a tab of its own (`herdr tab create`, then run the launcher in it). The room carries on: this is a warning, not a refusal, and typing will be lost until it is relaunched. Re-derive: `rg -n 'input is not reaching' _run/<run>/room.log` |

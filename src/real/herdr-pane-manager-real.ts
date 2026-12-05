@@ -289,7 +289,12 @@ export class HerdrPaneManagerReal implements HerdrPaneManager {
     chatPaneId: PaneId;
     panes: Array<{ paneId: PaneId; rect: { x: number; y: number; width: number; height: number } }>;
   }> {
-    const stdout = await this.exec(["pane", "layout", "--current"]);
+    // Measure the pane the room lives in, not "whatever is focused": a room launched from a tab that is not the
+    // focused one otherwise lays itself out in somebody else's tab, and the pane count it then sees is not its own.
+    const own = process.env.HERDR_PANE_ID ?? "";
+    const stdout = await this.exec(
+      own === "" ? ["pane", "layout", "--current"] : ["pane", "layout", "--pane", own],
+    );
     let rec: unknown;
     try {
       rec = JSON.parse(stdout);

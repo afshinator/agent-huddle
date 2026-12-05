@@ -552,7 +552,10 @@ terminal is output only, and the human's line is the room's own `[supervisor]` r
 copies of the same keystrokes — and restored on every exit path, a signal included, because a terminal
 left silent does not echo the next command anybody types in it. The strip is polled while the room runs:
 if it dies, echo comes back and the room says once that typing has moved to the transcript (#109). A
-strip that cannot be opened fails the boot instead, since there is nothing to fall back to.
+strip that cannot be opened fails the boot instead, since there is nothing to fall back to. A room started with
+no input surface at all — `HERDR_PANE_ID` unset, or stdin not a terminal — prints why, once, before it boots:
+that room draws its panes and closes the moment boot ends, and silence there reads as a room that simply does
+not work (#131).
 
 **The room hears itself once at boot (#124).** A room whose relay cannot reach its own stdin looks alive — panes laid out, transcript header printed, the strip taking keystrokes — and loses every line. That was seen in run `015-open-tickets` and never explained, so the room does not ask why: after its reader is listening it types a nonce through the same `herdr pane run` the human's lines use, swallows it when it comes back, and otherwise notices once that input is not reaching it, naming the pane the relay was told to use. A room that hears its own probe says nothing. The probe is not a message: it is never stored and never dispatched.
 
