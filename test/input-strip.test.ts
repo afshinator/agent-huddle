@@ -83,11 +83,12 @@ describe("the strip hands the room one message per send (#115)", () => {
   });
 });
 
-/** How many terminal rows one paint consumes: the cursor-home escape rides on the first line. */
+/** How many terminal rows one paint consumes: the clear-and-home rides on the first line. */
 function rowsUsed(painted: string): number {
   return painted
+    .replace(/\u001b\[2J\u001b\[H/, "")
     .split("\n")
-    .filter((line) => line.trim() !== "" && !line.startsWith("\u001b")).length;
+    .filter((line) => line.trim() !== "").length;
 }
 
 describe("the paint fits the rows the terminal has, not the rows the plan reserved (#125)", () => {

@@ -183,10 +183,12 @@ export class Strip {
     const shownStatus = statusLines.length <= room ? statusLines : [];
     room -= shownStatus.length;
     const shownBanner = room >= 1 ? [banner] : [];
-    const lines = [CLEAR, ...shownBanner, ...shownStatus, ...body, footer];
-    // No trailing newline: writing one moves the cursor a row below the last line, so in a pane whose height is
-    // the paint's own height the terminal scrolls on every keystroke and the caret sits out of sight (#128).
-    (this.opts.out ?? ((text: string) => process.stdout.write(text)))(lines.join("\n"));
+    const lines = [...shownBanner, ...shownStatus, ...body, footer];
+    // The clear goes before the first line rather than on one of its own: joined into the list it would spend a
+    // newline, pushing every row down one and costing a row the pane may not have. And no trailing newline — it
+    // moves the cursor a row past the paint, so a pane the paint fills scrolls on every keystroke and the caret
+    // sits out of sight (#128).
+    (this.opts.out ?? ((text: string) => process.stdout.write(text)))(`${CLEAR}${lines.join("\n")}`);
   }
 }
 
