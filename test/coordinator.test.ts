@@ -5,7 +5,7 @@ import { execFile } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Coordinator, FAILURE_LEVEL, roomStatusOf, type FailureOp } from "../src/coordinator";
-import { colorOf, STAMP_RGB, stripAnsi, TURN_DONE_LINE } from "../src/colors";import { RoomStore } from "../src/store";
+import { colorOf, STAMP_RGB, stripAnsi, TURN_DONE_LINE } from "../src/colors";import { RoomStore } from "../src/store";import { turnTimings } from "../src/timings";
 import { RecordingTelemetry } from "./recording-telemetry";
 import { FakePiAgentClient } from "../src/seams/pi-agent-client";
 import { FakeHerdrPaneManager } from "../src/seams/herdr-pane-manager";
@@ -442,6 +442,115 @@ describe("What one turn cost (§T12)", () => {
       // Order matters: the readout closes a turn at `settled`, so a stats line after it is lost.
       expect(statsIndex).toBeLessThan(settledIndex);
       expect(JSON.parse(lines[statsIndex]!.text!)).toEqual({ tokens: 1500, cost: 0.12, toolCalls: 3 });
+    });
+  }, 20_000);
+});
+
+// #122: `onDispatch` writes the `turn_start` the readout pairs with a `settled`, and a retry is a turn
+// in fact. It has to be one in the record too — and the settle that ended attempt one has to be on disk
+// before the retry's start, or the retry's start takes attempt one's window and the readout still loses it.
+describe("A retried turn is a turn in the record (#122)", () => {
+  test("a provider cut and its retry leave one start for each settle, and one row for each", async () => {
+    await harness({ task: "do the work", color: false }, async ({ coordinator, pi, dir }) => {
+      pi.script("lead", [
+        { errorMessage: "Upstream stream ended before terminal chunk" },
+        { hold: true },
+      ]);
+      // `appendTurnStats` writes nothing for an agent whose session total is zero, so seed a spend.
+      pi.setSessionStats("lead", {
+        tokens: { input: 1200, output: 300, cacheRead: 0, cacheWrite: 0, total: 1500 },
+        cost: 0.12,
+        toolCalls: 3,
+      });
+      const run = coordinator.boot();
+
+      type Line = { ts: string; event: string; text: string };
+      const logPath = join(dir, "agents", "lead", "log.jsonl");
+      const readLog = async (): Promise<Line[]> => {
+        const out: Line[] = [];
+        // The file does not exist until the agent is spawned, and a line mid-write is not a record yet.
+        for (const raw of (await readFile(logPath, "utf8").catch(() => "")).split("\n")) {
+          if (raw.trim() === "") continue;
+          try {
+            out.push(JSON.parse(raw) as Line);
+          } catch {
+            // a line still being written is not a record yet
+          }
+        }
+        return out;
+      };
+      // The log writes are queued behind the turn, so wait for the record rather than reading once.
+      const waitForSettles = async (count: number): Promise<Line[]> => {
+        const deadline = Date.now() + 5000;
+        for (;;) {
+          const lines = await readLog();
+          if (lines.filter((l) => l.event === "settled").length >= count || Date.now() > deadline) return lines;
+          await new Promise((resolve) => setTimeout(resolve, 5));
+        }
+      };
+
+      // Let attempt one's close land, then charge the retry a larger session total: with one total for both
+      // attempts the second row would carry the delta of nothing, and "attributed to it" would be a sum.
+      await waitForSettles(1);
+      pi.setSessionStats("lead", {
+        tokens: { input: 1400, output: 600, cacheRead: 0, cacheWrite: 0, total: 2000 },
+        cost: 0.2,
+        toolCalls: 4,
+      });
+      await waitUntil(() => pi.calls.filter((c) => c.op === "prompt").length >= 2, 2000);
+      pi.release("lead", "done\nDONE");
+      await run;
+
+      const lines = await waitForSettles(2);
+      const events = lines.map((l) => l.event);
+      const firstTurn = events.indexOf("turn_start");
+      // No `deltas` in the script: each streamed chunk would add a line to the window.
+      expect(events.slice(firstTurn)).toEqual([
+        "turn_start",
+        "error",
+        "stats",
+        "settled",
+        "turn_start",
+        "stats",
+        "settled",
+      ]);
+
+      // `turnTimings` closes a turn at `settled`, so one row per settle is what the readout needs — and each
+      // row carries its own attempt's spend, compared line for line with the `stats` records.
+      const rows = turnTimings("lead", lines);
+      expect(rows).toHaveLength(lines.filter((l) => l.event === "settled").length);
+      const recorded = lines
+        .filter((l) => l.event === "stats")
+        .map((l) => (JSON.parse(l.text) as { tokens: number }).tokens);
+      expect(rows.map((r) => r.tokens)).toEqual(recorded);
+      // The attempts were charged different totals, so the last row is the retry's own spend, not a neighbour's.
+      expect(rows.at(-1)!.tokens).toBeGreaterThan(0);
+
+      // One retried turn still posts one agent message: the room's contract does not change.
+      const messages = (await readFile(join(dir, "messages.jsonl"), "utf8"))
+        .trim()
+        .split("\n")
+        .map((l) => JSON.parse(l) as { kind: string; from: string });
+      expect(messages.filter((m) => m.kind === "agent" && m.from === "lead")).toHaveLength(1);
+    });
+  }, 20_000);
+
+  test("the retry starts with a fresh record: attempt one's streamed text is not attempt two's reply", async () => {
+    await harness({ task: "do the work", color: false, turnTimeoutMs: 250 }, async ({ coordinator, pi, dir }) => {
+      // Attempt one says something and is cut; the retry never settles, so it ends on the turn timeout.
+      pi.script("lead", [
+        { deltas: ["attempt one's words"], errorMessage: "Upstream stream ended before terminal chunk" },
+        { hold: true },
+      ]);
+      await coordinator.boot();
+
+      const messages = (await readFile(join(dir, "messages.jsonl"), "utf8"))
+        .trim()
+        .split("\n")
+        .map((l) => JSON.parse(l) as { kind: string; from: string; text: string });
+      // `trace.begin` before the retry prompt is what clears the streamed record: without it, the retry
+      // times out holding attempt one's text, and posts it as its own reply (#119's guard, #122).
+      expect(messages.filter((m) => m.kind === "agent" && m.text.includes("attempt one's words"))).toHaveLength(0);
     });
   }, 20_000);
 });

@@ -851,8 +851,11 @@ export class TurnLoop {
         // Not after a stall — the room already ended that turn, and asking again doubles the wait.
         if (settled.errorMessage !== undefined && settled.errorMessage !== STALLED_ERROR) {
           // The retry is a turn of its own, so it starts with a fresh record: attempt one's silence must not
-          // be charged to attempt two, or the stall bound fires on the retry the moment it begins.
+          // be charged to attempt two, or the stall bound fires on the retry the moment it begins. And it is
+          // a turn in the record too: the start mark is what the readout pairs with the retry's settle, so it
+          // goes through the same dispatch path as any turn (#122).
           this.trace.begin(agentId);
+          this.onDispatch?.(agentId);
           await this.pi.prompt(agentId, { message: labelled, streamingBehavior: "followUp" });
           settled = await this.settleWithNudge(chain, agentId, hop);
         }
