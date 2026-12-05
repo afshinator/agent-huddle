@@ -1381,6 +1381,35 @@ describe("a human line joins the wave already running (#100)", () => {
     );
   });
 
+  // #123: the line joins the wave, and the agents it did not reach get it as context. Before this the
+  // interject path pushed nothing at all, so a line could be announced as context nobody received.
+  test("an interjected line is context for every agent the steer did not reach", async () => {
+    await harness(
+      async ({ loop, pi }) => {
+        pi.script("dev1", [{ lastText: "working", hold: true }]);
+        const chain = loop.submit("@dev1 sketch it");
+        await waitUntil(() => pi.calls.some((c) => c.op === "prompt"), 2000);
+
+        const before = pi.calls.filter((c) => c.op === "pushContext").length;
+        expect(await loop.interject("just a note for everyone")).toBe(true);
+
+        // Only the pushes of this line count: the submit path pushes its own wave text, and after the turn
+        // settles the wave pushes the reply, so a bare tail would mix three different lines together.
+        const mine = pi.calls
+          .slice(before)
+          .filter((c) => c.op === "pushContext" && c.payload === "just a note for everyone")
+          .map((c) => c.agentId);
+        // dev1 holds the steer, so it is not pushed the same text twice; dev2 is the agent the line
+        // otherwise never reaches, and the one the notice's "all agents" claim was about.
+        expect(mine).toEqual(["dev2"]);
+
+        pi.release("dev1", "sketched");
+        await chain;
+      },
+      { agents: devs, leadless: true, interject: true },
+    );
+  });
+
   test("a steer that cannot be delivered is one notice, and the chain carries on", async () => {
     await harness(
       async ({ loop, pi, msgs }) => {

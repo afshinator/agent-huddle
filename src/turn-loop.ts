@@ -345,6 +345,10 @@ export class TurnLoop {
         at: this.now(),
       });
     }
+    // Every agent the line did not reach ingests it as context (D8). This used to run on the submit path only,
+    // so an interjected line could be announced as "all N agents have it" while reaching none of them, and an
+    // interjected line that steered one agent left the others with nothing — not even the notice (#123).
+    await this.syncContext(chain, text, [...running, ...resolved]);
     if (running.length === 0 && resolved.length === 0) {
       await this.append(
         chain,

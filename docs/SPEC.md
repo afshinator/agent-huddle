@@ -444,6 +444,8 @@ In a room with no lead (§6.2c) the authority moves to the human: a `DONE` line 
 
 When a message targets only some agents, the coordinator pushes the message to every **unmentioned** agent as context **without dispatching a turn**, so they stay current while staying silent.
 
+The same rule holds for a line that joins a running chain instead of starting one: the agents it was not steered to or queued for ingest it as context, and the notice that says so is written after the pushes it describes. Before `#123` the interjecting path pushed nothing, so a line could be announced as context every agent had while reaching none of them.
+
 Mechanism (v1, behind the seam): `PiAgentClient.pushContext(agentId, text)` runs the RPC `bash` command `echo`-ing the room message with `excludeFromContext: false`. `pi` stores it as a `BashExecutionMessage`; it becomes a `UserMessage` in that agent's context on its **next** prompt. No run is started, so no reply is produced. Deterministic gating (§6.2) guarantees the agent is not dispatched until it is mentioned.
 
 The seam hides this mechanism, so the Q3 pivot (lazy catch-up) is a one-implementation swap, not a contract change.
