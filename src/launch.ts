@@ -255,6 +255,24 @@ export function templatePath(name: string): string {
 }
 
 /**
+ * Whether a template has a lead, read off the template file.
+ *
+ * A room nobody leads opens idle and takes its ask from the human's first line, so the launcher writes it a run
+ * file holding the template and boots. A led room needs an ask file first, and writing one with a placeholder task
+ * is the only thing the launcher can honestly do there (D48 refuses a task in a leadless room).
+ */
+export function templateLeads(templateFile: string): boolean {
+  let text: string;
+  try {
+    text = readFileSync(templateFile, "utf8");
+  } catch {
+    // An unreadable template is not evidence of a lead, and the boot that follows will name the real fault.
+    return false;
+  }
+  return /^lead:/m.test(text);
+}
+
+/**
  * The run file's first line, writer and reader together: they are one seam (#78).
  *
  * It used to be a template literal here and a `sed` in `rooms/launch.sh`, so a change to one was invisible

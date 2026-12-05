@@ -19,7 +19,9 @@ import {
   PREP_TEMPLATE,
   prepFirst,
   readRoomState,
+  TEMPLATE_KEY,
   templateFromRunFile,
+  templateLeads,
   templatePath,
   type WorktreeAction,
 } from "./launch";
@@ -324,6 +326,13 @@ export function performLaunch(launch: Launch, deps: LaunchDeps): number {
         } else if (launch.flags.runFile === null) {
           mkdirSync(launch.runDir, { recursive: true });
           if (!existsSync(launch.runFile)) {
+            // A room nobody leads has no ask to write: it opens idle and the human's first line is the task, so a
+            // skeleton carrying `task:` would be an ask the config refuses (D48). The run file then records only
+            // which template was chosen, and boot follows.
+            if (!templateLeads(launch.template)) {
+              writeFileSync(launch.runFile, `${TEMPLATE_KEY}${launch.template}\n`);
+              return null;
+            }
             writeFileSync(launch.runFile, skeleton(launch.template));
             deps.write(`launch: wrote a skeleton ask at ${launch.runFile} — edit it, then run this again`);
             return 1;

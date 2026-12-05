@@ -18,6 +18,7 @@ import {
   prepFirst,
   resolveClaimCheck,
   templatePath,
+  templateLeads,
   worktreeAction,
   movedReport,
   warmPlan,
@@ -744,6 +745,78 @@ describe("the launch as a value (#78)", () => {
     };
     return { deps, calls, writes, boots: () => boots, issueEdits: () => issueEdits };
   }
+
+  test("a leadless room needs no ask file: the launcher writes the template and boots (#129)", async () => {
+    // A chat room opens idle and takes its ask from the human's first line, so the skeleton's `task:` is an ask
+    // the config refuses there (D48). Before this, `--template dev-room` with no `--run` wrote that skeleton and
+    // stopped, which left a human writing a run file by hand to start a conversation.
+    const dir = await mkdtemp(join(tmpdir(), "ah-leadless-"));
+    try {
+      const templateFile = join(dir, "template.yaml");
+      await writeFile(templateFile, "name: dev-room\ndispatch_scope: anyone\nagents:\n  - id: dev1\n");
+      const runDir = join(dir, "_run", "017-chat");
+      const l: Launch = {
+        ...launch({ issue: null, runFile: null }),
+        slug: "017-chat",
+        runFile: join(runDir, "run.yaml"),
+        runDir,
+        worktree: join(dir, "wt"),
+        template: templateFile,
+        name: "dev-room",
+      };
+      const f = fakeDeps({ worktree: "create", claims: 0, config: join(dir, "run.resolved.yaml") });
+      // The prepare step is trusted only when the config it names exists, so the fake's answer is written.
+      await writeFile(join(dir, "run.resolved.yaml"), "name: dev-room\n");
+
+      expect(planLaunch(l, null).map((step) => step.kind)).toContain("ask");
+      expect(performLaunch(l, f.deps)).toBe(0);
+      const written = await Bun.file(join(runDir, "run.yaml")).text();
+      expect(written).toBe(`template: ${templateFile}\n`);
+      expect(written).not.toContain("task:");
+      expect(f.writes.some((line) => line.includes("skeleton"))).toBe(false);
+      expect(f.boots()).toBe(1);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  }, 20_000);
+
+  test("a led room with no ask still stops for one, because its ask is not the human's first line (#129)", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "ah-led-"));
+    try {
+      const templateFile = join(dir, "template.yaml");
+      await writeFile(templateFile, "name: ticket-resolver1\nlead:\n  id: dev1\n");
+      const runDir = join(dir, "_run", "004-ticket-75");
+      const l: Launch = {
+        ...launch({ issue: null, runFile: null }),
+        runFile: join(runDir, "run.yaml"),
+        runDir,
+        worktree: join(dir, "wt"),
+        template: templateFile,
+        name: "ticket-resolver1",
+      };
+      const f = fakeDeps({ worktree: "create", claims: 0, config: join(dir, "run.resolved.yaml") });
+      await writeFile(join(dir, "run.resolved.yaml"), "name: ticket-resolver1\n");
+
+      expect(performLaunch(l, f.deps)).toBe(1);
+      const written = await Bun.file(join(runDir, "run.yaml")).text();
+      expect(written).toContain("task:");
+      expect(written).toContain("definition_of_done:");
+      expect(f.writes.some((line) => line.includes("skeleton"))).toBe(true);
+      expect(f.boots()).toBe(0);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  }, 20_000);
+
+  test("every shipped template answers the question, so the branch is reachable for each (#129)", () => {
+    // The distinction is read off the template file, not off a list kept beside it: a new template with a lead
+    // that nobody added to a list would silently write a chat room's run file.
+    const devRoom = templatePath("dev-room");
+    const resolver = templatePath("ticket-resolver1");
+    expect(templateLeads(devRoom)).toBe(false);
+    expect(templateLeads(resolver)).toBe(true);
+    expect(templateLeads(join(tmpdir(), "no-such-template.yaml"))).toBe(false);
+  });
 
   test("a refusal is cleanup, then the prep pass, then the re-ask, and nothing is booted", async () => {
     const dir = await mkdtemp(join(tmpdir(), "ah-plan-"));
