@@ -7,6 +7,10 @@ import {
   MIN_CHAT_ROWS,
   MIN_PANE_COLS,
   MIN_PANE_ROWS,
+  SMALL_CHAT_COLS,
+  SMALL_CHAT_ROWS,
+  SMALL_PANE_COLS,
+  SMALL_PANE_ROWS,
   TARGET_ASPECT,
 } from "../src/layout";
 
@@ -133,5 +137,41 @@ describe("chooseLayout", () => {
   test("a tab too short for the strip and a readable transcript has no strip rather than a squeezed one", () => {
     // No answer at all is the honest reply: the caller then says the tab is too small.
     expect(chooseLayout({ width: 181, height: 40, count: 3, inputRows: INPUT_ROWS, minChatRows: 40 })).toBeNull();
+  });
+
+  test("the small floors are what let an ordinary terminal host a room at all (#130)", () => {
+    // 120x40 is the size of a laptop terminal, and the readable floors have no plan for it: the room refused to
+    // boot with "open the room in a bigger tab". The relaxed floors give a chat pane across the full width and the
+    // agents below it, which is what the manager asks for when the readable plan is null.
+    expect(chooseLayout({ width: 120, height: 40 - INPUT_ROWS, count: 3 })).toBeNull();
+    const small = chooseLayout({
+      width: 120,
+      height: 40 - INPUT_ROWS,
+      count: 3,
+      minChatCols: SMALL_CHAT_COLS,
+      minChatRows: SMALL_CHAT_ROWS,
+      minPaneCols: SMALL_PANE_COLS,
+      minPaneRows: SMALL_PANE_ROWS,
+    });
+    expect(small).not.toBeNull();
+    expect(small!.orientation).toBe("above");
+    expect(small!.chat.width).toBe(120);
+    expect(small!.panes).toHaveLength(3);
+    for (const pane of small!.panes) {
+      expect(pane.width).toBeGreaterThanOrEqual(SMALL_PANE_COLS);
+      expect(pane.height).toBeGreaterThanOrEqual(SMALL_PANE_ROWS);
+    }
+    // The floors still refuse a tab that cannot give the chat its own minimum.
+    expect(
+      chooseLayout({
+        width: 120,
+        height: 20,
+        count: 3,
+        minChatCols: SMALL_CHAT_COLS,
+        minChatRows: SMALL_CHAT_ROWS,
+        minPaneCols: SMALL_PANE_COLS,
+        minPaneRows: SMALL_PANE_ROWS,
+      }),
+    ).toBeNull();
   });
 });

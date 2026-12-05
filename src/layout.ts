@@ -43,6 +43,18 @@ export const CHAT_SHARE = 0.5;
  * back fewer in a tall tab, and the strip paints to the rows it actually has (#125).
  */
 export const INPUT_ROWS = 4;
+
+/**
+ * The floors a tab gets when it cannot meet the readable ones (#130).
+ *
+ * A terminal narrower than the readable floors was refused outright — "open the room in a bigger tab" — which is
+ * an instruction a human on a fixed terminal cannot follow. A small room beats no room: the plan relaxes to these
+ * and the room says once that its panes are below the readable size.
+ */
+export const SMALL_CHAT_COLS = 80;
+export const SMALL_CHAT_ROWS = 12;
+export const SMALL_PANE_COLS = 40;
+export const SMALL_PANE_ROWS = 5;
 export interface Rect {
   x: number;
   y: number;
@@ -83,14 +95,21 @@ function score(rects: Rect[], slots: number): number {
  * Candidate grids for a region: `columns` panes across, last row stretched to the full width
  * when the count does not divide evenly, so no cell is left as a hole.
  */
-function grid(region: Rect, columns: number, rows: number, count: number): Rect[] | null {
+function grid(
+  region: Rect,
+  columns: number,
+  rows: number,
+  count: number,
+  minCols: number,
+  minRows: number,
+): Rect[] | null {
   if (columns < 1 || rows < 1) return null;
   const cellWidth = Math.floor(region.width / columns);
   const cellHeight = Math.floor(region.height / rows);
-  if (columns > 1 && cellWidth < MIN_PANE_COLS) return null;
-  if (rows > 1 && cellHeight < MIN_PANE_ROWS) return null;
-  if (columns === 1 && region.width < MIN_PANE_COLS) return null;
-  if (rows === 1 && region.height < MIN_PANE_ROWS) return null;
+  if (columns > 1 && cellWidth < minCols) return null;
+  if (rows > 1 && cellHeight < minRows) return null;
+  if (columns === 1 && region.width < minCols) return null;
+  if (rows === 1 && region.height < minRows) return null;
 
   const rects: Rect[] = [];
   for (let index = 0; index < count; index++) {
@@ -130,6 +149,8 @@ export function chooseLayout(input: {
   const count = input.count;
   const minChatCols = input.minChatCols ?? MIN_CHAT_COLS;
   const minChatRows = input.minChatRows ?? MIN_CHAT_ROWS;
+  const minPaneCols = input.minPaneCols ?? MIN_PANE_COLS;
+  const minPaneRows = input.minPaneRows ?? MIN_PANE_ROWS;
   const chatShare = input.chatShare ?? CHAT_SHARE;
   const inputRows = input.inputRows ?? 0;
   // The strip is a row of the tab, not a slice of the chat: what is left for the chat and the agents is the tab
@@ -150,7 +171,7 @@ export function chooseLayout(input: {
 
     for (let columns = 1; columns <= count; columns++) {
       const rows = Math.ceil(count / columns);
-      const rects = grid(region, columns, rows, count);
+      const rects = grid(region, columns, rows, count, minPaneCols, minPaneRows);
       if (rects === null) continue;
       const plan: LayoutPlan = {
         orientation,

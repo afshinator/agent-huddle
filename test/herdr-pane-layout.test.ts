@@ -19,14 +19,14 @@ const next = existsSync(counter) ? Number(readFileSync(counter, "utf8")) : 1;
 const out = (o: unknown) => process.stdout.write(JSON.stringify(o) + "\\n");
 if (args[0] === "pane" && args[1] === "layout") {
   // Fabricate geometry: the chat plus one pane per split so far, stacked in creation order.
-  const panes = [{ pane_id: "chat", rect: { x: 0, y: 0, width: 176, height: ${"${CHAT_HEIGHT}"} } }];
+  const panes = [{ pane_id: "chat", rect: { x: 0, y: 0, width: __AREA_WIDTH__, height: __CHAT_HEIGHT__ } }];
   for (let i = 1; i < next; i++) {
     panes.push({ pane_id: "p" + i, rect: { x: 0, y: 25 + (i - 1) * 12, width: 88, height: 12 } });
   }
   // herdr does not promise list order; report it reversed so assignment cannot lean on it
   panes.reverse();
   out({ id: "cli:pane:layout", result: { layout: {
-    area: { x: 0, y: 0, width: 176, height: 49 },
+    area: { x: 0, y: 0, width: __AREA_WIDTH__, height: __AREA_HEIGHT__ },
     focused_pane_id: "chat",
     panes,
     splits: [],
@@ -45,12 +45,19 @@ async function withStub(
   fn: (h: { manager: HerdrPaneManagerReal; log: () => Promise<string[][]> }) => Promise<void>,
   chatHeight = "25",
   onNotice?: (text: string) => void,
+  size: { width: number; height: number; inputStrip?: boolean } = { width: 176, height: 49 },
 ): Promise<void> {
   const dir = await mkdtemp(join(tmpdir(), "ah-pane-"));
   const stub = join(dir, "herdr");
   const log = join(dir, "argv.log");
   const counter = join(dir, "counter");
-  await writeFile(stub, STUB.replace("${CHAT_HEIGHT}", chatHeight), "utf8");
+  await writeFile(
+    stub,
+    STUB.replaceAll("__CHAT_HEIGHT__", chatHeight)
+      .replaceAll("__AREA_WIDTH__", String(size.width))
+      .replaceAll("__AREA_HEIGHT__", String(size.height)),
+    "utf8",
+  );
   await chmod(stub, 0o755);
   await writeFile(log, "", "utf8");
   process.env.STUB_LOG = log;
@@ -59,6 +66,7 @@ async function withStub(
     herdrBin: stub,
     cwd: dir,
     ...(onNotice !== undefined ? { notice: onNotice } : {}),
+    ...(size.inputStrip === true ? { inputStrip: true } : {}),
   });
   try {
     await fn({
@@ -120,13 +128,31 @@ describe("HerdrPaneManagerReal layout", () => {
     });
   }, 20_000);
 
-  test("a tab too small for the panes fails instead of producing unreadable panes", async () => {
+  test("panes smaller than the readable floor are used and said out loud, not refused (#130)", async () => {
+    // A 120x40 terminal is an ordinary laptop size, and the readable floors refused it outright: "open the room in a
+    // bigger tab" is an instruction a human on a fixed terminal cannot follow. Twelve panes in 176x49 are below
+    // those floors too, and that is the case this pins.
+    const said: string[] = [];
+    await withStub(
+      async ({ manager }) => {
+        const panes: string[] = [];
+        for (let i = 0; i < 12; i += 1) {
+          panes.push(await manager.openAgentPane({ id: `a${i}`, title: `@a${i}`, slot: i + 1, slots: 12 }));
+        }
+        expect(new Set(panes).size).toBe(12);
+      },
+      "49",
+      (text) => void said.push(text),
+    );
+    expect(said.some((line) => line.includes("below the size"))).toBe(true);
+  }, 20_000);
+
+  test("a tab too small even for the small floors fails, and names what it cannot hold", async () => {
     await withStub(async ({ manager }) => {
-      // 49 rows: 8 panes need more than the floors allow
       await expect(
         manager.openAgentPane({ id: "a", title: "@a", slot: 1, slots: 12 }),
       ).rejects.toThrow(/cannot hold 12 agent panes/);
-    });
+    }, "25", undefined, { width: 60, height: 20 });
   }, 20_000);
 
   test("an input pane that is not the height the plan asked for is said out loud, once (#125)", async () => {

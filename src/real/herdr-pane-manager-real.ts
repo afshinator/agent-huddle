@@ -2,7 +2,16 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import type { HerdrPaneManager, PaneId, PaneLayoutReport, PaneSpec } from "../seams/herdr-pane-manager";
 import { errorMessage } from "../errors";
-import { chooseLayout, sliceRatios, INPUT_ROWS, MIN_CHAT_ROWS } from "../layout";
+import {
+  chooseLayout,
+  sliceRatios,
+  INPUT_ROWS,
+  MIN_CHAT_ROWS,
+  SMALL_CHAT_COLS,
+  SMALL_CHAT_ROWS,
+  SMALL_PANE_COLS,
+  SMALL_PANE_ROWS,
+} from "../layout";
 
 const execFileP = promisify(execFile);
 
@@ -187,16 +196,38 @@ export class HerdrPaneManagerReal implements HerdrPaneManager {
       await this.carveInputPane();
     }
     const regionHeight = stripRows > 0 ? area.height - stripRows : area.height;
-    const plan = chooseLayout({
+    const readable = chooseLayout({
       width: area.width,
       height: regionHeight,
       count,
       inputRows: 0,
     });
+    // A tab narrower than the readable floors was refused outright, which asks a human on a fixed terminal to do
+    // something they cannot (#130). Small panes beat no room; the room says once that it settled for them.
+    const small =
+      readable === null
+        ? chooseLayout({
+            width: area.width,
+            height: regionHeight,
+            count,
+            inputRows: 0,
+            minChatCols: SMALL_CHAT_COLS,
+            minChatRows: SMALL_CHAT_ROWS,
+            minPaneCols: SMALL_PANE_COLS,
+            minPaneRows: SMALL_PANE_ROWS,
+          })
+        : null;
+    const plan = readable ?? small;
     if (plan === null) {
       throw new Error(
         `herdr pane layout: ${before.area.width}x${before.area.height} cannot hold ${count} agent ` +
           `panes beside a chat pane; open the room in a bigger tab`,
+      );
+    }
+    if (readable === null) {
+      this.opts.notice?.(
+        `layout: the tab is ${area.width}x${area.height} — below the size a chat pane and ${count} agent panes ` +
+          `read well at; several panes are smaller than a page of text and will wrap`,
       );
     }
 

@@ -581,8 +581,11 @@ come closest to `TARGET_ASPECT`. Those constants live only in `src/layout.ts`. T
 **once** (the ratio is what it keeps); the agent region is then split into bands and each band into
 panes using herdr's measured rule that the pane being split keeps `(n-k)/(n-k+1)`, never repeated
 `--ratio 0.5` halving. Slots are assigned by measured `rect` position, sorted by `(y, x)`, so the
-order does not depend on which end a split lands on. If the tab cannot satisfy the floors, boot fails
-with one line naming the size and the agent count (#56).
+order does not depend on which end a split lands on. When the tab cannot meet those floors the manager
+asks for a plan under the small floors (`SMALL_*` in the same file) and boots with it, saying once that
+the panes are below the readable size: a tab narrower than the readable floors is an ordinary terminal,
+and "open the room in a bigger tab" is an instruction its owner cannot follow (#130). A tab that cannot
+meet the small floors either fails with one line naming the size and the agent count (#56).
 
 Rules:
 
