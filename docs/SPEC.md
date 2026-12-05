@@ -558,9 +558,10 @@ strip that cannot be opened fails the boot instead, since there is nothing to fa
 `read -e`, because readline accepts a line the moment it sees a newline: a pasted block arrived as one message
 per line, and every message lost its leading and trailing spaces. The tested terminal sends no bracketed-paste
 markers, so the boundary that identifies a paste is the read: one chunk carrying a newline and more text after
-it is a block, and it is held until the human sends it. Inside a block Enter adds a line, `Ctrl-V` starts one
-or sends it, `Ctrl-C` throws it away, and backspace deletes the last character. A typed line is unchanged: Enter
-sends it, and the room trims it as it always did. A message whose text contains a newline crosses the room's
+it is a block, and it is held until the human sends it. The strip behaves like a text box: what is pasted fills
+it and is sent by **Enter**, the same key that sends a typed line, and a block's own newlines are content rather
+than submits. `Ctrl-C` throws the buffer away and backspace deletes the last character. A typed line is
+unchanged: Enter sends it, and the room trims it as it always did. A message whose text contains a newline crosses the room's
 line reader as one framed line (`frameMessage` in `src/input-buffer.ts`), carrying the size it claims to be, and
 is decoded before the trim, so a block keeps its blank lines, its indentation and its trailing spaces. A frame
 that arrives damaged — cut short, altered, or carrying something base64 cannot hold — is announced in the room

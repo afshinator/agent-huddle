@@ -19,27 +19,27 @@ const ENTER = "\r";
 const ENTER_LF = "\n";
 const BACKSPACE = "\u007f";
 const BACKSPACE_ALT = "\b";
-const BLOCK_KEY = "\u0016"; // Ctrl-V: the paste-block key
 const INTERRUPT = "\u0003"; // Ctrl-C
 const EOT = "\u0004"; // Ctrl-D on an empty buffer ends the strip
 const ESC = "\u001b";
 
 /** Ctrl characters the reader ignores rather than inserting into the text. */
 const IGNORED = new Set(["\u0001", "\u0002", "\u0005", "\u0006", "\u0007", "\u000b", "\u000c", "\u000e",
-  "\u000f", "\u0010", "\u0011", "\u0012", "\u0013", "\u0014", "\u0015", "\u0017", "\u0018", "\u0019",
+  "\u000f", "\u0010", "\u0011", "\u0012", "\u0013", "\u0014", "\u0015", "\u0016", "\u0017", "\u0018", "\u0019",
   "\u001a", "\u001c", "\u001d", "\u001e", "\u001f"]);
 
 export class InputBuffer {
   /** What the human has, exactly as typed: newlines included, spaces kept. */
   buffer = "";
-  /** True while a block is being built: Enter adds a line instead of sending. */
+  /** True when the buffer holds a pasted block rather than a typed line. Enter sends either (#115). */
   block = false;
 
   /**
    * Feed one read.
    *
-   * A chunk that carries more than one line is a paste: it becomes a block whether or not the block key was
-   * pressed, because a human typing cannot deliver two lines in one read. That is the whole detection.
+   * A chunk that carries more than one line is a paste, because a human typing cannot deliver two lines in one
+   * read. That is the whole detection: the text fills the buffer with its newlines, nothing is sent, and the
+   * human's own Enter sends it.
    */
   feed(chunk: string): Action[] {
     if (chunk === "") return [];
@@ -50,6 +50,12 @@ export class InputBuffer {
       this.buffer = "";
     }
     for (const ch of chunk) {
+      // Inside a paste its newlines are content, not the Enter key: a block arrives whole and waits for the
+      // human's own Enter, which comes as its own read.
+      if (pasted && (ch === ENTER || ch === ENTER_LF)) {
+        this.buffer += "\n";
+        continue;
+      }
       const action = this.one(ch);
       if (action !== null) actions.push(action);
       if (action?.kind === "send" || action?.kind === "quit") break;
@@ -81,24 +87,13 @@ export class InputBuffer {
       return null;
     }
     if (ch === ENTER || ch === ENTER_LF) {
-      // In a block Enter is a line break, because that is how the block is written; out of it, Enter sends.
-      if (this.block) {
-        this.buffer += "\n";
-        return null;
-      }
+      // Enter sends, always: a pasted block is sent by the same key that sends a typed line, because that is
+      // what a text box does. The only way to get a newline into the buffer is to paste one (#115).
       const text = this.buffer;
-      this.buffer = "";
-      return { kind: "send", text, block: false };
-    }
-    if (ch === BLOCK_KEY) {
-      if (!this.block) {
-        this.block = true;
-        return null;
-      }
-      const text = this.buffer;
+      const block = this.block;
       this.buffer = "";
       this.block = false;
-      return { kind: "send", text, block: true };
+      return { kind: "send", text, block };
     }
     if (ch === BACKSPACE || ch === BACKSPACE_ALT) {
       this.buffer = this.buffer.slice(0, -1);

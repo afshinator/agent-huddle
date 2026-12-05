@@ -1417,19 +1417,26 @@ markers, so nothing in the byte stream announces that a paste happened.
 
 **Decision.** The strip runs `src/input-strip.ts` in raw mode and keeps the text until the human sends it. The
 paste signal is the read boundary: one chunk that carries a newline and more text after it is a block, held
-until sent; a typed line is unchanged and Enter still sends it. Inside a block Enter adds a line, `Ctrl-V` starts
-or sends the block, `Ctrl-C` discards it. A message containing a newline crosses the room's line reader as one
-framed line and is decoded before the trim, so only framed messages keep their whitespace.
+until sent; a typed line is unchanged and Enter still sends it. Enter sends a block as well — the block's own
+newlines are content, so the strip behaves like a text box — and `Ctrl-C` discards it. A message containing a
+newline crosses the room's line reader as one framed line and is decoded before the trim, so only framed messages
+keep their whitespace.
+
+*Changed after the fact:* the first version kept Enter as "add a line" and put the send on `Ctrl-V`, so that a
+multi-line message could be composed from the keyboard. That traded the ordinary act of paste-then-send for a key
+nobody guesses, and a terminal with no detectable Shift-Enter was the reason it looked necessary. Enter sends;
+a multi-line message arrives by pasting one.
 
 **Rejected:** detecting a paste by timing — bytes arriving close together. It cannot be told apart from fast
 typing, it makes behaviour depend on a period nobody chose, and the suite already refuses a clock in this path.
-Rejected too: a sentinel the human types before pasting. It is a worse key than `Ctrl-V` and it fails whenever
+Rejected too: a sentinel the human types before pasting — a worse key than the paste itself, and it fails whenever
 the human forgets it. Rejected: keeping `read -e` and framing inside it. Readline submits on the newline that
 arrives, so the block is already split before any framing could apply.
 
 **Cost.** A paste is only one message when the bytes arrive as one read; a terminal or multiplexer that delivers
 a paste a line at a time produces the old behaviour, and that is a second probe rather than an assumption.
-Editing inside a block is append, backspace and line breaks — no cursor movement — so a block is edited from its
-end, not in the middle. Raw mode also costs readline's history: the strip keeps no previous lines. And a block
+Editing inside a block is append and backspace — no cursor movement and, since Enter now sends, no newline typed
+from the keyboard — so a block is edited from its end and its line breaks come only from the paste itself. Raw
+mode also costs readline's history: the strip keeps no previous lines. And a block
 that arrives with the reader out of block mode still sends per line, which is the behaviour this decision
 removes only when the read carries the block whole.

@@ -49,25 +49,24 @@ describe("a paste becomes one editable block (#115)", () => {
   test("the block key sends it, and the block is marked as one", () => {
     const input = new InputBuffer();
     input.feed("one\ntwo");
-    expect(input.feed("\u0016")).toEqual([{ kind: "send", text: "one\ntwo", block: true }]);
+    expect(input.feed("\r")).toEqual([{ kind: "send", text: "one\ntwo", block: true }]);
     expect(input.buffer).toBe("");
     expect(input.block).toBe(false);
   });
 
-  test("Enter inside a block adds a line instead of sending", () => {
+  test("Enter sends the block, as a text box does (#115)", () => {
     const input = new InputBuffer();
     input.feed("one\ntwo");
-    expect(input.feed("\r")).toEqual([{ kind: "redraw" }]);
-    expect(input.buffer).toBe("one\ntwo\n");
-    expect(input.block).toBe(true);
+    expect(input.feed("\r")).toEqual([{ kind: "send", text: "one\ntwo", block: true }]);
+    expect(input.buffer).toBe("");
+    expect(input.block).toBe(false);
   });
 
   test("the human can add to a pasted block before sending it", () => {
     const input = new InputBuffer();
     input.feed("one\ntwo");
-    input.feed("\r");
     for (const ch of "three") input.feed(ch);
-    expect(input.feed("\u0016")).toEqual([{ kind: "send", text: "one\ntwo\nthree", block: true }]);
+    expect(input.feed("\r")).toEqual([{ kind: "send", text: "one\ntwothree", block: true }]);
   });
 
   test("Ctrl-C throws the block away and leaves block mode", () => {
@@ -83,9 +82,15 @@ describe("a paste becomes one editable block (#115)", () => {
     input.feed("one\ntwo");
     input.feed("three\nfour");
     expect(input.buffer).toBe("one\ntwothree\nfour");
-    expect(input.feed("\u0016")).toEqual([
-      { kind: "send", text: "one\ntwothree\nfour", block: true },
-    ]);
+    expect(input.feed("\r")).toEqual([{ kind: "send", text: "one\ntwothree\nfour", block: true }]);
+  });
+
+  test("Ctrl-V is not a key here any more: it is swallowed like any other control byte", () => {
+    const input = new InputBuffer();
+    input.feed("hi");
+    expect(input.feed("\u0016")).toEqual([{ kind: "redraw" }]);
+    expect(input.buffer).toBe("hi");
+    expect(input.block).toBe(false);
   });
 
   test("Ctrl-D on an empty buffer ends the strip, and does nothing once there is text", () => {

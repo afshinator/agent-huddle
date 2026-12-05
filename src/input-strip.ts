@@ -15,7 +15,7 @@ import { frameMessage, type Action, InputBuffer } from "./input-buffer";
 import { INPUT_ROWS } from "./layout";
 
 const CLEAR = "\u001b[2J\u001b[H";
-const HINT = "Enter sends · Ctrl-V: block (Enter=line, Ctrl-V sends) · paste fills the block · Ctrl-C: discard";
+const HINT = "Enter sends · paste fills the box, then Enter · Ctrl-C: discard";
 
 /** How long a `herdr` call may take before the strip stops waiting for it and says so. */
 export const SEND_TIMEOUT_MS = 5000;
@@ -105,8 +105,9 @@ export class Strip {
     switch (action.kind) {
       case "send": {
         const text = action.text;
-        // A block is framed; a plain line is what it was. A block with nothing in it is not worth a message.
-        if (action.block && text.trim() === "") {
+        // A block is framed; a plain line is what it was. Nothing at all is not worth a message: the room drops
+        // an empty line anyway, so sending one would only paint a confirmation of nothing.
+        if (text.trim() === "") {
           this.render();
           return false;
         }
@@ -165,7 +166,7 @@ export class Strip {
     // note, then the banner — so a pane too short for everything drops the least useful whole instead of
     // scrolling the most useful away. The "… N earlier" counter is one of the body's rows, not an extra one.
     const banner = `type here — ${HINT}`;
-    const footer = this.input.block ? "── Ctrl-V sends · Ctrl-C discards ──" : ">";
+    const footer = this.input.block ? "── Enter sends · Ctrl-C discards ──" : ">";
     const statusLines = status === "" ? [] : ["", status.trimEnd()];
     let room = Math.max(0, rows - 1); // the footer's row, always spent
     const all = this.input.buffer.split("\n");

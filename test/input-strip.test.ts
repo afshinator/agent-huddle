@@ -33,15 +33,15 @@ describe("the strip hands the room one message per send (#115)", () => {
     const { sent, fed } = strip();
     fed("first\n\n    indented\nlast  ");
     expect(sent).toEqual([]);
-    fed("\u0016");
+    fed("\r");
     expect(sent).toHaveLength(1);
     expect(unframeMessage(sent[0]!)).toBe("first\n\n    indented\nlast  ");
   });
 
-  test("an empty block sends nothing, so Ctrl-V twice is not a blank message", () => {
+  test("an empty buffer sends nothing, so a stray Enter is not a blank message", () => {
     const { sent, fed } = strip();
-    fed("\u0016");
-    fed("\u0016");
+    fed("\r");
+    fed("\r");
     expect(sent).toEqual([]);
   });
 
@@ -57,11 +57,10 @@ describe("the strip hands the room one message per send (#115)", () => {
     expect(fed("\u0004")).toBe(true);
   });
 
-  test("the paint shows the block and, in block mode, says how to send it", () => {
+  test("the paint shows the block and says Enter sends it", () => {
     const { fed, painted } = strip();
     fed("one\ntwo");
-    expect(painted()).toContain("Enter=line, Ctrl-V sends");
-    expect(painted()).toContain("Ctrl-V sends");
+    expect(painted()).toContain("Enter sends");
     expect(painted()).toContain("one\ntwo");
   });
 
@@ -80,7 +79,7 @@ describe("the strip hands the room one message per send (#115)", () => {
     expect(rowsUsed(painted)).toBeLessThanOrEqual(4);
     expect(painted).toContain("earlier line(s)");
     expect(painted).toContain("l6");
-    expect(painted).toContain("Ctrl-V sends");
+    expect(painted).toContain("Enter sends");
   });
 });
 
@@ -137,7 +136,7 @@ describe("the paint fits the rows the terminal has, not the rows the plan reserv
     expect(typed).toContain(">");
     const block = paint(2, "one\ntwo");
     expect(rowsUsed(block)).toBeLessThanOrEqual(2);
-    expect(block).toContain("Ctrl-V sends");
+    expect(block).toContain("Enter sends");
   });
 
   test("an empty buffer spends no row, so a short pane can still say it takes typing", () => {
@@ -265,7 +264,7 @@ describe("the strip says what it sent, so a silent hop is visible (#126)", () =>
     expect(painted).toContain("sent one line");
     expect(painted).not.toContain("sent 3 line");
     s.feed("a\nb\nc");
-    s.feed("\u0016");
+    s.feed("\r");
     expect(painted).toContain("sent 3 lines");
   });
 
