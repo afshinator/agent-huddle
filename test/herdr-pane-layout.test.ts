@@ -44,6 +44,7 @@ out({ id: "cli:ok", result: {} });
 async function withStub(
   fn: (h: { manager: HerdrPaneManagerReal; log: () => Promise<string[][]> }) => Promise<void>,
   chatHeight = "25",
+  onNotice?: (text: string) => void,
 ): Promise<void> {
   const dir = await mkdtemp(join(tmpdir(), "ah-pane-"));
   const stub = join(dir, "herdr");
@@ -54,7 +55,11 @@ async function withStub(
   await writeFile(log, "", "utf8");
   process.env.STUB_LOG = log;
   process.env.STUB_COUNTER = counter;
-  const manager = new HerdrPaneManagerReal({ herdrBin: stub, cwd: dir });
+  const manager = new HerdrPaneManagerReal({
+    herdrBin: stub,
+    cwd: dir,
+    ...(onNotice !== undefined ? { notice: onNotice } : {}),
+  });
   try {
     await fn({
       manager,
@@ -122,6 +127,22 @@ describe("HerdrPaneManagerReal layout", () => {
         manager.openAgentPane({ id: "a", title: "@a", slot: 1, slots: 12 }),
       ).rejects.toThrow(/cannot hold 12 agent panes/);
     });
+  }, 20_000);
+
+  test("an input pane that is not the height the plan asked for is said out loud, once (#125)", async () => {
+    // The split ratio is a request. The stub reports every split pane at a height the plan did not ask for,
+    // which is what herdr did in room 017: four rows asked, two granted, and the strip painted into neither.
+    const said: string[] = [];
+    await withStub(
+      async ({ manager }) => {
+        await manager.openInputPane({ id: "input", title: "› input", command: ["bash", "/tmp/input.sh"] });
+      },
+      "49",
+      (text) => void said.push(text),
+    );
+    expect(said).toHaveLength(1);
+    expect(said[0]).toContain("asked for");
+    expect(said[0]).toContain("herdr gave");
   }, 20_000);
 
   test("the input strip is the one split that keeps focus (#112)", async () => {

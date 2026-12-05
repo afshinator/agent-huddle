@@ -72,14 +72,61 @@ describe("the strip hands the room one message per send (#115)", () => {
       out: (t) => void (painted = t),
     });
     s.feed("l1\nl2\nl3\nl4\nl5\nl6");
-    const shown = painted
-      .split("\n")
-      .filter((line) => line.trim() !== "" && !line.startsWith("\u001b"));
-    // Four rows: the banner, the block's tail, the counter line, the send hint — no scroll, so the human
-    // can still see how to send what they pasted.
-    expect(shown.length).toBeLessThanOrEqual(5);
+    // Four rows: the banner, the counter, the block's last line, the send hint — exactly four, no scroll.
+    expect(rowsUsed(painted)).toBeLessThanOrEqual(4);
     expect(painted).toContain("earlier line(s)");
     expect(painted).toContain("l6");
     expect(painted).toContain("Ctrl-V sends");
+  });
+});
+
+/** How many terminal rows one paint consumes: the cursor-home escape rides on the first line. */
+function rowsUsed(painted: string): number {
+  return painted
+    .split("\n")
+    .filter((line) => line.trim() !== "" && !line.startsWith("\u001b")).length;
+}
+
+describe("the paint fits the rows the terminal has, not the rows the plan reserved (#125)", () => {
+  const paint = (rows: number, feed?: string, status: string | null = null): string => {
+    let painted = "";
+    const s = new Strip({ roomPane: "w1:p1", status, rows, send: () => {}, out: (t) => void (painted = t) });
+    if (feed !== undefined) s.feed(feed);
+    s.render();
+    return painted;
+  };
+
+  test("a plain paint, a truncated block and a status note each stay inside the pane", () => {
+    expect(rowsUsed(paint(4, "hello"))).toBeLessThanOrEqual(4);
+    expect(rowsUsed(paint(4, "l1\nl2\nl3\nl4\nl5\nl6"))).toBeLessThanOrEqual(4);
+    expect(rowsUsed(paint(9, "hello"))).toBeLessThanOrEqual(9);
+  });
+
+  test("a two-row pane still shows the buffer and how to send it", () => {
+    const typed = paint(2, "hello");
+    expect(rowsUsed(typed)).toBeLessThanOrEqual(2);
+    expect(typed).toContain("hello");
+    expect(typed).toContain(">");
+    const block = paint(2, "one\ntwo");
+    expect(rowsUsed(block)).toBeLessThanOrEqual(2);
+    expect(block).toContain("Ctrl-V sends");
+  });
+
+  test("a one-row pane paints the footer and nothing else", () => {
+    const one = paint(1, "hello");
+    expect(rowsUsed(one)).toBeLessThanOrEqual(1);
+    expect(one).toContain(">");
+    expect(one).not.toContain("type here");
+    expect(one).not.toContain("hello");
+  });
+
+  test("a resize repaints to the new height instead of scrolling the old one", () => {
+    let painted = "";
+    const s = new Strip({ roomPane: "w1:p1", status: null, rows: 9, send: () => {}, out: (t) => void (painted = t) });
+    s.feed("a\nb\nc\nd\ne");
+    expect(rowsUsed(painted)).toBeLessThanOrEqual(9);
+    s.setRows(3);
+    expect(rowsUsed(painted)).toBeLessThanOrEqual(3);
+    expect(painted).toContain("e");
   });
 });

@@ -20,7 +20,7 @@ const HINT = "Enter sends · Ctrl-V: paste block (Enter=line, Ctrl-V sends) · C
 export interface StripOptions {
   roomPane: string;
   status: string | null;
-  /** How tall the pane is, so a tall block is windowed instead of scrolled (#115). */
+  /** The terminal's own height. Defaults to what this process's stdout reports (#125). */
   rows?: number;
   /** How this program hands a finished message to the room pane. Injected so a test can watch it. */
   send?: (line: string) => void;
@@ -40,8 +40,19 @@ function herdrSend(roomPane: string): (line: string) => void {
 export class Strip {
   private readonly input = new InputBuffer();
   private statusText = "";
+  /** The terminal's height. `INPUT_ROWS` is only the answer when the terminal cannot give one. */
+  private height: number;
 
-  constructor(private readonly opts: StripOptions) {}
+  constructor(private readonly opts: StripOptions) {
+    this.height = opts.rows ?? process.stdout.rows ?? INPUT_ROWS;
+  }
+
+  /** The pane changed size (#125). A strip that keeps painting the old height scrolls itself away. */
+  setRows(rows: number): void {
+    if (rows === this.height) return;
+    this.height = rows;
+    this.render();
+  }
 
   /** One read of bytes. Returns true when the strip should end. */
   feed(chunk: string): boolean {
@@ -102,22 +113,26 @@ export class Strip {
 
   render(): void {
     const status = this.status();
-    // The strip is `INPUT_ROWS` tall, so a block taller than the pane must show its tail rather than scroll
-    // the banner and the prompt out of sight: a paste of ten lines would otherwise paint the pane away. The
-    // banner and the footer are the only fixed lines; the status note costs two when the room wrote one.
-    const rows = this.opts.rows ?? INPUT_ROWS;
-    const chrome = status === "" ? 2 : 4;
-    const visible = Math.max(1, rows - chrome);
-    const all = this.input.buffer.split("\n");
-    const head = all.length > visible ? [`… ${all.length - visible} earlier line(s)`] : [];
-    const body = [...head, ...all.slice(-visible)].join("\n");
-    const lines = [
-      CLEAR,
-      `type here — ${HINT}`,
-      ...(status === "" ? [] : ["", status.trimEnd()]),
-      body,
-      this.input.block ? "── Ctrl-V sends · Ctrl-C discards ──" : ">",
-    ];
+    const rows = this.height;
+    // The paint fits the rows the terminal actually has, because it is the terminal that decides and not the
+    // plan: herdr handed the strip two rows where the layout reserved four (#125). A one-row pane still shows
+    // the footer — how to send is the one thing that must never scroll away. The status note costs its blank
+    // line, and the "… N earlier" counter is one of the body's rows, not an extra one.
+    const banner = `type here — ${HINT}`;
+    const footer = this.input.block ? "── Ctrl-V sends · Ctrl-C discards ──" : ">";
+    const statusLines = status === "" ? [] : ["", status.trimEnd()];
+    // Below three rows the banner is the first thing to go: what the human is building, and how to send it,
+    // matter more than the sentence telling them the pane exists.
+    const withBanner = rows >= 3;
+    const body: string[] = [];
+    const budget = rows - (withBanner ? 2 : 1) - statusLines.length;
+    if (budget > 0) {
+      const all = this.input.buffer.split("\n");
+      const tail = all.length > budget ? Math.max(0, budget - 1) : all.length;
+      if (all.length > budget) body.push(`… ${all.length - tail} earlier line(s)`);
+      body.push(...(tail === 0 ? [] : all.slice(-tail)));
+    }
+    const lines = [CLEAR, ...(withBanner ? [banner, ...statusLines] : []), ...body, footer];
     (this.opts.out ?? ((text: string) => process.stdout.write(text)))(`${lines.join("\n")}\n`);
   }
 }
@@ -141,6 +156,8 @@ export function main(argv: readonly string[]): number {
       process.exit(0);
     }
   });
+  // The pane can be resized under the strip (#125): repaint to the new height rather than scroll it.
+  process.stdout.on("resize", () => strip.setRows(process.stdout.rows ?? INPUT_ROWS));
   // The room writes its note without telling this pane, so the paint is what goes and looks.
   const timer = setInterval(() => strip.statusNow(), 500);
   // A closed stdin is a closed room: the strip must not outlive the pane's input for ever.

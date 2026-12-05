@@ -31,6 +31,8 @@ export class HerdrPaneManagerReal implements HerdrPaneManager {
        * into a strip that eats the transcript.
        */
       inputStrip?: boolean;
+      /** One line the room should say out loud, used when what herdr granted is not what the plan asked. */
+      notice?: (text: string) => void;
     } = {},
   ) {}
 
@@ -79,6 +81,20 @@ export class HerdrPaneManagerReal implements HerdrPaneManager {
       (chatHeight - INPUT_ROWS) / chatHeight,
       true,
     );
+    // The ratio is a request, not the result: herdr gave two rows where four were asked for, and the strip
+    // then painted into a pane it could not fit (#125). Say so once instead of inferring it from a scrollback.
+    try {
+      const after = await this.readLayout();
+      const strip = after.panes.find((pane) => pane.paneId === paneId);
+      if (strip !== undefined && strip.rect.height !== INPUT_ROWS) {
+        this.opts.notice?.(
+          `input pane: asked for ${INPUT_ROWS} rows, herdr gave ${strip.rect.height} — the strip paints to the ` +
+            "rows it actually has",
+        );
+      }
+    } catch {
+      // The measurement is a courtesy; a strip that exists is worth more than a height it could not read.
+    }
     try {
       if (spec.command && spec.command.length > 0) await this.run(paneId, spec.command);
       await this.rename(paneId, spec.title);

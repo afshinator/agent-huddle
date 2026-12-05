@@ -37,7 +37,15 @@ async function main(): Promise<void> {
   const wantsInputStrip = process.stdin.isTTY === true && (process.env.HERDR_PANE_ID ?? "") !== "";
   const panes =
     process.env.HERDR_ENV === "1"
-      ? new HerdrPaneManagerReal({ cwd: process.cwd(), inputStrip: wantsInputStrip })
+      ? new HerdrPaneManagerReal({
+          cwd: process.cwd(),
+          inputStrip: wantsInputStrip,
+          // A pane that is not the height the plan asked for is a fact about this terminal, said once (#125).
+          notice: (text) => {
+            process.stderr.write(`launch: ${text}\n`);
+            telemetry.log("error", "input pane height", { text });
+          },
+        })
       : null;
   // Typing moved to the input strip, so this pane is output only: its echo is what printed the human's
   // line a second time (#108). Restored on every exit path, including the Ctrl-C one, because a terminal
