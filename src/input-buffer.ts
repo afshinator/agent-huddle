@@ -22,6 +22,7 @@ const BACKSPACE_ALT = "\b";
 const BLOCK_KEY = "\u0016"; // Ctrl-V: the paste-block key
 const INTERRUPT = "\u0003"; // Ctrl-C
 const EOT = "\u0004"; // Ctrl-D on an empty buffer ends the strip
+const ESC = "\u001b";
 
 /** Ctrl characters the reader ignores rather than inserting into the text. */
 const IGNORED = new Set(["\u0001", "\u0002", "\u0005", "\u0006", "\u0007", "\u000b", "\u000c", "\u000e",
@@ -59,8 +60,26 @@ export class InputBuffer {
     return actions;
   }
 
+  /** 0: no sequence. 1: an ESC was just read. 2: inside a CSI/SS3 sequence, which ends at `@`-`~`. */
+  private escape = 0;
+
   /** One key. Null when the key only changed the buffer and owes no action of its own. */
   private one(ch: string): Action | null {
+    // A terminal sends arrows, Home, End and Delete as escape sequences, and this reader has no use for any of
+    // them: without this they would be pasted into the message as raw control bytes. A CSI (`ESC [ ...`) or SS3
+    // (`ESC O x`) sequence ends at its first byte in `@`-`~`; anything else after ESC is an Alt chord.
+    if (this.escape === 2) {
+      if (ch >= "@" && ch <= "~") this.escape = 0;
+      return null;
+    }
+    if (this.escape === 1) {
+      this.escape = ch === "[" || ch === "O" ? 2 : 0;
+      return null;
+    }
+    if (ch === ESC) {
+      this.escape = 1;
+      return null;
+    }
     if (ch === ENTER || ch === ENTER_LF) {
       // In a block Enter is a line break, because that is how the block is written; out of it, Enter sends.
       if (this.block) {

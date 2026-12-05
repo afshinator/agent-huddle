@@ -143,6 +143,11 @@ export function main(argv: readonly string[]): number {
   });
   // The room writes its note without telling this pane, so the paint is what goes and looks.
   const timer = setInterval(() => strip.statusNow(), 500);
+  // A closed stdin is a closed room: the strip must not outlive the pane's input for ever.
+  process.stdin.on("end", () => {
+    process.stdin.setRawMode?.(false);
+    process.exit(0);
+  });
   process.on("exit", () => {
     clearInterval(timer);
     process.stdin.setRawMode?.(false);
@@ -155,4 +160,9 @@ function value(argv: readonly string[], flag: string): string {
   return at === -1 ? "" : (argv[at + 1] ?? "");
 }
 
-if (import.meta.main) process.exit(main(process.argv.slice(2)));
+// A non-zero answer is a refusal and exits; a zero one leaves the reader running, because its stdin listener
+// and the status poll are what keep this process alive. Exiting here would close the strip before a keystroke.
+if (import.meta.main) {
+  const refused = main(process.argv.slice(2));
+  if (refused !== 0) process.exit(refused);
+}

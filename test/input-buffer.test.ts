@@ -95,6 +95,22 @@ describe("a paste becomes one editable block (#115)", () => {
     expect(input.feed("\u0004")).toEqual([{ kind: "redraw" }]);
     expect(input.buffer).toBe("x");
   });
+
+  test("an arrow key is swallowed, not pasted into the message as control bytes", () => {
+    const input = new InputBuffer();
+    input.feed("ab");
+    // Up arrow, then Home: both arrive as ESC-prefixed sequences and neither is text.
+    input.feed("\u001b[A");
+    input.feed("\u001b[H");
+    expect(input.buffer).toBe("ab");
+    // A sequence split across two reads is still swallowed as one.
+    input.feed("\u001b");
+    input.feed("[3");
+    input.feed("~");
+    expect(input.buffer).toBe("ab");
+    input.feed("c");
+    expect(input.buffer).toBe("abc");
+  });
 });
 
 describe("a block crosses the room's line reader in one piece (#115)", () => {
