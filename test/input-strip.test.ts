@@ -1,4 +1,7 @@
 import { describe, expect, test } from "bun:test";
+import { rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { unframeMessage } from "../src/input-buffer";
 import { Strip } from "../src/input-strip";
 
@@ -96,10 +99,34 @@ describe("the paint fits the rows the terminal has, not the rows the plan reserv
     return painted;
   };
 
+  /** A status file the strip can read, since the note is a file rather than a field (#108). */
+  const statusFile = (text: string): string => {
+    const path = join(tmpdir(), `ah-strip-status-${crypto.randomUUID()}`);
+    writeFileSync(path, text, "utf8");
+    return path;
+  };
+
   test("a plain paint, a truncated block and a status note each stay inside the pane", () => {
     expect(rowsUsed(paint(4, "hello"))).toBeLessThanOrEqual(4);
     expect(rowsUsed(paint(4, "l1\nl2\nl3\nl4\nl5\nl6"))).toBeLessThanOrEqual(4);
     expect(rowsUsed(paint(9, "hello"))).toBeLessThanOrEqual(9);
+  });
+
+  test("a status note in a pane too short for it is dropped whole, not painted past the edge", () => {
+    // The note costs its blank line plus its text. A pane with room for the footer, the note and nothing else
+    // must drop the banner and the note together rather than scroll — the case a status-free test hid.
+    const status = statusFile("queued behind the wave");
+    try {
+      for (const rows of [1, 2, 3, 4]) {
+        const painted = paint(rows, "hello", status);
+        expect(rowsUsed(painted)).toBeLessThanOrEqual(rows);
+        expect(painted).toContain(">");
+      }
+      // Given room, the note appears: it is dropped for space, never silently.
+      expect(paint(6, "hello", status)).toContain("queued behind the wave");
+    } finally {
+      rmSync(status, { force: true });
+    }
   });
 
   test("a two-row pane still shows the buffer and how to send it", () => {
@@ -110,6 +137,13 @@ describe("the paint fits the rows the terminal has, not the rows the plan reserv
     const block = paint(2, "one\ntwo");
     expect(rowsUsed(block)).toBeLessThanOrEqual(2);
     expect(block).toContain("Ctrl-V sends");
+  });
+
+  test("an empty buffer spends no row, so a short pane can still say it takes typing", () => {
+    const empty = paint(2);
+    expect(rowsUsed(empty)).toBeLessThanOrEqual(2);
+    expect(empty).toContain("type here");
+    expect(empty).toContain(">");
   });
 
   test("a one-row pane paints the footer and nothing else", () => {

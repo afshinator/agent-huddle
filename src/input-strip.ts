@@ -115,24 +115,29 @@ export class Strip {
     const status = this.status();
     const rows = this.height;
     // The paint fits the rows the terminal actually has, because it is the terminal that decides and not the
-    // plan: herdr handed the strip two rows where the layout reserved four (#125). A one-row pane still shows
-    // the footer — how to send is the one thing that must never scroll away. The status note costs its blank
-    // line, and the "… N earlier" counter is one of the body's rows, not an extra one.
+    // plan: herdr handed the strip two rows where the layout reserved four (#125). Rows are spent in priority
+    // order from the bottom — the footer that says how to send, then the text being built, then the room's
+    // note, then the banner — so a pane too short for everything drops the least useful whole instead of
+    // scrolling the most useful away. The "… N earlier" counter is one of the body's rows, not an extra one.
     const banner = `type here — ${HINT}`;
     const footer = this.input.block ? "── Ctrl-V sends · Ctrl-C discards ──" : ">";
     const statusLines = status === "" ? [] : ["", status.trimEnd()];
-    // Below three rows the banner is the first thing to go: what the human is building, and how to send it,
-    // matter more than the sentence telling them the pane exists.
-    const withBanner = rows >= 3;
+    let room = Math.max(0, rows - 1); // the footer's row, always spent
+    const all = this.input.buffer.split("\n");
     const body: string[] = [];
-    const budget = rows - (withBanner ? 2 : 1) - statusLines.length;
-    if (budget > 0) {
-      const all = this.input.buffer.split("\n");
-      const tail = all.length > budget ? Math.max(0, budget - 1) : all.length;
-      if (all.length > budget) body.push(`… ${all.length - tail} earlier line(s)`);
+    // An empty buffer is no row at all: spending one on a blank line would starve the banner that tells the
+    // human the pane takes typing, in exactly the panes with no room to spare.
+    if (room > 0 && !(all.length === 1 && all[0] === "")) {
+      const truncated = all.length > room;
+      const tail = truncated ? Math.max(0, room - 1) : all.length;
+      if (truncated) body.push(`… ${all.length - tail} earlier line(s)`);
       body.push(...(tail === 0 ? [] : all.slice(-tail)));
     }
-    const lines = [CLEAR, ...(withBanner ? [banner, ...statusLines] : []), ...body, footer];
+    room -= body.length;
+    const shownStatus = statusLines.length <= room ? statusLines : [];
+    room -= shownStatus.length;
+    const shownBanner = room >= 1 ? [banner] : [];
+    const lines = [CLEAR, ...shownBanner, ...shownStatus, ...body, footer];
     (this.opts.out ?? ((text: string) => process.stdout.write(text)))(`${lines.join("\n")}\n`);
   }
 }

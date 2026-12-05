@@ -540,9 +540,10 @@ The input strip (#108) takes `INPUT_ROWS` from the bottom of the chat region, af
 exist, so it lands under the transcript and above them. That reservation is a request: the strip paints to the
 rows the terminal reports on `process.stdout.rows`, repaints when the pane is resized, and falls back to
 `INPUT_ROWS` only when the terminal cannot answer. When herdr grants fewer rows than the plan asked for, the
-room says so once and the strip fits what it has rather than painting past it (#125). A pane too short for the
-banner and the footer drops the banner first, so what the human is building and how to send it survive; a pane
-too short for anything but one line still shows the footer. Echo is turned off in the room pane — its
+room says so once and the strip fits what it has rather than painting past it (#125). When the pane is too
+short for everything, rows are spent in this order: the send footer, then the text being built, then the room's
+note, then the banner — each dropped whole when it does not fit, so what the human is writing and how to send
+it survive longest. Echo is turned off in the room pane — its
 terminal is output only, and the human's line is the room's own `[supervisor]` record rather than two
 copies of the same keystrokes — and restored on every exit path, a signal included, because a terminal
 left silent does not echo the next command anybody types in it. The strip is polled while the room runs:
