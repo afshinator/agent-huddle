@@ -46,8 +46,13 @@ export function herdrSend(roomPane: string, opts: SendOptions = {}): (line: stri
   return (line) => {
     // `pane run` is send-text and Enter in one call: the room reads a line and trims it, as it always has.
     // The timeout is what keeps a wedged herdr from freezing the reader, which would also stop the repaint
-    // and swallow Ctrl-C (#126).
-    const result = spawn("herdr", ["pane", "run", roomPane, line], { encoding: "utf8", timeout });
+    // and swallow Ctrl-C (#126). SIGKILL, not the default SIGTERM: a child that ignores TERM makes spawnSync
+    // wait for it anyway — measured, the call returned only when the child finished (#126).
+    const result = spawn("herdr", ["pane", "run", roomPane, line], {
+      encoding: "utf8",
+      timeout,
+      killSignal: "SIGKILL",
+    });
     if (result.status === 0) return;
     if (result.error?.message) {
       // A process that never started or was killed says why here; `stderr` is empty in exactly those cases.

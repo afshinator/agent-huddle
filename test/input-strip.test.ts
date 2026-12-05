@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { spawnSync } from "node:child_process";
 import { rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -212,6 +213,30 @@ describe("a send that fails says so, and the reader keeps reading (#126)", () =>
       "hello",
     );
     expect(said).toEqual([]);
+  });
+
+  test("a herdr that ignores the soft kill still gives the reader its keys back", () => {
+    // The default kill signal would make spawnSync wait for a child that ignores it — measured, the call
+    // returned only when the child finished. A wedged herdr that traps TERM is the case the timeout exists
+    // for, so this runs the real thing rather than a stand-in.
+    const said: string[] = [];
+    const started = Date.now();
+    herdrSend("w1:p1", {
+      // A real child that traps TERM and would outlive any short bound if the kill were soft.
+      spawn: ((_cmd: string, _args: string[], opts: { timeout?: number }) => {
+        const real = spawnSync("sh", ["-c", 'trap "" TERM; sleep 2'], {
+          encoding: "utf8",
+          timeout: opts.timeout,
+          killSignal: "SIGKILL",
+        });
+        return real;
+      }) as unknown as typeof spawnSync,
+      timeoutMs: 300,
+      write: (text) => void said.push(text),
+    })("hello");
+    const elapsed = Date.now() - started;
+    expect(elapsed).toBeLessThan(1500);
+    expect(said[0]).toContain("may or may not have arrived");
   });
 
   test("the strip keeps taking keystrokes after a send fails", () => {
