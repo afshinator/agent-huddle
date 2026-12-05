@@ -133,7 +133,7 @@ say what each turn cost.
 | run ends with no `DONE` | hop cap, halt, or a refusal | read the lead's last block and `docs/STATUS.md`'s known limits |
 | panes left open after a hard kill | `kill -9` skips shutdown | `herdr pane close <id>` for each labelled pane |
 | `_run/` not ignored | the repo's `.gitignore` | add it before the room writes there |
-| `· input is not reaching this room: a probe typed into pane <id> never came back` | the pane named by `HERDR_PANE_ID` is not the terminal the room reads — the room booted somewhere else, or another program is reading that pane | launch into a tab of its own (`herdr tab create`, then run the launcher in it). The room carries on: this is a warning, not a refusal, and typing will be lost until it is relaunched |
+| a room notice saying input is not reaching it, naming a pane | the pane named by `HERDR_PANE_ID` is not the terminal the room reads — the room booted somewhere else, or another program is reading that pane | launch into a tab of its own (`herdr tab create`, then run the launcher in it). The room carries on: this is a warning, not a refusal, and typing will be lost until it is relaunched. Re-derive: `rg -n 'input is not reaching' _run/<run>/room.log` |
 | provider reports `cost unknown` / `$0.0000` | the model is unpriced there | tokens are the only signal; `bun src/timings.ts` shows them per turn |
 
 ## 7. Where the record is

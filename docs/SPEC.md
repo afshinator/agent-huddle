@@ -552,7 +552,7 @@ left silent does not echo the next command anybody types in it. The strip is pol
 if it dies, echo comes back and the room says once that typing has moved to the transcript (#109). A
 strip that cannot be opened fails the boot instead, since there is nothing to fall back to.
 
-**The room hears itself once at boot (#124).** A room whose relay cannot reach its own stdin looks alive — panes laid out, transcript header printed, the strip taking keystrokes — and loses every line, which happened once and was never explained. So after its reader is listening the room types a nonce through the same `herdr pane run` the human's lines use, swallows it when it comes back, and otherwise says once that input is not reaching it, naming the pane the relay was told to use. A room that hears its own probe says nothing. The probe is not a message: it is never stored and never dispatched.
+**The room hears itself once at boot (#124).** A room whose relay cannot reach its own stdin looks alive — panes laid out, transcript header printed, the strip taking keystrokes — and loses every line. That was seen in run `015-open-tickets` and never explained, so the room does not ask why: after its reader is listening it types a nonce through the same `herdr pane run` the human's lines use, swallows it when it comes back, and otherwise notices once that input is not reaching it, naming the pane the relay was told to use. A room that hears its own probe says nothing. The probe is not a message: it is never stored and never dispatched.
 
 **What the strip does with a paste (#115).** The strip runs `src/input-strip.ts` in raw mode, not a shell's
 `read -e`, because readline accepts a line the moment it sees a newline: a pasted block arrived as one message
