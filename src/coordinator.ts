@@ -9,6 +9,7 @@ import { TurnLoop, type ChainOutcome, type SubmitResult } from "./turn-loop";
 import { startRoom } from "./startup";
 import type { PiAgentClient, SessionStats } from "./seams/pi-agent-client";
 import { AgentStream } from "./agent-stream";
+import { herdrSend } from "./input-strip";
 import { PaneInbox } from "./pane-inbox";
 import { inputScript, paneScript } from "./pane-command";
 import type { HerdrPaneManager } from "./seams/herdr-pane-manager";
@@ -102,6 +103,13 @@ export interface CoordinatorDeps {
   inputWatchMs?: number;
   /** #116: the transcript width a failure notice is bounded to. Tests supply it; production derives it. */
   noticeWidth?: number;
+  /**
+   * The one call that types a line into the room's own pane (#124). Defaults to the same `herdr pane run` the
+   * input strip uses, so the probe tests the hop the human's lines actually take.
+   */
+  relayInput?: (pane: string, text: string) => void;
+  /** How long the input probe waits for its own line to come back. Tests drive it down. */
+  probeTimeoutMs?: number;
 }
 
 /**
@@ -160,6 +168,12 @@ export class Coordinator {
   private inFlight = 0;
   /** The pane the human types in, when the room opened one (#108). Null means type in the transcript. */
   private inputPaneId: string | null = null;
+  /** The pane the room's own stdin lives in, when the strip was opened (#124). */
+  private roomPaneId: string | null = null;
+  /** The probe line on its way back, while the room is waiting to hear itself (#124). */
+  private receipt: { nonce: string; hit: () => void } | null = null;
+  private readonly relayInput: (pane: string, text: string) => void;
+  private readonly probeTimeoutMs: number;
   /** Where the coordinator records what happened to a typed line, for the input pane to tail. */
   private inputStatusPath: string | null = null;
   /** Watches the strip while the room runs: a pane that dies silently takes the human's only input (#109). */
@@ -181,6 +195,8 @@ export class Coordinator {
     this.restoreEcho = deps.restoreEcho ?? null;
     this.inputWatchMs = deps.inputWatchMs ?? 2000;
     this.widthForNotices = deps.noticeWidth;
+    this.relayInput = deps.relayInput ?? ((pane, text) => herdrSend(pane, {})(text));
+    this.probeTimeoutMs = deps.probeTimeoutMs ?? 3000;
     this.roomLogPath = deps.roomLogPath;
     this.color = deps.color;
     this.chat = new ChatStream(
@@ -432,6 +448,54 @@ export class Coordinator {
   undeliverableBlock(reason: string): void {
     this.stdout.write(
       roomLine("room", stampNow(), `· a pasted block was not delivered: ${reason}\n`, (h) => this.colourFor(h)),
+    );
+  }
+
+  /**
+   * True when this line is the input probe coming back, so the caller swallows it instead of treating it as a
+   * human line (#124). Called from the CLI's line handler, which is the only reader of the room's stdin.
+   */
+  receiptLine(line: string): boolean {
+    if (this.receipt === null || line !== this.receipt.nonce) return false;
+    this.receipt.hit();
+    return true;
+  }
+
+  /**
+   * Prove the input hop once, after the room's reader is listening (#124).
+   *
+   * A room whose relay cannot reach its own stdin looks alive — panes laid out, transcript header printed, the
+   * strip taking keystrokes — and loses every line. Observed once and never explained, so this does not ask
+   * why: it types a nonce through the same `herdr pane run` the human's lines use and waits to hear it. Not
+   * hearing it is a fact about this room, so it is said once, naming the pane, rather than discovered later by
+   * reading an empty transcript.
+   */
+  async proveInput(): Promise<void> {
+    const pane = this.roomPaneId;
+    if (pane === null) return;
+    const nonce = `<ah-input-probe-${crypto.randomUUID()}>`;
+    const arrived = new Promise<boolean>((resolve) => {
+      const timer = setTimeout(() => resolve(false), this.probeTimeoutMs);
+      this.receipt = {
+        nonce,
+        hit: () => {
+          clearTimeout(timer);
+          resolve(true);
+        },
+      };
+    });
+    this.relayInput(pane, nonce);
+    const heard = await arrived;
+    this.receipt = null;
+    if (heard) return;
+    this.stdout.write(
+      roomLine(
+        "room",
+        stampNow(),
+        `· input is not reaching this room: a probe typed into pane ${pane} never came back, so a line typed ` +
+          "here would go nowhere\n",
+        (h) => this.colourFor(h),
+      ),
     );
   }
 
@@ -1057,6 +1121,8 @@ export class Coordinator {
         command: ["bash", scriptPath],
       });
       this.inputStatusPath = statusPath;
+      // The pane the room's stdin lives in, kept for the boot probe (#124).
+      this.roomPaneId = roomPane;
       this.watchInputPane();
     } catch (error: unknown) {
       // Fatal, not a fallback: the room pane's echo is already off by the time this runs, so "type in this

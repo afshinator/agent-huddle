@@ -113,6 +113,9 @@ async function main(): Promise<void> {
     process.stderr.write(`${e instanceof Error ? e.message : String(e)}\n`);
   };
   rl.on("line", (line) => {
+    // #124: the boot probe comes back through this reader like any other line; it is the room checking that
+    // typing here can reach it, so it is swallowed rather than submitted.
+    if (coordinator.receiptLine(line)) return;
     // #115: a pasted block crosses this reader as one framed line, so it is decoded before the trim that
     // exists for typed lines. A block keeps its leading spaces, its blank lines and its trailing spaces; a
     // typed line is trimmed exactly as it always was, and `DONE` still means DONE either way.
@@ -142,6 +145,9 @@ async function main(): Promise<void> {
     // a running one when it is not.
     queued = queued.then(() => coordinator.submit(text)).catch(failed);
   });
+  // #124: the reader is listening, so ask the room to hear itself once. A hop that cannot deliver is said
+  // here, at boot, instead of being discovered later by an empty transcript.
+  void coordinator.proveInput().catch(failed);
   await new Promise<void>((resolve) => {
     rl.on("close", () => resolve());
   });

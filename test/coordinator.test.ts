@@ -79,6 +79,9 @@ async function harness(
     /** #116: the transcript width a notice is bounded to, supplied so the test does not need a terminal.
      *  `"derived"` passes no width, so the room derives it (pane geometry, terminal, or fallback). */
     noticeWidth?: number | "derived";
+    /** #124: how the boot probe's line is sent, and how long it waits to hear it. */
+    relayInput?: (pane: string, text: string) => void;
+    probeTimeoutMs?: number;
   },
   fn: (h: Harness) => Promise<void>,
 ): Promise<void> {
@@ -109,6 +112,8 @@ async function harness(
       inboxPollMs: 5,
       // The strip watcher runs on a timer; tests drive it fast and supply the echo restore they can see.
       inputWatchMs: 5,
+      ...(opts.relayInput ? { relayInput: opts.relayInput } : {}),
+      ...(opts.probeTimeoutMs !== undefined ? { probeTimeoutMs: opts.probeTimeoutMs } : {}),
       ...(opts.restoreEcho ? { restoreEcho: opts.restoreEcho } : {}),
       // A test room has no terminal: unless the test names a width, the width is infinite — which still
       // reduces a multiline notice to its first line, so a test about multiline text names a width.
@@ -2066,6 +2071,66 @@ describe("the input strip (#108)", () => {
 // #117: an agent whose tool call cannot find the room's own directory is not making an agent mistake. The
 // room cannot dispatch, cannot push context, cannot report; it can only spend turns printing failures, and
 // the human has to notice. One notice, then no more dispatch until the directory is back.
+describe("the boot probe for a room's own input (#124)", () => {
+  test("a room that cannot hear its own probe says so once, naming the pane", async () => {
+    const saved = process.env.HERDR_PANE_ID;
+    process.env.HERDR_PANE_ID = "w1:p1";
+    try {
+      await harness(
+        {
+          leadless: true,
+          probeTimeoutMs: 20,
+          // The relay accepts the line and nothing reads it: the state a room looked alive in.
+          relayInput: () => {},
+        },
+        async ({ coordinator, out, store }) => {
+          await coordinator.boot();
+          const before = out.length;
+          await coordinator.proveInput();
+          const said = out.slice(before).join("");
+          expect(said).toContain("input is not reaching this room");
+          expect(said).toContain("w1:p1");
+          // A probe is not a message.
+          expect((await store.readMessages()).messages).toEqual([]);
+          await coordinator.shutdown();
+        },
+      );
+    } finally {
+      if (saved === undefined) delete process.env.HERDR_PANE_ID;
+      else process.env.HERDR_PANE_ID = saved;
+    }
+  }, 20_000);
+
+  test("a room that hears its probe says nothing, and the probe is swallowed", async () => {
+    const saved = process.env.HERDR_PANE_ID;
+    process.env.HERDR_PANE_ID = "w1:p1";
+    let deliver: ((text: string) => void) | null = null;
+    try {
+      await harness(
+        {
+          leadless: true,
+          probeTimeoutMs: 2000,
+          relayInput: (_pane, text) => void deliver?.(text),
+        },
+        async ({ coordinator, out, store }) => {
+          await coordinator.boot();
+          deliver = (text) => void coordinator.receiptLine(text);
+          const before = out.length;
+          await coordinator.proveInput();
+          expect(out.slice(before).join("")).not.toContain("not reaching");
+          expect((await store.readMessages()).messages).toEqual([]);
+          // A human line still gets through afterwards: swallowing is for the probe only.
+          expect(coordinator.receiptLine("a real line")).toBe(false);
+          await coordinator.shutdown();
+        },
+      );
+    } finally {
+      if (saved === undefined) delete process.env.HERDR_PANE_ID;
+      else process.env.HERDR_PANE_ID = saved;
+    }
+  }, 20_000);
+});
+
 describe("a block that arrived damaged is announced, never stored (#126)", () => {
   test("the room says one line and records nothing", async () => {
     await harness({}, async ({ coordinator, out, store }) => {
