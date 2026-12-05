@@ -128,3 +128,13 @@ export function unframeMessage(line: string): string | null {
   if (!line.startsWith(FRAME)) return null;
   return Buffer.from(line.slice(FRAME.length), "base64").toString("utf8");
 }
+
+/**
+ * What the room does with one stdin line (#115).
+ *
+ * A typed line is trimmed exactly as it always was. A framed block keeps every byte, because the strip already
+ * decided what the human meant and trimming it here would undo the fix that let the block cross as one line.
+ */
+export function messageText(line: string): string {
+  return unframeMessage(line) ?? line.trim();
+}

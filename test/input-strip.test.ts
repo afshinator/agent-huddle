@@ -56,8 +56,30 @@ describe("the strip hands the room one message per send (#115)", () => {
   test("the paint shows the block and, in block mode, says how to send it", () => {
     const { fed, painted } = strip();
     fed("one\ntwo");
-    expect(painted()).toContain("paste block");
+    expect(painted()).toContain("Enter=line, Ctrl-V sends");
     expect(painted()).toContain("Ctrl-V sends");
     expect(painted()).toContain("one\ntwo");
+  });
+
+  test("a block taller than the pane shows its tail, so the send hint stays on screen", () => {
+    const sent: string[] = [];
+    let painted = "";
+    const s = new Strip({
+      roomPane: "w1:p1",
+      status: null,
+      rows: 4,
+      send: (line) => void sent.push(line),
+      out: (t) => void (painted = t),
+    });
+    s.feed("l1\nl2\nl3\nl4\nl5\nl6");
+    const shown = painted
+      .split("\n")
+      .filter((line) => line.trim() !== "" && !line.startsWith("\u001b"));
+    // Four rows: the banner, the block's tail, the counter line, the send hint — no scroll, so the human
+    // can still see how to send what they pasted.
+    expect(shown.length).toBeLessThanOrEqual(5);
+    expect(painted).toContain("earlier line(s)");
+    expect(painted).toContain("l6");
+    expect(painted).toContain("Ctrl-V sends");
   });
 });

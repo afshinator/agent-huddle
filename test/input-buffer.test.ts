@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { frameMessage, InputBuffer, unframeMessage } from "../src/input-buffer";
+import { frameMessage, InputBuffer, messageText, unframeMessage } from "../src/input-buffer";
 
 /**
  * #115: the strip holds a block and sends it as one message, on a terminal that gives no paste markers.
@@ -116,5 +116,11 @@ describe("a block crosses the room's line reader in one piece (#115)", () => {
 
   test("the frame is a control byte no human types by accident", () => {
     expect(frameMessage("a\nb").startsWith("\u0001M")).toBe(true);
+  });
+
+  test("the room trims a typed line and keeps a block whole", () => {
+    // This is the wiring the room's stdin uses; without it a block would be trimmed back into a mess.
+    expect(messageText("  hello  ")).toBe("hello");
+    expect(messageText(frameMessage("  one\n\n  two  "))).toBe("  one\n\n  two  ");
   });
 });

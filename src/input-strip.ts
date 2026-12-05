@@ -12,6 +12,7 @@
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { frameMessage, type Action, InputBuffer } from "./input-buffer";
+import { INPUT_ROWS } from "./layout";
 
 const CLEAR = "\u001b[2J\u001b[H";
 const HINT = "Enter sends · Ctrl-V: paste block (Enter=line, Ctrl-V sends) · Ctrl-C: discard";
@@ -19,6 +20,8 @@ const HINT = "Enter sends · Ctrl-V: paste block (Enter=line, Ctrl-V sends) · C
 export interface StripOptions {
   roomPane: string;
   status: string | null;
+  /** How tall the pane is, so a tall block is windowed instead of scrolled (#115). */
+  rows?: number;
   /** How this program hands a finished message to the room pane. Injected so a test can watch it. */
   send?: (line: string) => void;
   out?: (text: string) => void;
@@ -99,15 +102,21 @@ export class Strip {
 
   render(): void {
     const status = this.status();
-    const body = this.input.buffer;
+    // The strip is `INPUT_ROWS` tall, so a block taller than the pane must show its tail rather than scroll
+    // the banner and the prompt out of sight: a paste of ten lines would otherwise paint the pane away. The
+    // banner and the footer are the only fixed lines; the status note costs two when the room wrote one.
+    const rows = this.opts.rows ?? INPUT_ROWS;
+    const chrome = status === "" ? 2 : 4;
+    const visible = Math.max(1, rows - chrome);
+    const all = this.input.buffer.split("\n");
+    const head = all.length > visible ? [`… ${all.length - visible} earlier line(s)`] : [];
+    const body = [...head, ...all.slice(-visible)].join("\n");
     const lines = [
       CLEAR,
       `type here — ${HINT}`,
       ...(status === "" ? [] : ["", status.trimEnd()]),
-      "",
-      this.input.block ? "── paste block ──" : "──",
       body,
-      this.input.block ? "── blocked: Ctrl-V sends, Ctrl-C discards ──" : ">",
+      this.input.block ? "── Ctrl-V sends · Ctrl-C discards ──" : ">",
     ];
     (this.opts.out ?? ((text: string) => process.stdout.write(text)))(`${lines.join("\n")}\n`);
   }
