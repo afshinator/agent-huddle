@@ -37,16 +37,22 @@ describe("paneCommand", () => {
     expect(script).toContain("/r/a b/it'\\''s.inbox");
   });
 
-  test("the input pane sends each line to the room pane and tails the status note (#108)", () => {
-    const script = inputScript({ roomPane: "w1:p1", status: "/r/input-status" });
+  test("the input pane runs this repo's reader, targeting the room pane (#108, #115)", () => {
+    const script = inputScript({
+      roomPane: "w1:p1",
+      status: "/r/input-status",
+      bun: "/bin/bun",
+      strip: "/repo/src/input-strip.ts",
+    });
 
     expect(script.startsWith("printf '\\033[2J\\033[H'\n")).toBe(true);
-    // Line editing, then one herdr call that is send-text and Enter together.
-    expect(script).toContain("read -r -e -p '> '");
-    expect(script).toContain("herdr pane run 'w1:p1' \"$line\"");
-    // The status file is tailed in the background, so the reader still owns the keyboard.
-    expect(script.indexOf("tail -f '/r/input-status' &")).toBeLessThan(script.indexOf("read -r -e"));
-    // It never infers state from timing: no clock, no sleep, no wait.
+    // The reader is the repo's own program, not a `read -e` loop: readline accepts on every newline, which
+    // is what split a paste into one message per line (#115).
+    expect(script).toContain("exec '/bin/bun' '/repo/src/input-strip.ts'");
+    expect(script).toContain("--room 'w1:p1'");
+    expect(script).toContain("--status '/r/input-status'");
+    // No line reader here any more, and no clock: a block's boundary is the read, not a wait.
+    expect(script).not.toContain("read -r -e");
     expect(script).not.toMatch(/sleep|--timeout|wait-output/);
   });
 });

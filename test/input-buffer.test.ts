@@ -1,0 +1,120 @@
+import { describe, expect, test } from "bun:test";
+import { frameMessage, InputBuffer, unframeMessage } from "../src/input-buffer";
+
+/**
+ * #115: the strip holds a block and sends it as one message, on a terminal that gives no paste markers.
+ *
+ * Every case feeds **reads**, not a keystroke stream flattened into a string: the read boundary is the only
+ * paste signal this terminal provides, so a test that fed one big string would pass without the mechanism.
+ */
+
+describe("a typed line still sends on Enter (#115)", () => {
+  test("one key per read, Enter sends the line as plain text", () => {
+    const input = new InputBuffer();
+    for (const ch of "hi") expect(input.feed(ch)).toEqual([{ kind: "redraw" }]);
+    expect(input.feed("\r")).toEqual([{ kind: "send", text: "hi", block: false }]);
+    expect(input.buffer).toBe("");
+    expect(input.block).toBe(false);
+  });
+
+  test("a bare Enter sends an empty line, which the room already ignores", () => {
+    expect(new InputBuffer().feed("\r")).toEqual([{ kind: "send", text: "", block: false }]);
+  });
+
+  test("backspace removes one character and nothing else", () => {
+    const input = new InputBuffer();
+    input.feed("hello");
+    input.feed("\u007f");
+    expect(input.buffer).toBe("hell");
+  });
+});
+
+describe("a paste becomes one editable block (#115)", () => {
+  test("a chunk carrying its own newlines is buffered, not sent", () => {
+    const input = new InputBuffer();
+    const actions = input.feed("one\ntwo\nthree");
+
+    expect(actions.every((a) => a.kind !== "send")).toBe(true);
+    expect(input.buffer).toBe("one\ntwo\nthree");
+    expect(input.block).toBe(true);
+  });
+
+  test("blank lines and leading spaces survive the paste, which is the point", () => {
+    const input = new InputBuffer();
+    input.feed("first\n\n    indented\ntrailing  ");
+
+    expect(input.buffer).toBe("first\n\n    indented\ntrailing  ");
+  });
+
+  test("the block key sends it, and the block is marked as one", () => {
+    const input = new InputBuffer();
+    input.feed("one\ntwo");
+    expect(input.feed("\u0016")).toEqual([{ kind: "send", text: "one\ntwo", block: true }]);
+    expect(input.buffer).toBe("");
+    expect(input.block).toBe(false);
+  });
+
+  test("Enter inside a block adds a line instead of sending", () => {
+    const input = new InputBuffer();
+    input.feed("one\ntwo");
+    expect(input.feed("\r")).toEqual([{ kind: "redraw" }]);
+    expect(input.buffer).toBe("one\ntwo\n");
+    expect(input.block).toBe(true);
+  });
+
+  test("the human can add to a pasted block before sending it", () => {
+    const input = new InputBuffer();
+    input.feed("one\ntwo");
+    input.feed("\r");
+    for (const ch of "three") input.feed(ch);
+    expect(input.feed("\u0016")).toEqual([{ kind: "send", text: "one\ntwo\nthree", block: true }]);
+  });
+
+  test("Ctrl-C throws the block away and leaves block mode", () => {
+    const input = new InputBuffer();
+    input.feed("one\ntwo");
+    expect(input.feed("\u0003")).toEqual([{ kind: "discard" }, { kind: "redraw" }]);
+    expect(input.buffer).toBe("");
+    expect(input.block).toBe(false);
+  });
+
+  test("a second chunk inside a block is more text, not a second paste", () => {
+    const input = new InputBuffer();
+    input.feed("one\ntwo");
+    input.feed("three\nfour");
+    expect(input.buffer).toBe("one\ntwothree\nfour");
+    expect(input.feed("\u0016")).toEqual([
+      { kind: "send", text: "one\ntwothree\nfour", block: true },
+    ]);
+  });
+
+  test("Ctrl-D on an empty buffer ends the strip, and does nothing once there is text", () => {
+    expect(new InputBuffer().feed("\u0004")).toEqual([{ kind: "quit" }]);
+    const input = new InputBuffer();
+    input.feed("x");
+    expect(input.feed("\u0004")).toEqual([{ kind: "redraw" }]);
+    expect(input.buffer).toBe("x");
+  });
+});
+
+describe("a block crosses the room's line reader in one piece (#115)", () => {
+  test("a one-line message is untouched, so nothing changes for the common path", () => {
+    expect(frameMessage("hello there")).toBe("hello there");
+  });
+
+  test("a block is one line carrying its own newlines", () => {
+    const text = "first\n\n    indented\nlast  ";
+    const framed = frameMessage(text);
+    expect(framed.includes("\n")).toBe(false);
+    expect(unframeMessage(framed)).toBe(text);
+  });
+
+  test("an ordinary line is not a frame, so the room's trim path is unchanged", () => {
+    expect(unframeMessage("  hello  ")).toBeNull();
+    expect(unframeMessage("")).toBeNull();
+  });
+
+  test("the frame is a control byte no human types by accident", () => {
+    expect(frameMessage("a\nb").startsWith("\u0001M")).toBe(true);
+  });
+});

@@ -29,21 +29,18 @@ export function paneScript(opts: { stream: string; inbox: string | null }): stri
 }
 
 /**
- * The script the input pane runs (#108).
+ * The script the input pane runs (#108, #115).
  *
- * The human types here, not into the transcript: line editing is the shell's, and Enter hands the line to
- * the room pane's stdin — the same path a keystroke took before there were two panes — with `herdr pane
- * run`, which is send-text and Enter in one call (measured).
+ * The human types here, not into the transcript: a keystroke becomes one room message, and a pasted block is
+ * held until the human sends it. The reader moved from `read -e` to `src/input-strip.ts` because readline
+ * accepts on every newline, which is what split a paste into one message per line (#115). The script is now
+ * two lines: clear the pane, then exec the reader in this terminal with the room pane's id.
  *
- * The coordinator's status note arrives through a file tailed in the background, for the same reason the
- * agent panes tail theirs: what happened to a line is a fact the coordinator knows and this pane must not
- * infer from how long the transcript takes to change. `bash`, not `sh`: `read -e` is what makes the arrow
- * keys and history work.
+ * The coordinator's status note is read by the reader itself rather than tailed here, because in raw mode a
+ * background tail would draw into the line the human is editing.
  */
-export function inputScript(opts: { roomPane: string; status: string }): string {
+export function inputScript(opts: { roomPane: string; status: string; bun: string; strip: string }): string {
   const clear = `printf '\\033[2J\\033[H'`;
-  const banner = `printf '%s\\n' 'type here - Enter sends it to the room'`;
-  const status = `tail -f ${shellWord(opts.status)} &`;
-  const reader = `while IFS= read -r -e -p '> ' line; do herdr pane run ${shellWord(opts.roomPane)} "$line"; done`;
-  return `${clear}\n${banner}\n${status}\n${reader}\n`;
+  const exec = `exec ${shellWord(opts.bun)} ${shellWord(opts.strip)} --room ${shellWord(opts.roomPane)} --status ${shellWord(opts.status)}`;
+  return `${clear}\n${exec}\n`;
 }

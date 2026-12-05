@@ -1403,3 +1403,29 @@ path, and the turn's own words are worth more than the seconds saved.
 different wording does not trigger it, and a directory that exists but is the wrong tree — a sibling worktree,
 a stale checkout — is invisible to the room and remains the human's first line to catch. Both are the shape of
 the bug: the room cannot tell what it cannot run.
+
+## D56 — The input strip holds a pasted block, and the read boundary is what says "paste"
+
+**Context.** A pasted block reached the room as one message per line, and every message lost its blank lines,
+its leading spaces and its trailing spaces. Two line readers caused it: the strip's `read -e`, which accepts on
+every newline, and the room's own line reader, which trims. A probe found this terminal sends no bracketed-paste
+markers, so nothing in the byte stream announces that a paste happened.
+
+**Decision.** The strip runs `src/input-strip.ts` in raw mode and keeps the text until the human sends it. The
+paste signal is the read boundary: one chunk that carries a newline and more text after it is a block, held
+until sent; a typed line is unchanged and Enter still sends it. Inside a block Enter adds a line, `Ctrl-V` starts
+or sends the block, `Ctrl-C` discards it. A message containing a newline crosses the room's line reader as one
+framed line and is decoded before the trim, so only framed messages keep their whitespace.
+
+**Rejected:** detecting a paste by timing — bytes arriving close together. It cannot be told apart from fast
+typing, it makes behaviour depend on a period nobody chose, and the suite already refuses a clock in this path.
+Rejected too: a sentinel the human types before pasting. It is a worse key than `Ctrl-V` and it fails whenever
+the human forgets it. Rejected: keeping `read -e` and framing inside it. Readline submits on the newline that
+arrives, so the block is already split before any framing could apply.
+
+**Cost.** A paste is only one message when the bytes arrive as one read; a terminal or multiplexer that delivers
+a paste a line at a time produces the old behaviour, and that is a second probe rather than an assumption.
+Editing inside a block is append, backspace and line breaks — no cursor movement — so a block is edited from its
+end, not in the middle. Raw mode also costs readline's history: the strip keeps no previous lines. And a block
+that arrives with the reader out of block mode still sends per line, which is the behaviour this decision
+removes only when the read carries the block whole.
