@@ -20,8 +20,30 @@ the same characters typed line by line are the same bytes.
 printf '%s\n' "$TERM"
 ```
 
-Not captured during the probe, and not guessed here. The envelope that is known: macOS, the BSD userland (no
-`grep -P`, no `timeout`), `sh` behind the room's relay, and the `herdr` pane the human types in.
+Not yet captured — the shell this note was written from is not the human's pane. The command to run, in the same
+Terminal window, is that one line; until it is pasted here, the emulator below is the identity this note claims
+and `$TERM` is a gap.
+
+The envelope, each part derived rather than remembered:
+
+```bash
+sw_vers -productVersion
+defaults read /System/Applications/Utilities/Terminal.app/Contents/Info.plist CFBundleShortVersionString
+ps -axo comm | rg -i 'iterm|ghostty|alacritty|kitty|wezterm|warp|terminal'
+ps -p $(pgrep -f _run/014-open-tickets/input.sh) -o tty=
+```
+
+macOS, the BSD userland (no `grep -P`, no `timeout`), **Terminal.app** as the only terminal emulator running, the
+pane's tty from the last command (`ttys010` at the time of writing, itself derived and not typed), and the
+room's relay: `sh` behind `herdr`.
+
+## The revision this was observed against
+
+```bash
+git -C /Users/afshin/Documents/dev/agent-huddle-014-open-tickets log --oneline -3
+```
+
+The room's worktree stood at the commit below its own, which is where the paste was typed.
 
 ## What the same block did to the room
 
@@ -38,6 +60,31 @@ What they showed, in words rather than figures: one message per non-empty line, 
 `supervisor` record with a one-line `text`; a `brief` notice per line; the blank line, the four leading spaces
 and the two trailing spaces all gone; and the last line arriving in a later second than the rest, so the relay
 submitted as bytes arrived rather than at one boundary.
+
+## The raw records, verbatim
+
+Captured here rather than summarised, because a summary is a claim about the records and these are the records:
+
+```text
+{"ts":"04:08:50","text":"PASTE PROBE — please read, do not act."}
+{"ts":"04:08:50","text":"This block tests the input strip, not the room's work. It is deliberately"}
+{"ts":"04:08:50","text":"unaddressed so no agent gets a turn from it."}
+{"ts":"04:08:50","text":"What we are checking:"}
+{"ts":"04:08:50","text":"1. Whether the strip holds all of these lines as one editable buffer."}
+{"ts":"04:08:50","text":"2. Whether anything is sent to the room before Enter is pressed."}
+{"ts":"04:08:50","text":"3. Whether the room receives one message, not one per line."}
+{"ts":"04:08:50","text":"4. Whether newlines survive exactly, including the blank line above."}
+{"ts":"04:08:50","text":"5. Whether indentation survives: this line starts with four spaces."}
+{"ts":"04:08:50","text":"6. Whether a code-ish line survives: `if (a && b) { return \"x\" }`."}
+{"ts":"04:08:50","text":"7. Whether a trailing double space survives, right here:"}
+{"ts":"04:08:50","text":"8. Whether an empty line at the end of the block survives."}
+{"ts":"04:08:53","text":"End of paste probe. Marker: PQ-END-4718."}
+04:08:50 notice room "brief — nobody was addressed; all 3 agents have it as context"
+04:08:53 notice room "brief — nobody was addressed; all 3 agents have it as context"
+```
+
+The notice lines are shown once each here; the file holds one per stored message, and
+`rg -c 'brief — nobody was addressed'` counts them.
 
 Two traps this probe taught, both of which cost a wrong answer first:
 
