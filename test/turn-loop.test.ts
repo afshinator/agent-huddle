@@ -1463,8 +1463,30 @@ describe("a human line joins the wave already running (#100)", () => {
     );
   });
 
-  // #118: a steer reaches the turns in flight, and a mention of anyone else waits for the next wave.
-  // Before this, the resolved mention list was dropped: the room looked like it ignored the human.
+  // #127: an agent that was named and is also in flight is in both lists, and the push must not deliver the
+  // line a second time to an agent that already took the steer.
+  test("an agent that was named and is already in flight gets the line once, as the steer", async () => {
+    await harness(
+      async ({ loop, pi }) => {
+        pi.script("dev1", [{ lastText: "working", hold: true }]);
+        const chain = loop.submit("@dev1 sketch it");
+        await waitUntil(() => pi.calls.some((c) => c.op === "prompt"), 2000);
+
+        expect(await loop.interject("@dev1 keep going")).toBe(true);
+
+        const pushed = pi.calls
+          .filter((c) => c.op === "pushContext" && c.payload === "@dev1 keep going")
+          .map((c) => c.agentId);
+        expect(pushed).toEqual(["dev2"]);
+
+        pi.release("dev1", "kept going");
+        await chain;
+      },
+      { agents: devs, leadless: true, interject: true },
+    );
+  });
+
+  // #118: a steer reaches the turns in flight, and a mention of anyone else waits for the next wave.  // Before this, the resolved mention list was dropped: the room looked like it ignored the human.
   test("a mention of an agent with no turn in flight is dispatched at the next wave head", async () => {
     await harness(
       async ({ loop, pi }) => {
