@@ -473,12 +473,18 @@ export class Coordinator {
   async proveInput(): Promise<void> {
     const pane = this.roomPaneId;
     if (pane === null) return;
-    const nonce = `<ah-input-probe-${crypto.randomUUID()}>`;
+    // Shell-safe on purpose: the relay types this into whatever pane it was pointed at, and herdr hands the text
+    // to that pane's foreground program. Angle brackets made zsh print a parse error when the probe landed in a
+    // shell — measured — and a redirect would have been worse than an error.
+    const nonce = `ah-input-probe-${crypto.randomUUID()}`;
+    let settled = false;
     const arrived = new Promise<boolean>((resolve) => {
       const timer = setTimeout(() => resolve(false), this.probeTimeoutMs);
       this.receipt = {
         nonce,
         hit: () => {
+          if (settled) return;
+          settled = true;
           clearTimeout(timer);
           resolve(true);
         },
@@ -486,7 +492,8 @@ export class Coordinator {
     });
     this.relayInput(pane, nonce);
     const heard = await arrived;
-    this.receipt = null;
+    // The nonce is kept, not cleared: a probe that comes back after the wait still belongs to this room's own
+    // bookkeeping, and letting it through would store the probe as a supervisor message (#124).
     if (heard) return;
     this.stdout.write(
       roomLine(

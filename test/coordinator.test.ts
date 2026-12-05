@@ -2131,6 +2131,76 @@ describe("the boot probe for a room's own input (#124)", () => {
   }, 20_000);
 });
 
+  test("a room with no pane has nothing to probe, and says nothing", async () => {
+    const saved = process.env.HERDR_PANE_ID;
+    delete process.env.HERDR_PANE_ID;
+    let relayed = 0;
+    try {
+      await harness(
+        { leadless: true, probeTimeoutMs: 10, relayInput: () => void (relayed += 1) },
+        async ({ coordinator, out }) => {
+          await coordinator.boot();
+          const before = out.length;
+          await coordinator.proveInput();
+          expect(relayed).toBe(0);
+          expect(out.slice(before).join("")).toBe("");
+          await coordinator.shutdown();
+        },
+      );
+    } finally {
+      if (saved !== undefined) process.env.HERDR_PANE_ID = saved;
+    }
+  }, 20_000);
+
+  test("a probe that arrives after the wait is still swallowed, not stored as a line", async () => {
+    const saved = process.env.HERDR_PANE_ID;
+    process.env.HERDR_PANE_ID = "w1:p1";
+    let sent: string | null = null;
+    try {
+      await harness(
+        {
+          leadless: true,
+          probeTimeoutMs: 10,
+          relayInput: (_pane, text) => void (sent = text),
+        },
+        async ({ coordinator, store }) => {
+          await coordinator.boot();
+          await coordinator.proveInput();
+          expect(sent).not.toBeNull();
+          // The relay is slow: the line turns up after the room stopped waiting for it.
+          expect(coordinator.receiptLine(sent!)).toBe(true);
+          expect((await store.readMessages()).messages).toEqual([]);
+          await coordinator.shutdown();
+        },
+      );
+    } finally {
+      if (saved === undefined) delete process.env.HERDR_PANE_ID;
+      else process.env.HERDR_PANE_ID = saved;
+    }
+  }, 20_000);
+
+  test("the probe line is safe to type into a shell, since that is where a wrong pane number sends it", async () => {
+    const saved = process.env.HERDR_PANE_ID;
+    process.env.HERDR_PANE_ID = "w1:p1";
+    let sent: string | null = null;
+    try {
+      await harness(
+        { leadless: true, probeTimeoutMs: 5, relayInput: (_pane, text) => void (sent = text) },
+        async ({ coordinator }) => {
+          await coordinator.boot();
+          await coordinator.proveInput();
+          // No shell metacharacters: the relay hands this to whatever is in the pane, and a shell would read
+          // `<…>` as a redirect — measured against zsh, which printed a parse error.
+          expect(sent).toMatch(/^[A-Za-z0-9-]+$/);
+          await coordinator.shutdown();
+        },
+      );
+    } finally {
+      if (saved === undefined) delete process.env.HERDR_PANE_ID;
+      else process.env.HERDR_PANE_ID = saved;
+    }
+  }, 20_000);
+
 describe("a block that arrived damaged is announced, never stored (#126)", () => {
   test("the room says one line and records nothing", async () => {
     await harness({}, async ({ coordinator, out, store }) => {
