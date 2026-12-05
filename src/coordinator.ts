@@ -1024,7 +1024,18 @@ export class Coordinator {
     const scriptPath = join(this.config.config.room_dir, "input.sh");
     try {
       await writeFile(statusPath, "", "utf8");
-      await writeFile(scriptPath, inputScript({ roomPane, status: statusPath }), "utf8");
+      // The strip runs this repo's reader, so the script that a pane runs is two lines: clear, then exec it
+      // in that terminal (#115). `process.execPath` is the interpreter already running the room.
+      await writeFile(
+        scriptPath,
+        inputScript({
+          roomPane,
+          status: statusPath,
+          bun: process.execPath,
+          strip: join(import.meta.dir, "input-strip.ts"),
+        }),
+        "utf8",
+      );
       // `bash`, not `sh`: `read -e` is what gives the strip line editing (arrow keys, history).
       this.inputPaneId = await this.panes.openInputPane({
         id: "input",

@@ -544,6 +544,17 @@ left silent does not echo the next command anybody types in it. The strip is pol
 if it dies, echo comes back and the room says once that typing has moved to the transcript (#109). A
 strip that cannot be opened fails the boot instead, since there is nothing to fall back to.
 
+**What the strip does with a paste (#115).** The strip runs `src/input-strip.ts` in raw mode, not a shell's
+`read -e`, because readline accepts a line the moment it sees a newline: a pasted block arrived as one message
+per line, and every message lost its leading and trailing spaces. The tested terminal sends no bracketed-paste
+markers, so the boundary that identifies a paste is the read: one chunk carrying a newline and more text after
+it is a block, and it is held until the human sends it. Inside a block Enter adds a line, `Ctrl-V` starts one
+or sends it, `Ctrl-C` throws it away, and backspace deletes the last character. A typed line is unchanged: Enter
+sends it, and the room trims it as it always did. A message whose text contains a newline crosses the room's
+line reader as one framed line (`FRAME` in `src/input-buffer.ts`) and is decoded before the trim, so a block
+keeps its blank lines, its indentation and its trailing spaces. A block is one message: one dispatch decision,
+not one per line.
+
 The drawing above is an illustration, not a promise: the actual shape follows the tab. The manager
 reads `herdr pane layout --current` for the tab's size in cells and asks `src/layout.ts`
 (`chooseLayout`) for a plan, which keeps the room pane at or above `MIN_CHAT_COLS` x `MIN_CHAT_ROWS`

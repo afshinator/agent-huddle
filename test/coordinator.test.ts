@@ -1961,9 +1961,12 @@ describe("the input strip (#108)", () => {
         expect(spec.title).toContain("input");
         // bash, because the relay's line editing is `read -e`.
         expect(spec.command[0]).toBe("bash");
-        // The relay targets the pane the coordinator runs in, not a guessed one.
+        // #115: the reader is this repo's program, so the script's job is only to clear and exec it, naming
+        // the pane the coordinator runs in rather than a guessed one.
         const script = await readFile(join(dir, "input.sh"), "utf8");
-        expect(script).toContain("herdr pane run 'w1:p1' \"$line\"");
+        expect(script).toContain("exec ");
+        expect(script).toContain("input-strip.ts");
+        expect(script).toContain("--room 'w1:p1'");
 
         await coordinator.shutdown();
         expect(panes.calls.filter((call) => call.op === "close").map((call) => call.paneId)).toContain("input");
