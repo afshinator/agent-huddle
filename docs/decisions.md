@@ -612,6 +612,10 @@ every spectator the same thing twice, which two existing tests caught.
 wall-clock window. A turn that times out no longer holds up the other agent's turn, and the room's
 accounting is unchanged per dispatch (hops, telemetry spans, `room.active_chains`).
 
+*Added later (`#123`):* a wave is not the only push. A human line that joins a running chain is also pushed
+to the agents it was not steered to or queued for, before the notice that says so — see SPEC §6.6. The claim
+above stays true: nothing is pushed once per reply.
+
 **Not changed:** `wrapUp` and the concluding turns stay sequential — they exist so a chain can end, and
 running them together would race the halt.
 
