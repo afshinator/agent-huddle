@@ -125,7 +125,7 @@ describe("hasDoneSignal", () => {
 });
 
 describe("TurnLoop", () => {
-  test("no mention activates nobody; every agent gets the text as context", async () => {
+  test("no mention activates nobody; every agent gets the text as context, and nothing is appended after it (#129)", async () => {
     await harness(async ({ loop, pi, msgs }) => {
       const result = await loop.submit("just a status update");
 
@@ -139,10 +139,12 @@ describe("TurnLoop", () => {
         "reviewer",
       ]);
 
+      // One record, from the human, and nothing the room said about it: the push above is what the old notice
+      // described, and it still happens (#129).
       const m = await msgs();
-      expect(m.map((x) => `${x.kind}:${x.from}`)).toEqual(["user:supervisor", "notice:room"]);
-      expect(m[1].text).toBe("no agent addressed; 4 agents have the message as context");
-      expect(m[1].hop).toBe(0);
+      expect(m.map((x) => `${x.kind}:${x.from}`)).toEqual(["user:supervisor"]);
+      expect(m[0]!.text).toBe("just a status update");
+      expect(m.filter((x) => x.kind === "notice" && /addressed/.test(x.text))).toEqual([]);
     });
   });
 
@@ -1200,16 +1202,19 @@ describe("hasAck", () => {
 describe("a room with no lead (#98)", () => {
   const devs = [dev1, dev2];
 
-  test("a message that addresses nobody briefs the room and starts no turn", async () => {
+  test("a message that addresses nobody starts no turn and appends no notice (#129)", async () => {
     await harness(
       async ({ loop, pi, msgs }) => {
         const result = await loop.submit("the goal is to decide whether the cache ships");
 
         expect(result.status).toBe("completed");
         expect(pi.calls.filter((c) => c.op === "prompt")).toEqual([]);
+        // The leadless wording of the removed notice is gone, and what it described is not: the line is stored
+        // once and every agent was pushed it as context.
+        expect(pi.calls.filter((c) => c.op === "pushContext").map((c) => c.agentId)).toEqual(["dev1", "dev2"]);
         const m = await msgs();
-        expect(m[1].kind).toBe("notice");
-        expect(m[1].text).toContain("brief — nobody was addressed");
+        expect(m.map((x) => `${x.kind}:${x.from}`)).toEqual(["user:supervisor"]);
+        expect(m.filter((x) => x.kind === "notice" && /addressed/.test(x.text))).toEqual([]);
       },
       { agents: devs, leadless: true },
     );

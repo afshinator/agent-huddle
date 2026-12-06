@@ -364,7 +364,7 @@ A **hop** = one dispatched agent turn (one `prompt` → `agent_settled`). `chain
 - **Deterministic layer (Router):** only mentioned agents are ever dispatched. An unmentioned agent never receives a `prompt` in this chain. This is enforced in code, independent of the prompt text.
 - **Prompt layer (social contract):** the silence-unless-addressed text (§5) backs the deterministic gate and covers agents that still ingest the message as context (§6.6).
 - Mentions are parsed with `@handle` against the handle map; `@lead` and the lead's `handle` both resolve to the lead.
-- **No mention activates nobody** (v1.1, D6). Every agent still ingests the text (§6.6), so a message can inform the room without requesting work. The chain completes immediately with status `idle`. The one exception is the room's startup `task:`, which targets the lead by construction — a boot directive is not a chat message.
+- **No mention activates nobody** (v1.1, D6). Every agent still ingests the text (§6.6), so a message can inform the room without requesting work. The chain completes immediately with status `idle`, and the room appends no notice about it: the stored line and the context pushes are the whole record, and a `brief — nobody was addressed` row only said what the transcript already showed (D60, #129). The one exception is the room's startup `task:`, which targets the lead by construction — a boot directive is not a chat message.
 - A reply's mention of its **own author** is ignored by routing: "report to @lead" from the lead does not dispatch the lead again. The handle stays in `mentions[]` for the record; the queue drops it.
 - Broadcast: `@all` or `@everyone` targets every agent (lead + all specialists). Each dispatched agent is one hop.
 

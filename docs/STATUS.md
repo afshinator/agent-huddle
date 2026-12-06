@@ -156,7 +156,7 @@ started.
 
 | Behaviour | Test |
 |---|---|
-| No mention activates nobody; everyone still gets the text as context; one notice | `test/turn-loop.test.ts`, #35 |
+| No mention activates nobody; everyone still gets the text as context; the room appends no notice about it | `test/turn-loop.test.ts`, #35, D60 |
 | A startup task with no mention still targets the lead | `test/turn-loop.test.ts` |
 | Panes tail readable prose, not JSON; no record braces; `log.jsonl` unchanged | `test/coordinator.test.ts`, `test/agent-stream.test.ts` |
 | Tool calls render as one `[tool]` line; the settled text is not printed twice | `test/agent-stream.test.ts`, `test/coordinator.test.ts` |
@@ -228,7 +228,7 @@ started.
 | In a leadless room the contract names the human where the prose said the lead, no prompt carries a bar the room never set, and `ack_scope: off` states no acknowledgement rule at all | `test/prompts.test.ts`, #98, D48 |
 | `@lead` is an unknown handle in a room nobody leads, while a peer's handle still resolves | `test/router.test.ts`, #98, D48 |
 | A leadless snapshot writes no `lead` and replays to the same roster; every committed snapshot that has one still replays | `test/room-run.test.ts`, `test/run-snapshot-replay.test.ts`, #98, D48 |
-| A message that addresses nobody in a leadless room reads as `brief —`, an agent's `DONE` marks no sign-off, and the hop cap spends no wrap-up turn | `test/turn-loop.test.ts`, #98, D48 |
+| A message that addresses nobody in a leadless room starts no turn and appends no notice — the line is stored once and every agent is pushed it as context — an agent's `DONE` marks no sign-off, and the hop cap spends no wrap-up turn | `test/turn-loop.test.ts`, #98, D48, D60 |
 | Every shipped room resolves to a committed golden config, and a change to a default shows up as a golden diff rather than as a silent behaviour change; the goldens cover every room and nothing that is not one | `test/config-golden.test.ts`, `test/fixtures/config-golden/`, #96, D51 |
 | A committed run snapshot replays to the same resolved config, so a past run's collateral is read rather than re-derived | `test/run-snapshot-replay.test.ts`, `test/fixtures/run-snapshots/`, #96 |
 | One function owns the `handle (HH:MM:SS):` form — the wave and the dispatch path both call it, so a duplicated template fails the case even when the output matches; the label was seen in a room in `2026-12-02-live-room-roundtable` | `test/turn-loop.test.ts` (structural: source grep), #97 |

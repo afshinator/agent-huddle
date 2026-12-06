@@ -350,21 +350,12 @@ export class TurnLoop {
       });
     }
     // Every agent the line did not reach ingests it as context (D8). This used to run on the submit path only,
-    // so an interjected line could be announced as "all N agents have it" while reaching none of them, and an
-    // interjected line that steered one agent left the others with nothing — not even the notice (#123). A
-    // steer that threw counts as not reached, so that agent is pushed instead of losing the line (#127).
+    // so an interjected line that steered one agent left the others with nothing (#123). A steer that threw
+    // counts as not reached, so that agent is pushed instead of losing the line (#127).
     await this.syncContext(chain, text, [...steered, ...resolved]);
-    if (running.length === 0 && resolved.length === 0) {
-      await this.append(
-        chain,
-        "notice",
-        "room",
-        leadIdOrNull(this.cfg.config) === null
-          ? `brief — nobody was addressed; all ${this.cfg.allAgents.length} agents have it as context`
-          : `no agent addressed; ${this.cfg.allAgents.length} agents have the message as context`,
-        chain.hopCount,
-      );
-    }
+    // A line that named nobody appends nothing (#129): the transcript already answered the only question a notice
+    // here addressed — the line is stored, the room shows it, and whoever answers appears under it. The context
+    // push above is what the old notice described, and it happens whether or not the line is announced.
     return true;
   }
 
@@ -474,15 +465,8 @@ export class TurnLoop {
     await this.syncContext(chain, text, pending.map((t) => t.agentId));
 
     if (pending.length === 0) {
-      await this.append(
-        chain,
-        "notice",
-        "room",
-        leadIdOrNull(this.cfg.config) === null
-          ? `brief — nobody was addressed; all ${this.cfg.allAgents.length} agents have it as context`
-          : `no agent addressed; ${this.cfg.allAgents.length} agents have the message as context`,
-        0,
-      );
+      // A line that named nobody ends the chain here with no notice (#129): the record above and the pushes above
+      // are the whole of what the notice described, and it said nothing the transcript did not.
       return this.finish(chain, "completed");
     }
 

@@ -1179,7 +1179,7 @@ instead; a room that omits `lead` **and** sets `task:` is refused at load, and a
 lead nor an agent is refused, because both would be accepted and then do nothing; `ack_scope: off`
 removes the acknowledgement from the social contract as well as from the turn loop, since a contract
 that states a rule the room does not enforce is worse than silence; the notice for a message that
-addresses nobody reads as `brief —` in a leadless room, and is unchanged where a lead exists; and
+addresses nobody was leadless-worded at the time and has since been removed altogether (D60); and
 `leadAgentId` in `src/store.ts` is `string | null`. The `readonly` half of the cost is now measured:
 `isDone` needs no separate null guard, because comparing an agent's id to a null lead already answers.
 
@@ -1534,3 +1534,23 @@ in `messages.jsonl` or a line the scrollback keeps forever, and a chat room does
 lands. `#63`'s own problem — a ten-minute turn reading as ten minutes of silence — is answered by the strip rather
 than by the room, and a reader who scrolls back sees no record of how long an agent took to write, only when its
 turn settled.
+
+## D60 — A line that names nobody is stored and pushed, and announced no further
+
+**Context.** Two paths appended a `notice` when a message resolved to no target: the submit path printed
+`no agent addressed; <n> agents have the message as context` (or `brief — nobody was addressed…` in a leadless
+room), and the interject path repeated it. Both sat after the same context push, so the sentence described work the
+room had already done and a line the transcript already showed. In a leadless room the `brief —` wording read as if
+the room had been briefed, when all that happened was that nobody was asked to do anything.
+
+**Decision.** Neither path appends anything. The line is stored once, every agent it did not reach is pushed it as
+context, and whoever answers appears under it. The `notice` kind keeps every other use: unknown handle, failed
+steer, queued line, ceiling, halt, undeliverable paste, startup brief.
+
+**Rejected:** re-wording the notice instead of deleting it — a string check would pass while the noise moved, and
+the room would still be telling the human something the line above it says. Rejected: keeping the leadless wording
+only — the lead-holding wording was the same claim.
+
+**Cost.** A human who types into a room whose agents are all busy loses the one receipt the notice was: nothing
+answers, and the only sign the line landed is its own stored record. That is what the context push exists for, and
+it is why the tests assert the pushes rather than only the absence of the row.

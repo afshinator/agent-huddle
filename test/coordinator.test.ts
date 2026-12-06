@@ -573,9 +573,10 @@ describe("The run's cost summary (§76)", () => {
       await coordinator.submit("ping");
 
       const printed = out.join("");
-      // One record of what the human said, terminated: the echo used to glue the notice to it.
+      // One record of what the human said, terminated: the echo used to glue the notice to it. The room then says
+      // nothing about a line that named nobody (#129), so the line stands alone.
       expect(printed).toMatch(/\[supervisor\] ping\n/);
-      expect(printed).toMatch(/\[room\] · brief — nobody was addressed/);
+      expect(printed).not.toMatch(/\[room\] · brief/);
       // Nothing was bought, so there is no spend to report.
       expect(printed).not.toContain("── spend ──");
     });
