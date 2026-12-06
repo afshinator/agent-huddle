@@ -2040,7 +2040,7 @@ describe("the input strip (#108)", () => {
     }
   });
 
-  test("a line that joins the running wave says so too", async () => {
+  test("a line that joins the running wave says nothing in the strip", async () => {
     const saved = process.env.HERDR_PANE_ID;
     process.env.HERDR_PANE_ID = "w1:p1";
     try {
@@ -2058,8 +2058,11 @@ describe("the input strip (#108)", () => {
         pi.release("dev1", "both cases checked");
         await run;
 
+        // A room does not announce that a message was delivered: the steer's effect is the agent's reply. The
+        // strip speaks only when something failed, so a successful routing leaves it as it was.
         const status = await readFile(join(dir, "input-status"), "utf8");
-        expect(status).toContain("joined the running wave");
+        expect(status).not.toContain("joined");
+        expect(status).not.toContain("nothing running");
       });
     } finally {
       if (saved === undefined) delete process.env.HERDR_PANE_ID;

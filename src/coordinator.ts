@@ -609,10 +609,9 @@ export class Coordinator {
    * meant for; a caller that gets `false` back has nothing running and should submit normally.
    */
   async interject(text: string, targets?: readonly string[]): Promise<boolean> {
-    const joined = await this.loop.interject(text, targets);
-    // The strip says what happened to the line: joined the wave, or nothing was running to join (#108).
-    this.noteInput(joined ? "joined the running wave" : "nothing running; sending as a new line");
-    return joined;
+    // Nothing is announced here. A message that was delivered is confirmed by what the agents do with it, which is
+    // how every chat client works; the strip speaks only when a line had to wait or a send failed.
+    return this.loop.interject(text, targets);
   }
 
   /**

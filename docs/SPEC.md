@@ -547,8 +547,9 @@ rows the terminal reports on `process.stdout.rows`, repaints when the pane is re
 room says so once and the strip fits what it has rather than painting past it (#125). The paint carries the
 prompt and the text being written, on one line, anchored to the pane's last row: the keys are printed once in the
 transcript at boot, because a standing instruction row spends a row the transcript could use, and no chat client
-keeps one. The room's transient note about a line that failed to arrive is the only thing painted above the
-prompt, and nothing is painted for a send that worked. Echo is turned off in the room pane — its
+keeps one. The room's transient note is the only thing painted above the prompt: that a line had to wait behind one
+in flight, or that a send failed. Nothing is painted for a message that was delivered — the replies are the
+confirmation, as in any chat client. Echo is turned off in the room pane — its
 terminal is output only, and the human's line is the room's own `[supervisor]` record rather than two
 copies of the same keystrokes — and restored on every exit path, a signal included, because a terminal
 left silent does not echo the next command anybody types in it. The strip is polled while the room runs:
