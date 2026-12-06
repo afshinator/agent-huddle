@@ -49,12 +49,26 @@ describe("a failure notice fits the room's width (#116)", () => {
 });
 
 describe("ChatStream prints a settled message and nothing else (#131)", () => {
-  test("a settled message prints whole, under its handle, with its clock", () => {
+  test("a settled message prints whole, under its handle, with its clock, and ends its line", () => {
     const { chat, out } = make();
     chat.record("dev1", "Reading the router first: it names the handle.\nThe fix belongs there.");
     expect(out).toEqual([
-      `${AT} [dev1] Reading the router first: it names the handle.\n    The fix belongs there.`,
+      `${AT} [dev1] Reading the router first: it names the handle.\n    The fix belongs there.\n`,
     ]);
+  });
+
+  test("three agents answering one question print three lines, not one (#131)", () => {
+    // A settled message is the provider's text as it stands, with no trailing newline. `roomLine` adds one only
+    // when the text already ends in it, so all three answers ran together in one line.
+    const { chat, out } = make();
+    chat.record("dev1", "answer one");
+    chat.record("dev2", "answer two");
+    chat.record("dev3", "answer three");
+    const printed = out.join("");
+    expect(printed.split("\n").filter((line) => line !== "")).toHaveLength(3);
+    for (const answer of ["answer one", "answer two", "answer three"]) {
+      expect(printed).toContain(`] ${answer}\n`);
+    }
   });
 
   test("two turns settling at once print two whole blocks, one per speaker, never merged", () => {
@@ -64,6 +78,7 @@ describe("ChatStream prints a settled message and nothing else (#131)", () => {
     expect(out).toHaveLength(2);
     expect(out[0]).toContain("[dev2] I checked the store");
     expect(out[0]).not.toContain("router");
+    expect(out[0]!.endsWith("\n")).toBe(true);
     expect(out[1]).toContain("[dev1] The router names the handle");
     expect(out[1]).not.toContain("store");
   });
@@ -85,6 +100,6 @@ describe("ChatStream prints a settled message and nothing else (#131)", () => {
       () => AT,
     );
     chat.record("dev1", "plain prose");
-    expect(out.join("")).toBe(`${paintStamp(AT)} \u001b[36m[dev1]\u001b[0m plain prose`);
+    expect(out.join("")).toBe(`${paintStamp(AT)} \u001b[36m[dev1]\u001b[0m plain prose\n`);
   });
 });

@@ -78,11 +78,17 @@ export class ChatStream {
    *
    * The only place agent prose reaches the room. A turn that produced no text prints nothing, and a message
    * is never printed twice: the record is appended once per turn, and this is called from that append.
+   *
+   * The line is terminated here. `roomLine` adds a newline only when the text already ends with one, because the
+   * streaming path always handed it lines; a settled message is the provider's text as it stands, so without this
+   * three agents answering one question printed as one line (`@dev1 answer one@dev2 answer two…`) — the defect this
+   * shape of the room made visible (#131).
    */
   record(agentId: string, text: string | null): boolean {
     const body = text ?? "";
     if (body.trim() === "") return false;
-    this.sink.write(roomLine(this.handleOf(agentId), this.stamp(), this.styleOf(body), this.colourOf));
+    const line = body.endsWith("\n") ? body : `${body}\n`;
+    this.sink.write(roomLine(this.handleOf(agentId), this.stamp(), this.styleOf(line), this.colourOf));
     return true;
   }
 }
