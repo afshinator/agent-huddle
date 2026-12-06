@@ -3,7 +3,7 @@ import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { HerdrPaneManagerReal } from "../src/real/herdr-pane-manager-real";
-import { chooseLayout, INPUT_ROWS, sliceRatios } from "../src/layout";
+import { chooseLayout, INPUT_ROWS, sliceRatios, STRIP_BORDER_ROWS } from "../src/layout";
 
 /**
  * The manager decides geometry from `herdr pane layout` and must execute the plan with the
@@ -33,13 +33,10 @@ if (args[0] === "pane" && args[1] === "layout") {
   } } });
   process.exit(0);
 }
-if (args[0] === "pane" && args[1] === "list") {
+if (args[0] === "pane" && args[1] === "get") {
   // The height a pane's terminal actually has, which herdr reports apart from the layout's rectangles.
-  const panes = [];
-  for (let i = 1; i < next; i++) {
-    panes.push({ pane_id: "p" + i, scroll: { viewport_rows: Number("__VIEWPORT_ROWS__") } });
-  }
-  out({ id: "cli:pane:list", result: { panes } });
+  const scroll = { viewport_rows: Number("__VIEWPORT_ROWS__") };
+  out({ id: "cli:pane:get", result: { pane: { pane_id: args[2], scroll } } });
   process.exit(0);
 }
 if (args[0] === "pane" && args[1] === "split") {
@@ -220,6 +217,24 @@ describe("HerdrPaneManagerReal layout", () => {
       { split: INPUT_ROWS, viewport: INPUT_ROWS },
     );
     expect(said).toHaveLength(0);
+  }, 20_000);
+
+  test("the carve reserves the border rows, so a healthy strip gets all of INPUT_ROWS (517eaaa, #128)", async () => {
+    // A split's rectangle carries two rows its terminal does not: measured 28 against `tput lines` 26, and 21
+    // against 19. Reserving INPUT_ROWS rectangles handed the strip INPUT_ROWS - STRIP_BORDER_ROWS, which made the
+    // boot notice true on every launch.
+    await withStub(
+      async ({ manager, log }) => {
+        await manager.openInputPane({ id: "input", title: "› input" });
+        const split = (await log()).find((c) => c[0] === "pane" && c[1] === "split")!;
+        const ratio = Number(split[split.indexOf("--ratio") + 1]);
+        expect(ratio).toBeCloseTo((49 - (INPUT_ROWS + STRIP_BORDER_ROWS)) / 49, 4);
+      },
+      "49",
+      undefined,
+      { width: 176, height: 49, inputStrip: true },
+      { split: INPUT_ROWS + STRIP_BORDER_ROWS, viewport: INPUT_ROWS },
+    );
   }, 20_000);
 
   test("the input strip is the one split that keeps focus (#112)", async () => {

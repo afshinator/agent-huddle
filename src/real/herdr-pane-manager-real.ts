@@ -7,6 +7,7 @@ import {
   sliceRatios,
   INPUT_ROWS,
   MIN_CHAT_ROWS,
+  STRIP_BORDER_ROWS,
   SMALL_CHAT_COLS,
   SMALL_CHAT_ROWS,
   SMALL_PANE_COLS,
@@ -80,12 +81,14 @@ export class HerdrPaneManagerReal implements HerdrPaneManager {
     const paneId = reserved;
     // The ratio is a request, not the result: herdr gave two rows where four were asked for, and the strip then
     // painted into a pane it could not fit (#125). Say so once instead of inferring it from a scrollback.
+    // The ratio is a request, not the result: it is computed over rectangles, and the rectangle of a split pane
+    // carries the border rows its terminal does not (STRIP_BORDER_ROWS). Ask for those too, so a healthy launch
+    // leaves nothing to report.
+    // `pane get` reports the rows the terminal actually has; the layout rectangle is `STRIP_BORDER_ROWS` larger, so
+    // a check against the rectangle found them equal and stayed silent exactly when the strip was short (#128).
     try {
-      const strip = (await this.readLayout()).panes.find((pane) => pane.paneId === paneId);
-      // `pane layout` answers in rectangles, and a rectangle is not the height the pane's terminal has: measured
-      // four rows against two in a live room. `pane list` reports the real one.
-      const rows = (await this.readPaneRows(paneId)) ?? strip?.rect.height;
-      if (rows !== undefined && rows !== INPUT_ROWS) {
+      const rows = await this.paneRows(paneId);
+      if (rows !== null && rows !== INPUT_ROWS) {
         this.opts.notice?.(
           `input pane ${paneId}: asked for ${INPUT_ROWS} rows, herdr gave ${rows} — the strip paints to the ` +
             "rows it actually has",
@@ -117,13 +120,15 @@ export class HerdrPaneManagerReal implements HerdrPaneManager {
   private async carveInputPane(): Promise<PaneId> {
     const before = await this.readLayout();
     const height = before.area.height;
-    if (height - INPUT_ROWS < MIN_CHAT_ROWS) {
+    const reserved = INPUT_ROWS + STRIP_BORDER_ROWS;
+    if (height - reserved < MIN_CHAT_ROWS) {
       throw new Error(
-        `herdr pane layout: the tab is ${height} rows; an input strip of ${INPUT_ROWS} ` +
-          `leaves fewer than the ${MIN_CHAT_ROWS} a readable transcript needs`,
+        `herdr pane layout: the tab is ${height} rows; an input strip of ${INPUT_ROWS} rows, plus the ` +
+          `${STRIP_BORDER_ROWS} a split spends on its border, leaves fewer than the ${MIN_CHAT_ROWS} a readable ` +
+          "transcript needs",
       );
     }
-    const paneId = await this.splitPane(before.chatPaneId, "down", (height - INPUT_ROWS) / height, true);
+    const paneId = await this.splitPane(before.chatPaneId, "down", (height - reserved) / height, true);
     this.reservedInputPaneId = paneId;
     return paneId;
   }
@@ -185,7 +190,7 @@ export class HerdrPaneManagerReal implements HerdrPaneManager {
   private async layoutAgentPanes(count: number): Promise<void> {
     const before = await this.readLayout();
     const area = before.area;
-    const stripRows = this.opts.inputStrip === true ? INPUT_ROWS : 0;
+    const stripRows = this.opts.inputStrip === true ? INPUT_ROWS + STRIP_BORDER_ROWS : 0;
     // The strip is the tab's last rows, so it is carved first: a pane created after the agents can only be their
     // sibling, which put the input mid-screen between the transcript and the agents.
     if (stripRows > 0 && this.reservedInputPaneId === null) {
@@ -336,18 +341,12 @@ export class HerdrPaneManagerReal implements HerdrPaneManager {
     };
   }
 
-  /** The rows a pane's terminal has, or null when herdr will not say. */
-  private async readPaneRows(paneId: PaneId): Promise<number | null> {
-    const stdout = await this.exec(["pane", "list"]);
-    const list = (JSON.parse(stdout) as { result?: { panes?: unknown } })?.result?.panes;
-    if (!Array.isArray(list)) return null;
-    for (const pane of list as Array<{ pane_id?: unknown; scroll?: { viewport_rows?: unknown } }>) {
-      if (String(pane.pane_id) === paneId) {
-        const rows = pane.scroll?.viewport_rows;
-        return typeof rows === "number" ? rows : null;
-      }
-    }
-    return null;
+  /** The rows the pane's terminal has, or null when herdr will not say. */
+  private async paneRows(paneId: PaneId): Promise<number | null> {
+    const stdout = await this.exec(["pane", "get", paneId]);
+    const rows = (JSON.parse(stdout) as { result?: { pane?: { scroll?: { viewport_rows?: unknown } } } })?.result
+      ?.pane?.scroll?.viewport_rows;
+    return typeof rows === "number" && Number.isFinite(rows) ? rows : null;
   }
 
   /** Split `target`; the ratio is what that pane keeps. */

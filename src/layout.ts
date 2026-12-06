@@ -39,10 +39,21 @@ export const CHAT_SHARE = 0.5;
  * Rows reserved at the bottom of the tab for the line the human types (#108).
  *
  * The strip is the last row of the tab, full width, under everything else, because that is where a chat input
- * belongs: the transcript and the agents keep the rows above it. Four is what the layout asks for; herdr hands
- * back fewer in a tall tab, and the strip paints to the rows it actually has (#125).
+ * belongs: the transcript and the agents keep the rows above it. `INPUT_ROWS` is what the strip's terminal gets;
+ * the pane's rectangle is `STRIP_BORDER_ROWS` taller than that, so the carve asks for both, and the strip paints to
+ * whatever its terminal reports anyway (D58, #125).
  */
 export const INPUT_ROWS = 4;
+
+/**
+ * The rows a `pane split --direction down` costs the pane it creates before that pane's terminal begins.
+ *
+ * Measured against this herdr, twice: a split whose rectangle is 28 rows gives `tput lines` 26, and one at 21 gives
+ * 19. `pane list` and `pane get` report `scroll.viewport_rows` as 26 and 19, so the terminal and the pane's own
+ * viewport agree and only the rectangle carries the two border rows. Reserving `INPUT_ROWS` rectangles therefore
+ * handed the strip two rows rather than four, and the boot notice about a short strip was true on every launch.
+ */
+export const STRIP_BORDER_ROWS = 2;
 
 /**
  * The floors a tab gets when it cannot meet the readable ones (f8d273e).
