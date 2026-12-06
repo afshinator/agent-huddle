@@ -644,6 +644,7 @@ describe("the launch as a value (#78)", () => {
     prepRan: false,
     templateRequested: false,
     config: "/repo/_run/004-ticket-75/run.resolved.yaml",
+    warm: "clone",
     ...over,
   });
 
@@ -692,6 +693,13 @@ describe("the launch as a value (#78)", () => {
     worktreeStatus?: number;
     claims: number;
     config: string;
+    /** #130: the `check` step's rows and status, and the warm row the launcher relays. */
+    check?: { status?: number; rows?: string };
+    warmRow?: string;
+    /** #130: what git says on `worktree add`, so a case can prove it is relayed only on failure. */
+    gitChatter?: string;
+    /** #130: the row the worktree step writes on stderr, which a refusal must keep. */
+    worktreeStderr?: string;
     /** #121: what the worktree's `git` answers before and after the room boots. */
     git?: { base: string; head: string; branch: string; count: string };
     /** #121: a real worktree whose own `git` answers, so the range is a real one. */
@@ -718,7 +726,17 @@ describe("the launch as a value (#78)", () => {
           return { status: 0, stdout: `${sha}\n`, stderr: "" };
         }
         if (cmd === "bun" && args[0].endsWith("launch.ts") && args[1] === "worktree") {
-          return { status: answer.worktreeStatus ?? 0, stdout: `${answer.worktree}\n`, stderr: "" };
+          return { status: answer.worktreeStatus ?? 0, stdout: `${answer.worktree}\n`, stderr: answer.worktreeStderr ?? "" };
+        }
+        if (cmd === "bun" && args[0].endsWith("launch.ts") && args[1] === "check") {
+          return { status: answer.check?.status ?? 0, stdout: "", stderr: answer.check?.rows ?? "" };
+        }
+        if (cmd === "bun" && args[0].endsWith("launch.ts") && args[1] === "warm") {
+          const row = answer.warmRow ?? "launch: warm clone in 0.1s — the lockfile matches the source checkout";
+          return { status: 0, stdout: "", stderr: `${row}\n` };
+        }
+        if (cmd === "git" && args.includes("worktree") && args.includes("add") && answer.gitChatter !== undefined) {
+          return { status: 0, stdout: "", stderr: answer.gitChatter };
         }
         if (cmd === "bun" && args[0].endsWith("launch.ts") && args[1] === "claims") {
           return { status: answer.claims, stdout: "", stderr: REFUSAL_ROWS };
@@ -745,6 +763,122 @@ describe("the launch as a value (#78)", () => {
     };
     return { deps, calls, writes, boots: () => boots, issueEdits: () => issueEdits };
   }
+
+  test("a clean launch prints one line and then the room, not its own audit trail (#130)", async () => {
+    // What a human saw before this: every `launch: ok` row from the check step, the worktree's own row, git's
+    // `Preparing worktree` and `HEAD is now at`, and the warm timing — all before the room's banner.
+    const dir = await mkdtemp(join(tmpdir(), "ah-quiet-"));
+    try {
+      const templateFile = join(dir, "template.yaml");
+      await writeFile(templateFile, "name: dev-room\nagents:\n  - id: dev1\n");
+      const runDir = join(dir, "_run", "018-quiet");
+      const l: Launch = {
+        ...launch({ issue: null, runFile: null }),
+        slug: "018-quiet",
+        runFile: join(runDir, "run.yaml"),
+        runDir,
+        worktree: join(dir, "wt"),
+        template: templateFile,
+        name: "dev-room",
+      };
+      const f = fakeDeps({
+        worktree: "create",
+        claims: 0,
+        config: join(dir, "run.resolved.yaml"),
+        check: {
+          rows:
+            "launch: ok   git working tree — /repo\n" +
+            "launch: ok   _run/ gitignored\n" +
+            "launch: ok   base — main abc1234\n",
+        },
+        gitChatter: "Preparing worktree (new branch 'run/018-quiet')\nHEAD is now at abc1234 base\n",
+      });
+      await writeFile(join(dir, "run.resolved.yaml"), "name: dev-room\n");
+      expect(performLaunch(l, f.deps)).toBe(0);
+
+      const summary = f.writes.filter((line) => line.startsWith("launch: template="));
+      expect(summary).toHaveLength(1);
+      expect(summary[0]).toContain("deps=clone");
+      const noise = f.writes.filter(
+        (line) => line !== summary[0] && !line.startsWith("launch: stopping") && !line.includes("nothing created"),
+      );
+      expect(noise).toEqual([]);
+      expect(f.writes.join("\n")).not.toContain("Preparing worktree");
+      expect(f.writes.join("\n")).not.toContain("HEAD is now at");
+      expect(f.writes.join("\n")).not.toContain("launch: ok");
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  }, 20_000);
+
+  test("a precondition that does not pass keeps its row, and only that row (#130)", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "ah-dirty-"));
+    try {
+      const templateFile = join(dir, "template.yaml");
+      await writeFile(templateFile, "name: dev-room\nagents:\n  - id: dev1\n");
+      const runDir = join(dir, "_run", "019-dirty");
+      const l: Launch = {
+        ...launch({ issue: null, runFile: null }),
+        slug: "019-dirty",
+        runFile: join(runDir, "run.yaml"),
+        runDir,
+        worktree: join(dir, "wt"),
+        template: templateFile,
+        name: "dev-room",
+      };
+      const f = fakeDeps({
+        worktree: "create",
+        claims: 0,
+        config: join(dir, "run.resolved.yaml"),
+        check: {
+          rows:
+            "launch: ok   git working tree — /repo\n" +
+            "launch: warn checkout clean — 2 uncommitted path(s) will not be in the worktree\n" +
+            "launch: ok   base — main abc1234\n",
+        },
+      });
+      await writeFile(join(dir, "run.resolved.yaml"), "name: dev-room\n");
+      expect(performLaunch(l, f.deps)).toBe(0);
+
+      const kept = f.writes.filter((line) => line.includes("checkout clean"));
+      expect(kept).toHaveLength(1);
+      expect(kept[0]).toContain("2 uncommitted path(s)");
+      expect(f.writes.filter((line) => line.startsWith("launch: ok"))).toEqual([]);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  }, 20_000);
+
+  test("a worktree step that fails still relays what git said (#130)", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "ah-wt-"));
+    try {
+      const templateFile = join(dir, "template.yaml");
+      await writeFile(templateFile, "name: dev-room\nagents:\n  - id: dev1\n");
+      const runDir = join(dir, "_run", "020-wt");
+      const l: Launch = {
+        ...launch({ issue: null, runFile: null }),
+        slug: "020-wt",
+        runFile: join(runDir, "run.yaml"),
+        runDir,
+        worktree: join(dir, "wt"),
+        template: templateFile,
+        name: "dev-room",
+      };
+      const f = fakeDeps({
+        worktree: "refuse",
+        worktreeStatus: 1,
+        worktreeStderr: "launch: worktree refuse — run/020-wt is behind main and has unmerged work\n",
+        claims: 0,
+        config: join(dir, "run.resolved.yaml"),
+      });
+      await writeFile(join(dir, "run.resolved.yaml"), "name: dev-room\n");
+      expect(performLaunch(l, f.deps)).toBe(1);
+      // The refusal line itself is git's, and a refusal is exactly when the human needs it.
+      expect(f.writes.join("\n")).toContain("launch: worktree refuse");
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  }, 20_000);
 
   test("a leadless room needs no ask file: the launcher writes the template and boots (#129)", async () => {
     // A chat room opens idle and takes its ask from the human's first line, so the skeleton's `task:` is an ask

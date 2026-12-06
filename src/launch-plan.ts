@@ -76,6 +76,8 @@ export interface LaunchFacts {
   templateRequested: boolean;
   /** The resolved config `room-run.ts prepare` wrote. */
   config: string;
+  /** How the worktree's `node_modules` arrived, from the warm step's own row: the summary says which (#130). */
+  warm: "clone" | "install";
 }
 
 export type Step =
@@ -270,7 +272,22 @@ export function performLaunch(launch: Launch, deps: LaunchDeps): number {
     templateRequested: launch.flags.template !== null,
   };
 
+  /**
+   * Relay a step's output, but only what a human can act on (#130).
+   *
+   * A step that passed has nothing to say: its own `launch: ok` row and git's `Preparing worktree` are a script's
+   * audit trail, and the summary line names what exists. A failure keeps every line it printed, and a warn keeps its
+   * row even on exit 0 — that is the one shape of success that changes what the human should do next.
+   */
   const forward = (result: ExecResult): void => {
+    for (const line of `${result.stderr}${result.stdout}`.split("\n").filter((l) => l !== "")) {
+      if (result.status === 0 && !/^launch: (warn|FAIL)/.test(line)) continue;
+      deps.write(line);
+    }
+  };
+
+  /** Everything a step printed: for the steps whose output is the report (`--check`, a repair room). */
+  const forwardAll = (result: ExecResult): void => {
     for (const line of `${result.stderr}${result.stdout}`.split("\n").filter((l) => l !== "")) deps.write(line);
   };
 
@@ -289,7 +306,10 @@ export function performLaunch(launch: Launch, deps: LaunchDeps): number {
         if (launch.flags.issue !== null) args.push("--issue", launch.flags.issue);
         if (launch.flags.ignoreBlockers) args.push("--ignore-blockers");
         const result = deps.exec("bun", [LAUNCH, ...args], launch.flags.repo);
-        forward(result);
+        // `--check` exists to answer "would this launch work", so its rows are the report; a launch keeps them
+        // only where they can change a decision (#130).
+        if (launch.flags.checkOnly) forwardAll(result);
+        else forward(result);
         if (result.status !== 0) {
           deps.write("launch: stopping before anything was created");
           return 1;
@@ -355,8 +375,8 @@ export function performLaunch(launch: Launch, deps: LaunchDeps): number {
       }
       case "worktree": {
         const result = deps.exec("bun", [LAUNCH, "worktree", "--repo", launch.flags.repo, "--slug", launch.slug], launch.flags.repo);
-        // The action is the answer; its reason is a row on stderr, which the shell printed.
-        for (const line of result.stderr.split("\n").filter((l) => l !== "")) deps.write(line);
+        // The action is the answer; its reason is a row on stderr, kept when the step refused (#130).
+        forward(result);
         if (result.status !== 0) return result.status;
         const action = result.stdout.trim() as WorktreeAction;
         facts.worktreeAction = action;
@@ -417,25 +437,33 @@ export function performLaunch(launch: Launch, deps: LaunchDeps): number {
       }
       case "prep": {
         const result = deps.exec("bun", [SELF, ...step.args], launch.flags.repo);
-        forward(result);
+        // A repair room's transcript is its report: nothing there is the launcher auditing itself (#130).
+        forwardAll(result);
         return result.status === 0 ? null : result.status;
       }
       case "reAsk": {
         // The second half of the launch replaces this process in production: its status is ours.
         const result = deps.exec("bun", [SELF, ...step.args], launch.flags.repo);
-        forward(result);
+        forwardAll(result);
         return result.status;
       }
       case "warm": {
         const result = deps.exec("bun", [LAUNCH, "warm", "--repo", launch.flags.repo, "--worktree", launch.worktree], launch.flags.repo);
-        forward(result);
+        // The row is a timing nobody reads twice; the decision inside it is what the human needs, and it goes in
+        // the summary line instead (#130).
+        if (result.status === 0) {
+          const decision = /warm (clone|install)/.exec(`${result.stderr}${result.stdout}`);
+          if (decision !== null) facts.warm = decision[1] as "clone" | "install";
+        } else {
+          forwardAll(result);
+        }
         return result.status === 0 ? null : result.status;
       }
       case "summary": {
         deps.write(
           `launch: template=${launch.name} run=${launch.runDir} worktree=${launch.worktree} branch=${
             launch.flags.branch ? `run/${launch.slug}` : "detached"
-          }`,
+          }${facts.warm === undefined ? "" : ` deps=${facts.warm}`}`,
         );
         return null;
       }

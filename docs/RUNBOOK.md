@@ -72,7 +72,10 @@ the ticket. The worktree is reused and the resolved config is re-prepared from y
 
 ## 3. What you should see
 
-1. A banner, the brief, and a layout line; one pane per agent the template lists — derive them with
+1. One `launch:` line naming what was created — `template=… run=… worktree=… branch=… deps=clone|install` — and nothing
+   else from the launcher unless a precondition warned or failed. A `launch: warn` row is the one row to read before
+   the room takes the screen.
+2. A banner, the brief, and a layout line; one pane per agent the template lists — derive them with
    `rg -n "^  - id:" rooms/templates/<name>/template.yaml` — each titled with the mark `src/colors.ts` gives it.
 2. The lead's triage line: `bug, ready-for-agent, P2` — or a warning that the ticket was never triaged.
 3. Gate 1: dev1 reports `true/false/cannot check` per claim; the reviewer does its own pass.
@@ -122,12 +125,12 @@ say what each turn cost.
 | Symptom | Cause | What to do |
 |---|---|---|
 | `launch: worktree refuse — … not merged` | the run's worktree is behind the base and its branch has unmerged work | merge or delete that branch yourself, or use a new `--slug` |
-| `launch: worktree replace` | behind, clean, branch already merged | nothing: it is removed and recreated from the base |
+| the summary line names a branch whose old worktree was behind and merged | the worktree was replaced from the base; that is the normal redo, and it is quiet because nothing is wrong | nothing |
 | `launch: FAIL git working tree` | wrong `--repo`, or not a repo | pass the repo root |
 | `launch: warn checkout clean — N uncommitted path(s)` | your checkout has changes | they will not be in the worktree; commit them or accept it |
 | `launch: warn branch run/…` | a branch by that name exists | the worktree decision handles it; a fresh `--slug` avoids it |
 | `launch: refusing — #54 is needs-info` | triage has not cleared the ticket | triage it, or `--any-state` if you know better |
-| `launch: warm install …` instead of `clone` | the branch changed the lockfile, or no source `node_modules` | expected; it costs minutes, once |
+| `deps=install` in the summary line instead of `deps=clone` | the branch changed the lockfile, or no source `node_modules` | expected; it costs minutes, once |
 | `launch: warm refused — … both present` | two lockfiles | delete the stale one |
 | `· agent <id> context push failed` | the agent's `pi` session is not answering | check `_run/<run>/agents/<id>/stderr.log`; the turn continues without it |
 | `· settle timeout` | the turn ran past `turn_timeout_ms` | what it wrote is kept and the chain continues; raise the template's timeout if it recurs |
