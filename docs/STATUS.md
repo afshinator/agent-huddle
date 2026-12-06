@@ -61,8 +61,8 @@ ended it. The ceiling is checked before the hop cap, so when both are due the ce
 concluding turn is bought. `rooms/templates/roundtable/` is the room that uses all four.
 
 **The human types in a pane of their own.** With panes, the room pane carries the transcript and nothing else:
-a strip at the bottom of the chat region takes the typed line and hands it to the room's stdin through `herdr`, so
-the room keeps one reader and the queue-versus-join decision stays where it was. The room pane's terminal echo is
+a strip on the tab's last rows, full width, takes the typed line and hands it to the room's stdin through `herdr`,
+so the room keeps one reader and the queue-versus-join decision stays where it was. The room pane's terminal echo is
 turned off — the human's line is the room's own `[supervisor]` record, not two copies of one keystroke — and put
 back on every exit path, signal included. What happened to a line (queued behind a run, joined the wave) reaches
 the strip as a note the coordinator writes and the strip tails, so it is state rather than a guess from a pause.
@@ -191,7 +191,7 @@ started.
 | A tab below the readable floors still boots: the plan falls back to the small floors and the room says once that its panes are small | `test/layout.test.ts`, `test/herdr-pane-layout.test.ts`, f8d273e |
 | The room proves its own input hop once at boot by typing a nonce through the relay the human's lines use: a room that hears it says nothing and stores nothing, and a room that does not says once that typing would go nowhere, naming the pane | `test/coordinator.test.ts`, #124 |
 | The strip holds a pasted block instead of sending it line by line: one read carrying a newline is the paste signal, the block's own newlines are content, Enter sends it exactly as it sends a typed line, `Ctrl-C` discards it, and a block reaches the room as one framed line decoded before the trim, so blank lines, indentation and trailing spaces survive | `test/input-buffer.test.ts`, `test/input-strip.test.ts`, `test/pane-command.test.ts`, `test/turn-loop.test.ts`, #115, D56 |
-| A block that arrives damaged is announced and not stored: the frame carries the size it claims, so a line cut short, a payload base64 cannot carry and a missing size are all refusals rather than a shorter message; and the strip says why a send failed — never started, refused, or outlived its wait — while still reading keystrokes, and paints one line naming what it sent | `test/input-buffer.test.ts`, `test/input-strip.test.ts`, `test/coordinator.test.ts`, #126 |
+| A block that arrives damaged is announced and not stored: the frame carries the size it claims, so a line cut short, a payload base64 cannot carry and a missing size are all refusals rather than a shorter message; and the strip says why a send failed — never started, refused, or outlived its wait — while still reading keystrokes | `test/input-buffer.test.ts`, `test/input-strip.test.ts`, `test/coordinator.test.ts`, #126, f84648c |
 | Echo is turned off in the room pane and restored by a guard that is idempotent, so a close and a signal cannot toggle the terminal twice | `test/terminal.test.ts`, #108 |
 | The strip's status note is the coordinator's own knowledge — queued behind a run, or joined the wave — never an inference from how long the transcript takes to change | `test/coordinator.test.ts`, #108, #109 |
 | A strip that dies mid-run restores echo, prints one line and hands typing back to the transcript while the room and its agents keep running | `test/coordinator.test.ts`, #109 |
