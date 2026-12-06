@@ -609,7 +609,9 @@ describe("where claim-check comes from", () => {
 describe("the launch as a value (#78)", () => {
   const launch = (over: Partial<LaunchFlags> = {}): Launch => {
     const flags: LaunchFlags = {
-      repo: "/repo",
+      // A real directory: the launcher refuses a repo path that cannot be a working directory before spawning
+      // anything (#132), so a fake path here would test that refusal instead of the step under test.
+      repo: process.cwd(),
       issue: "75",
       requested: null,
       template: null,
@@ -879,6 +881,32 @@ describe("the launch as a value (#78)", () => {
       await rm(dir, { recursive: true, force: true });
     }
   }, 20_000);
+
+  test("a repo path that does not exist is a row, not a spawn trace (#132)", () => {
+    // Every step runs a child with the repo as its working directory, so a missing directory fails the spawn itself:
+    // `ENOENT: posix_spawn 'bun'`, a trace naming our internals instead of the path the human typed.
+    const f = fakeDeps({ worktree: "create", claims: 0, config: "/repo/run.resolved.yaml" });
+    const l: Launch = { ...launch(), flags: { ...launch().flags, repo: "/nonexistent/path" } };
+    expect(performLaunch(l, f.deps)).toBe(1);
+    expect(f.writes).toEqual([
+      "launch: FAIL git working tree — /nonexistent/path: does not exist",
+      "launch: stopping before anything was created",
+    ]);
+    // Refused before the first child: nothing was spawned with that path, and no room was booted.
+    expect(f.calls).toEqual([]);
+    expect(f.boots()).toBe(0);
+  });
+
+  test("a repo path that is not a directory is the same row, saying which (#132)", () => {
+    const f = fakeDeps({ worktree: "create", claims: 0, config: "/repo/run.resolved.yaml" });
+    const l: Launch = { ...launch(), flags: { ...launch().flags, repo: "/etc/hosts" } };
+    expect(performLaunch(l, f.deps)).toBe(1);
+    expect(f.writes).toEqual([
+      "launch: FAIL git working tree — /etc/hosts: is not a directory",
+      "launch: stopping before anything was created",
+    ]);
+    expect(f.calls).toEqual([]);
+  });
 
   test("a leadless room needs no ask file: the launcher writes the template and boots (#129)", async () => {
     // A chat room opens idle and takes its ask from the human's first line, so the skeleton's `task:` is an ask

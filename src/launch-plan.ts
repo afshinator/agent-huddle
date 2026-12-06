@@ -11,7 +11,7 @@
  * everything up to the claims preflight, and the second call is the tail that exit code chooses. A single
  * plan that guessed both outcomes would be fiction.
  */
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import {
   liveRoom,
@@ -497,6 +497,16 @@ export function performLaunch(launch: Launch, deps: LaunchDeps): number {
     forward(deps.exec("git", args, launch.flags.repo));
   };
 
+  // The repo path is the one argument that is typed by hand and points outside this checkout, and every step runs a
+  // child with it as the working directory: a spawn whose `cwd` is missing fails as `ENOENT: posix_spawn 'bun'`, a
+  // trace naming our own internals instead of the path. Refuse before anything is spawned (#132).
+  const repoFault = repoProblem(launch.flags.repo);
+  if (repoFault !== null) {
+    deps.write(`launch: FAIL git working tree — ${launch.flags.repo}: ${repoFault}`);
+    deps.write("launch: stopping before anything was created");
+    return 1;
+  }
+
   for (const step of planLaunch(launch, null)) {
     const stopped = perform(step);
     if (stopped !== null) return stopped;
@@ -506,6 +516,22 @@ export function performLaunch(launch: Launch, deps: LaunchDeps): number {
     if (stopped !== null) return stopped;
   }
   return 0;
+}
+
+/**
+ * Why a `--repo` path cannot hold a room, or null when it can.
+ *
+ * Not a git question and not `cmdCheck`'s: it is answered before the first child is spawned, because a missing
+ * working directory prevents the spawn itself and no row can be printed from inside it (#132).
+ */
+export function repoProblem(repo: string): string | null {
+  try {
+    if (!statSync(repo).isDirectory()) return "is not a directory";
+    return null;
+  } catch (error: unknown) {
+    const code = (error as { code?: unknown }).code;
+    return code === "ENOENT" ? "does not exist" : "cannot be used as a working directory";
+  }
 }
 
 const skeleton = (template: string): string =>
