@@ -1968,14 +1968,15 @@ describe("the input strip (#108)", () => {
         await coordinator.boot();
         void coordinator.submit("@dev1 @dev2 go");
 
-        const both = await waitForText(join(dir, "input-status"), "@dev2 …", 3000);
+        // A loaded machine runs this suite in parallel with forty others; the wait is for a state, not a duration.
+        const both = await waitForText(join(dir, "input-status"), "@dev2 …", 10_000);
         expect(both).toContain("@dev1 …");
         expect(both).toContain("@dev2 …");
 
         pi.release("dev1", "one done");
         pi.release("dev2", "two done");
         // Both settled: the note is replaced by nothing, rather than left claiming work is happening.
-        await waitUntil(() => (readFileSync(join(dir, "input-status"), "utf8") ?? "x") === "", 3000);
+        await waitUntil(() => (readFileSync(join(dir, "input-status"), "utf8") ?? "x") === "", 10_000);
         await coordinator.shutdown();
       });
     } finally {
