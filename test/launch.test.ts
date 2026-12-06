@@ -908,6 +908,28 @@ describe("the launch as a value (#78)", () => {
     expect(f.calls).toEqual([]);
   });
 
+  test("a repo path that exists and cannot be entered is the same row with its own reason (#132)", async () => {
+    // A directory that cannot be entered fails a spawn as surely as a missing one: EACCES instead of ENOENT. Only
+    // statting it would pass this case, which is why the check asks whether the path can be used, not just found.
+    const dir = await mkdtemp(join(tmpdir(), "ah-locked-"));
+    const locked = join(dir, "locked");
+    await mkdir(locked, { recursive: true });
+    await chmod(locked, 0o000);
+    try {
+      const f = fakeDeps({ worktree: "create", claims: 0, config: "/repo/run.resolved.yaml" });
+      const l: Launch = { ...launch(), flags: { ...launch().flags, repo: locked } };
+      expect(performLaunch(l, f.deps)).toBe(1);
+      expect(f.writes).toEqual([
+        `launch: FAIL git working tree — ${locked}: cannot be used as a working directory`,
+        "launch: stopping before anything was created",
+      ]);
+      expect(f.calls).toEqual([]);
+    } finally {
+      await chmod(locked, 0o755);
+      await rm(dir, { recursive: true, force: true });
+    }
+  }, 20_000);
+
   test("a leadless room needs no ask file: the launcher writes the template and boots (#129)", async () => {
     // A chat room opens idle and takes its ask from the human's first line, so the skeleton's `task:` is an ask
     // the config refuses there (D48). Before this, `--template dev-room` with no `--run` wrote that skeleton and

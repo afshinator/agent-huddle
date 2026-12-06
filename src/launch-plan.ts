@@ -11,7 +11,7 @@
  * everything up to the claims preflight, and the second call is the tail that exit code chooses. A single
  * plan that guessed both outcomes would be fiction.
  */
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { accessSync, constants, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import {
   liveRoom,
@@ -527,10 +527,15 @@ export function performLaunch(launch: Launch, deps: LaunchDeps): number {
 export function repoProblem(repo: string): string | null {
   try {
     if (!statSync(repo).isDirectory()) return "is not a directory";
+    // A directory that exists and cannot be entered fails a spawn just as hard as a missing one (EACCES rather
+    // than ENOENT), so the question is about using it, not about finding it.
+    accessSync(repo, constants.X_OK | constants.R_OK);
     return null;
   } catch (error: unknown) {
     const code = (error as { code?: unknown }).code;
-    return code === "ENOENT" ? "does not exist" : "cannot be used as a working directory";
+    if (code === "ENOENT") return "does not exist";
+    if (code === "ENOTDIR") return "is not a directory";
+    return "cannot be used as a working directory";
   }
 }
 
