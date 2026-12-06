@@ -3,7 +3,7 @@ import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { HerdrPaneManagerReal } from "../src/real/herdr-pane-manager-real";
-import { chooseLayout, sliceRatios } from "../src/layout";
+import { chooseLayout, INPUT_ROWS, sliceRatios } from "../src/layout";
 
 /**
  * The manager decides geometry from `herdr pane layout` and must execute the plan with the
@@ -21,7 +21,7 @@ if (args[0] === "pane" && args[1] === "layout") {
   // Fabricate geometry: the chat plus one pane per split so far, stacked in creation order.
   const panes = [{ pane_id: "chat", rect: { x: 0, y: 0, width: __AREA_WIDTH__, height: __CHAT_HEIGHT__ } }];
   for (let i = 1; i < next; i++) {
-    panes.push({ pane_id: "p" + i, rect: { x: 0, y: 25 + (i - 1) * 12, width: 88, height: 12 } });
+    panes.push({ pane_id: "p" + i, rect: { x: 0, y: 25 + (i - 1) * 12, width: 88, height: __SPLIT_HEIGHT__ } });
   }
   // herdr does not promise list order; report it reversed so assignment cannot lean on it
   panes.reverse();
@@ -31,6 +31,15 @@ if (args[0] === "pane" && args[1] === "layout") {
     panes,
     splits: [],
   } } });
+  process.exit(0);
+}
+if (args[0] === "pane" && args[1] === "list") {
+  // The height a pane's terminal actually has, which herdr reports apart from the layout's rectangles.
+  const panes = [];
+  for (let i = 1; i < next; i++) {
+    panes.push({ pane_id: "p" + i, scroll: { viewport_rows: Number("__VIEWPORT_ROWS__") } });
+  }
+  out({ id: "cli:pane:list", result: { panes } });
   process.exit(0);
 }
 if (args[0] === "pane" && args[1] === "split") {
@@ -46,6 +55,7 @@ async function withStub(
   chatHeight = "25",
   onNotice?: (text: string) => void,
   size: { width: number; height: number; inputStrip?: boolean } = { width: 176, height: 49 },
+  heights: { split?: number; viewport?: number } = {},
 ): Promise<void> {
   const dir = await mkdtemp(join(tmpdir(), "ah-pane-"));
   const stub = join(dir, "herdr");
@@ -55,7 +65,11 @@ async function withStub(
     stub,
     STUB.replaceAll("__CHAT_HEIGHT__", chatHeight)
       .replaceAll("__AREA_WIDTH__", String(size.width))
-      .replaceAll("__AREA_HEIGHT__", String(size.height)),
+      .replaceAll("__AREA_HEIGHT__", String(size.height))
+      // What `pane layout` claims each split pane is, and what `pane list` says its terminal has. They disagree
+      // by default, as they did in a live room (128).
+      .replaceAll("__SPLIT_HEIGHT__", String(heights.split ?? 12))
+      .replaceAll("__VIEWPORT_ROWS__", String(heights.viewport ?? (heights.split ?? 12))),
     "utf8",
   );
   await chmod(stub, 0o755);
@@ -169,6 +183,43 @@ describe("HerdrPaneManagerReal layout", () => {
     expect(said).toHaveLength(1);
     expect(said[0]).toContain("asked for");
     expect(said[0]).toContain("herdr gave");
+  }, 20_000);
+
+  test("the strip's height notice reads the pane's own height, not the layout's rectangle (#128)", async () => {
+    // Measured in a live room: `pane layout` gave the strip four rows, `pane list` gave its terminal two. The
+    // check compared the rectangle to INPUT_ROWS, found them equal, and said nothing — so the one case the notice
+    // exists for was the one case it never fired in.
+    const said: string[] = [];
+    await withStub(
+      async ({ manager }) => {
+        const pane = await manager.openInputPane({ id: "input", title: "› input" });
+        expect(pane).toBe("p1");
+      },
+      "49",
+      (text) => void said.push(text),
+      { width: 176, height: 49, inputStrip: true },
+      { split: INPUT_ROWS, viewport: 2 },
+    );
+    expect(said).toHaveLength(1);
+    expect(said[0]).toContain("p1");
+    expect(said[0]).toContain(`asked for ${INPUT_ROWS} rows`);
+    expect(said[0]).toContain("herdr gave 2");
+  }, 20_000);
+
+  test("a strip that did get its rows says nothing, even when asked twice (#128)", async () => {
+    const said: string[] = [];
+    await withStub(
+      async ({ manager }) => {
+        await manager.openInputPane({ id: "input", title: "› input" });
+        // A second call reuses the remembered pane; the courtesy must not repeat itself.
+        await manager.openInputPane({ id: "input", title: "› input" });
+      },
+      "49",
+      (text) => void said.push(text),
+      { width: 176, height: 49, inputStrip: true },
+      { split: INPUT_ROWS, viewport: INPUT_ROWS },
+    );
+    expect(said).toHaveLength(0);
   }, 20_000);
 
   test("the input strip is the one split that keeps focus (#112)", async () => {

@@ -1468,3 +1468,27 @@ is refused at boot rather than quietly cropping an agent pane. The foot of the s
 layout whose agents sit in a full-width band there, so that band is one band shorter than the tab allows. And the
 focus walk is a sequence of CLI calls at boot whose length depends on the layout; it stops on the first refusal,
 which leaves focus where it was rather than failing the room.
+
+## D58 — The layout's rectangles decide the split; the pane's own height decides whether to complain
+
+**Context.** `pane layout` reports a rectangle per pane, and it is the only geometry herdr accepts as input: the
+split ratios are computed from the tab's area and the rectangles the layout reports afterwards. It is not, however,
+what the pane's terminal has. Measured in a live room, the strip's rectangle was taller than its
+`scroll.viewport_rows`, so the boot check — which compared the rectangle to `INPUT_ROWS` — found them equal and
+stayed silent in exactly the case it exists for. The strip itself never noticed, because it sizes from
+`process.stdout.rows`: the pane adapted while the room said nothing.
+
+**Decision.** The split arithmetic keeps using the layout's rectangles, because there is no other height herdr
+will take before the split exists. The boot check asks `pane list` for that pane's `scroll.viewport_rows` and
+compares that to `INPUT_ROWS`, falling back to the rectangle only when herdr will not answer; the notice names the
+pane and both heights.
+
+**Rejected:** computing the split itself from `viewport_rows` — the pane does not exist yet when the ratio is
+chosen, so there is nothing to ask about. Rejected: dropping the check and letting the strip's own paint carry the
+whole story — the paint adapts silently, so a pane handed back short is invisible to the human and the plan
+silently overstates what the transcript kept.
+
+**Cost.** One more CLI call at boot, and its answer is only as good as `pane list`: a herdr that omits
+`scroll.viewport_rows` falls back to the rectangle and the notice goes quiet again, which is the silent behaviour
+this change removed. The plan can still reserve rows the terminal does not have — the notice reports that rather
+than preventing it.

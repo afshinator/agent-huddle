@@ -543,8 +543,10 @@ The input strip (#108) is the tab's last rows, full width, carved before the age
 pane split out of a sibling afterwards can only sit beside that sibling, which put the input between the
 transcript and the agents. That reservation is a request: the strip paints to the
 rows the terminal reports on `process.stdout.rows`, repaints when the pane is resized, and falls back to
-`INPUT_ROWS` only when the terminal cannot answer. When herdr grants fewer rows than the plan asked for, the
-room says so once and the strip fits what it has rather than painting past it (#125). The paint carries the
+`INPUT_ROWS` only when the terminal cannot answer. When the pane ends up with a height other than the one the plan
+reserved, the room says so once, naming the pane and both heights — and it reads that height from `pane list`,
+whose `scroll.viewport_rows` is what the pane's terminal has, never from the layout's rectangles, which were measured
+taller than the terminal in a live room (#125, #128). The strip fits what it has rather than painting past it. The paint carries the
 prompt and the text being written, on one line, anchored to the pane's last row: the keys are printed once in the
 transcript at boot, because a standing instruction row spends a row the transcript could use, and no chat client
 keeps one. The room's transient note is the only thing painted above the prompt: that a line had to wait behind one
