@@ -189,17 +189,20 @@ describe("Coordinator chat stream (#63)", () => {
     });
   }, 20_000);
 
-  test("an agent's prose reaches the room while its turn is still running", async () => {
+  test("a running turn's prose reaches the room only when it settles, and the strip names it meanwhile", async () => {
     await harness({ task: "do the work" }, async ({ coordinator, pi, out }) => {
-      // first turn settles and hands off; the second never settles, so anything the room
-      // shows about it came from the stream rather than from a settled message
+      // The first turn settles and hands off; the second never settles. Nothing of dev1's prose may appear, and
+      // the room must still say that dev1 is writing — the strip is the live signal (#131).
       pi.script("lead", [{ deltas: ["Got it: start\n", "@dev1 check the footer\n"], lastText: "Got it: start\n@dev1 check the footer" }]);
       pi.script("dev1", [{ deltas: ["Got it: checking\n", "the footer now\n"], hold: true }]);
 
       const boot = coordinator.boot();
-      await waitUntil(() => out.join("").includes("the footer now"), 3000);
+      await waitUntil(() => out.join("").includes("@dev1 check the footer"), 3000);
+      await waitUntil(() => out.join("").includes("dev1"), 3000);
 
-      expect(out.join("")).toMatch(/\d\d:\d\d:\d\d \[dev1\] Got it: checking\n +the footer now/);
+      // Not a byte of the unfinished turn: the room shows it once, when it settles.
+      expect(out.join("")).not.toContain("the footer now");
+      expect(out.join("")).not.toContain("Got it: checking");
       await coordinator.shutdown();
       await boot.catch(() => undefined);
     });
@@ -246,19 +249,21 @@ describe("Coordinator chat stream (#63)", () => {
     });
   }, 20_000);
 
-  test("a turn that dies mid-sentence closes the line and says why", async () => {
+  test("a turn that dies mid-sentence shows no half line, and the text it had is kept whole", async () => {
     await harness({ task: "do the work" }, async ({ coordinator, pi, out }) => {
       pi.script("lead", [{ deltas: ["Got it: start\n", "@dev1 check\n"], lastText: "Got it: start\n@dev1 check" }]);
-      // prose arrives, then the wait for the settle fails: the notice must not leave a line hanging
+      // prose arrives, then the wait for the settle fails. A settle timeout salvages what the agent wrote as a
+      // message (`src/turn-loop.ts`), so the room shows it — once, whole, as its own block (#131).
       pi.script("dev1", [{ deltas: ["reading the footer"], hold: true }]);
       pi.failOn("waitForSettled", new Error("settle timeout after 80ms"), 1, 1);
 
       await coordinator.boot();
 
       const text = out.join("");
-      expect(text).toMatch(/\d\d:\d\d:\d\d \[dev1\] reading the footer\n/);
-      expect(text).toMatch(/\d\d:\d\d:\d\d \[dev1\] \(interrupted\)/);
+      expect(text.split("reading the footer").length - 1).toBe(1);
+      expect(text).toMatch(/\d\d:\d\d:\d\d \[dev1\] reading the footer/);
       expect(text).toContain("settle timeout");
+      expect(text).not.toContain("(interrupted)");
     });
   }, 20_000);
 });
@@ -1953,6 +1958,32 @@ describe("the unattended ceiling in a room (#101)", () => {
 });
 
 describe("the input strip (#108)", () => {
+  test("the strip names the agents still writing, and stops when their turns end (#131)", async () => {
+    const saved = process.env.HERDR_PANE_ID;
+    process.env.HERDR_PANE_ID = "w1:p1";
+    try {
+      await harness({ leadless: true, debate: true }, async ({ coordinator, pi, dir }) => {
+        pi.script("dev1", [{ lastText: "one", hold: true }]);
+        pi.script("dev2", [{ lastText: "two", hold: true }]);
+        await coordinator.boot();
+        void coordinator.submit("@dev1 @dev2 go");
+
+        const both = await waitForText(join(dir, "input-status"), "@dev2 …", 3000);
+        expect(both).toContain("@dev1 …");
+        expect(both).toContain("@dev2 …");
+
+        pi.release("dev1", "one done");
+        pi.release("dev2", "two done");
+        // Both settled: the note is replaced by nothing, rather than left claiming work is happening.
+        await waitUntil(() => (readFileSync(join(dir, "input-status"), "utf8") ?? "x") === "", 3000);
+        await coordinator.shutdown();
+      });
+    } finally {
+      if (saved === undefined) delete process.env.HERDR_PANE_ID;
+      else process.env.HERDR_PANE_ID = saved;
+    }
+  }, 20_000);
+
   test("the room opens one strip, runs the relay into its own pane, and closes it on stop", async () => {
     const saved = process.env.HERDR_PANE_ID;
     process.env.HERDR_PANE_ID = "w1:p1";
@@ -1991,10 +2022,10 @@ describe("the input strip (#108)", () => {
         await coordinator.boot();
         const first = coordinator.submit("@dev1 go");
         const second = coordinator.submit("@dev1 and then this");
+        // The note is state, so it is read while it is the current one: the strip paints what the room last said,
+        // and the next thing it says (the settled turn) replaces it.
+        await waitForText(join(dir, "input-status"), "queued behind 1 run", 2000);
         await Promise.all([first, second]);
-
-        const status = await readFile(join(dir, "input-status"), "utf8");
-        expect(status).toContain("queued behind 1 run");
       });
     } finally {
       if (saved === undefined) delete process.env.HERDR_PANE_ID;

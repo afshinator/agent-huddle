@@ -1,15 +1,14 @@
 /**
- * Streams an agent's prose into the room as it arrives (#63).
+ * Prints an agent's reply into the room, once, when the turn that produced it has settled.
  *
- * Until this existed the room printed only what was appended to `messages.jsonl`, which happens
- * when a turn settles — so a ten-minute turn was ten minutes of silence and then a wall of text.
- * Here, each delta is printed as it arrives and each complete line is flushed, so a reader watches
- * the conversation instead of reading its minutes.
+ * The room used to print every delta as it arrived (#63). With two agents working at once that is a wall of prose
+ * from two pens, a line each, alternating — and no way to tell who is still writing. A chat room shows a finished
+ * statement under its speaker and marks the ones still composing somewhere else, so this prints the settled
+ * message and nothing else: one block per turn, under the handle, in the order the turns settled (#131).
  *
- * The prefix is printed once per burst, matching the settled message format (`[handle] text`, the
- * rest of the text following unprefixed): a new assistant message inside the turn starts a burst of
- * its own, so a report that follows a run of tool lines names its speaker and its time (#66), and a
- * partial line is only ever held, never printed with an invented newline.
+ * The liveness #63 was for has not gone away — the input strip carries a line naming the agents still working,
+ * written by the coordinator and cleared when their turns end. What went away is a second, partial copy of the
+ * same sentence in the room.
  */
 import { paintStamp, paintTag } from "./colors";
 
@@ -18,9 +17,6 @@ export interface ChatSink {
 }
 
 import { stampNow } from "./stamp";
-
-/** How long a turn may go quiet before its next line is tagged again: a burst, not a turn (#66). */
-const RESUME_TAG_MS = 60_000;
 
 /** How far a continuation line is indented: fixed, so a long handle does not push the text right (#T18). */
 const CONTINUATION_INDENT = 4;
@@ -46,13 +42,6 @@ export function roomLine(
 }
 
 /** A continuation inside one burst: every line starts four spaces in, none carries a tag. */
-function indentLines(text: string): string {
-  const trailing = text.endsWith("\n");
-  const lines = (trailing ? text.slice(0, -1) : text).split("\n");
-  const body = lines.map((line) => (line === "" ? "" : " ".repeat(CONTINUATION_INDENT) + line)).join("\n");
-  return body + (trailing ? "\n" : "");
-}
-
 /**
  * A failure notice's visible text: its first line, bounded to the room's width (#116).
  *
@@ -73,17 +62,6 @@ export function noticeSummary(text: string, width: number): string {
 }
 
 export class ChatStream {
-  /** Agents that have printed in the current turn, so the next text owes no prefix. Cleared where a
-   * turn begins, not where one ends: the settled record arrives after the end and asks this (#87). */
-  private readonly printed = new Set<string>();
-  /** Who printed last, and when, per agent: a burst ends on a speaker change or on silence (#66). */
-  private lastSpeaker: string | undefined;
-  private readonly lastAt = new Map<string, number>();
-  /** Text received but not yet terminated by a newline, per agent. */
-  private readonly partial = new Map<string, string>();
-  /** Agents with anything in flight this turn, printed or held. */
-  private readonly active = new Set<string>();
-
   constructor(
     private readonly sink: ChatSink,
     private readonly handleOf: (agentId: string) => string,
@@ -93,115 +71,18 @@ export class ChatStream {
     private readonly styleOf: (text: string) => string = (text) => text,
     /** The clock printed beside a speaker: a room with three agents needs the times (T17). */
     private readonly stamp: () => string = stampNow,
-    /** Monotonic-ish wall clock for the resume decision, injectable so a test can advance it. */
-    private readonly nowMs: () => number = Date.now,
   ) {}
 
-  delta(agentId: string, text: string): void {
-    if (text === "") return;
-    this.active.add(agentId);
-    const buffer = (this.partial.get(agentId) ?? "") + text;
-    const lines = buffer.split("\n");
-    const rest = lines.pop() ?? "";
-    this.partial.set(agentId, rest);
-    if (lines.length === 0) return;
-    this.writeLines(agentId, lines.join("\n") + "\n");
-  }
-
   /**
-   * Print the line the provider left unterminated, keeping the turn open.
+   * An agent's settled text, from the transcript record that follows every turn.
    *
-   * A model often writes "Got it: …" with no trailing newline and then runs tools for a minute. The
-   * line used to stay hidden until the next newline arrived, so the acknowledgement only appeared
-   * with the final report — the room looked as if the agent skipped it (#75).
-   */
-  flush(agentId: string): void {
-    const held = this.partial.get(agentId) ?? "";
-    if (held === "") return;
-    this.partial.set(agentId, "");
-    this.writeLines(agentId, `${held}\n`);
-  }
-
-  /**
-   * A new assistant message starts inside the text not yet flushed (#73).
-   *
-   * A provider may stream a turn's messages glued and only say where the boundary is afterwards. The
-   * last `text` characters are that new message, so the line is split there instead of printing a
-   * run-on. Nothing is printed twice and the text is kept verbatim.
-   */
-  messageBoundary(agentId: string, text: string): void {
-    if (text === "") return;
-    // A new assistant message starts a new burst even inside one turn: the report that follows a run of
-    // tool lines names its speaker and its time, instead of hanging under the turn's first tag (#66).
-    this.lastSpeaker = undefined;
-    const held = this.partial.get(agentId) ?? "";
-    if (!held.endsWith(text) || held.length === text.length) return;
-    this.partial.set(agentId, `${held.slice(0, held.length - text.length).replace(/\n?$/, "\n")}${text}`);
-  }
-
-  /**
-   * A new turn begins for this agent.
-   *
-   * What the previous turn printed must not make this one's first line an indented continuation, and
-   * anything still held belongs to a turn that has already ended.
-   */
-  beginTurn(agentId: string): void {
-    this.printed.delete(agentId);
-    this.partial.delete(agentId);
-  }
-
-  /**
-   * An agent's settled text, from the transcript record that follows every turn. Prints it when the
-   * turn showed nothing — a provider may send only `text_end`, with no deltas — and skips it when the
-   * text is already on screen. This is the one place that decides whether a reply was printed (#87).
+   * The only place agent prose reaches the room. A turn that produced no text prints nothing, and a message
+   * is never printed twice: the record is appended once per turn, and this is called from that append.
    */
   record(agentId: string, text: string | null): boolean {
-    if (this.printed.has(agentId)) return false;
     const body = text ?? "";
     if (body.trim() === "") return false;
     this.sink.write(roomLine(this.handleOf(agentId), this.stamp(), this.styleOf(body), this.colourOf));
-    this.printed.add(agentId);
     return true;
-  }
-
-  /**
-   * The turn is over. Returns false when nothing was ever printed for it (kept as a fact; the room no
-   * longer acts on it — `record` decides what the transcript adds).
-   */
-  end(agentId: string, reason?: string): boolean {
-    const rest = this.partial.get(agentId) ?? "";
-    this.partial.delete(agentId);
-    if (rest !== "") this.writeLines(agentId, rest + "\n");
-    const printedThisTurn = this.printed.has(agentId);
-    if (reason !== undefined && printedThisTurn)
-      this.sink.write(roomLine(this.handleOf(agentId), this.stamp(), `(${reason})\n`, this.colourOf));
-    // The turn is over: its next line is a new burst, tagged, not an indented continuation. `printed`
-    // stays until the next turn begins, because the settled record arrives after this and asks it.
-    if (this.lastSpeaker === agentId) this.lastSpeaker = undefined;
-    this.active.delete(agentId);
-    return printedThisTurn;
-  }
-
-  /** Close every open line, for a failure that arrives outside any single agent's turn. */
-  endAll(reason: string): void {
-    for (const agentId of [...this.active]) this.end(agentId, reason);
-  }
-
-  private writeLines(agentId: string, text: string): void {
-    const now = this.nowMs();
-    // The tag marks who is speaking now, not who spoke earlier in the turn: another agent's line or a
-    // minute of silence starts a new burst, and an untagged continuation would read as theirs (#66).
-    const resumed = this.lastSpeaker !== agentId || now - (this.lastAt.get(agentId) ?? now) >= RESUME_TAG_MS;
-    // A line is styled whole: a handle can be split across deltas, so per-delta styling would mark a
-    // fragment or nothing at all.
-    const styled = this.styleOf(text);
-    this.sink.write(
-      this.printed.has(agentId) && !resumed
-        ? indentLines(styled)
-        : roomLine(this.handleOf(agentId), this.stamp(), styled, this.colourOf),
-    );
-    this.printed.add(agentId);
-    this.lastSpeaker = agentId;
-    this.lastAt.set(agentId, now);
   }
 }

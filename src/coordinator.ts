@@ -176,6 +176,10 @@ export class Coordinator {
   private readonly probeTimeoutMs: number;
   /** Where the coordinator records what happened to a typed line, for the input pane to tail. */
   private inputStatusPath: string | null = null;
+  /** Agents whose turn has been dispatched and not yet settled: the strip names them as still writing (#131). */
+  private readonly working = new Set<string>();
+  /** The strip's note is written in order: dispatches in one wave arrive together (#131). */
+  private statusWrite: Promise<void> = Promise.resolve();
   /** Watches the strip while the room runs: a pane that dies silently takes the human's only input (#109). */
   private inputWatch: ReturnType<typeof setInterval> | null = null;
   private readonly restoreEcho: (() => void) | null = null;
@@ -206,7 +210,6 @@ export class Coordinator {
       (handle) => this.colourFor(handle),
       (text) => this.style(text),
       stampNow,
-      Date.now,
     );
     this.stderr = deps.stderr ?? process.stderr;
     this.now = deps.now ?? (() => new Date().toISOString());
@@ -235,9 +238,9 @@ export class Coordinator {
       onChainState: (chain) => this.updateChainState(chain),
       // A turn's timing starts at its dispatch, not at boot (#76).
       onDispatch: (agentId) => {
-        // A turn begins: what the last one printed is not this one's continuation, and its record
-        // is on screen already (#87).
-        this.chat.beginTurn(agentId);
+        // The strip names the agents still writing; the room itself waits for the settled message (#131).
+        this.working.add(agentId);
+        this.noteActivity();
         // The pane says "working" when the work is handed over, not when the model's first byte
         // arrives: a 43 s wait for the first token is the room working, not the agent idling.
         this.markWorking(agentId);
@@ -320,16 +323,9 @@ export class Coordinator {
       // said, so a field nobody prints today still reaches the room when it decides to print it (#81).
       this.pi.subscribe(agent.id, (event) => {
         switch (event.type) {
-          case "message_end": {
-            this.chat.messageBoundary(agent.id, event.text);
-            this.chat.flush(agent.id);
-            return;
-          }
           case "stream": {
             this.markWorking(agent.id);
             this.watchFailure("agent log write", agent.id, this.appendAgentLog(agent.id, "delta", event.delta));
-            // The room sees the prose as it is written, not when the turn ends (#63).
-            this.chat.delta(agent.id, event.delta);
             return;
           }
           case "tool_end": {
@@ -359,9 +355,6 @@ export class Coordinator {
           case "tool": {
             this.watchFailure("agent log write", agent.id, this.appendAgentLog(agent.id, "tool_start", event.name));
             this.markWorking(agent.id);
-            // A tool call cannot happen inside a sentence, so the line the provider left unterminated
-            // ends here — otherwise "Got it: …" stays hidden until the turn's final report (#75).
-            this.chat.flush(agent.id);
             this.watchFailure(
               "agent pane write",
               agent.id,
@@ -394,9 +387,10 @@ export class Coordinator {
             // Stats first: the readout closes a turn at `settled`, so anything after it belongs to no turn.
             // Both lines are one queued write, so the next turn's start cannot land between them (#122).
             this.watchFailure("agent log write", agent.id, this.recordSettled(agent.id, r.lastText ?? ""));
-            // One call closes the turn: the stream prints the settled text itself when the turn
-            // showed nothing, so the room has no fallback condition of its own (#87).
-            this.chat.end(agent.id);
+            // The turn is over: the room prints its message when the record lands, and the strip stops naming
+            // this agent as one still writing (#131).
+            this.working.delete(agent.id);
+            this.noteActivity();
             // #113: the pane's last line was `<agent> — working`, so a finished agent read as one still
             // going. Only a clean settle counts: a cut, an abort or an exit has its own line, and calling
             // any of them done would be the pane lying about the turn.
@@ -407,7 +401,8 @@ export class Coordinator {
             return;
           }
           case "error": {
-            this.chat.end(agent.id, "turn failed");
+            this.working.delete(agent.id);
+            this.noteActivity();
             this.watchFailure("agent error handling", agent.id, this.handleAgentError(agent.id, event.error));
             return;
           }
@@ -1182,16 +1177,36 @@ export class Coordinator {
   }
 
   /**
-   * What happened to a line the human typed, in the input strip (#108).
+   * Replace the strip's note, because the strip paints what the room last said rather than a history of it.
    *
-   * State, never timing: the coordinator already knows whether a line queued behind a run, joined the wave
-   * or was refused, so the strip reads that from a fact rather than guessing from a pause.
+   * State, never timing: the coordinator already knows whether a line queued behind a run or which agents are
+   * still writing, so the strip reads that from a fact rather than guessing from a pause.
    */
   private noteInput(text: string): void {
     if (this.inputStatusPath === null) return;
-    void appendFile(this.inputStatusPath, `${text}\n`, "utf8").catch((error: unknown) => {
-      this.telemetry.log("warn", "input status write failed", { error: errorMessage(error) });
+    const path = this.inputStatusPath;
+    // Serialized: two agents dispatching in one wave each write the note, and overlapping writes to one file can
+    // land in either order — leaving the strip naming the first when the second is already writing.
+    this.statusWrite = this.statusWrite.then(async () => {
+      await writeFile(path, text === "" ? "" : `${text}\n`, "utf8").catch((error: unknown) => {
+        this.telemetry.log("warn", "input status write failed", { error: errorMessage(error) });
+      });
     });
+  }
+
+  /**
+   * Name the agents still writing, in the strip.
+   *
+   * A chat room marks who is composing and shows no partial text. The chat gets the whole message when the turn
+   * settles, so this line is the room's only live signal that work is happening (#131) — and it is empty when
+   * nobody is writing, which clears it rather than leaving a stale claim on screen.
+   */
+  private noteActivity(): void {
+    if (this.working.size === 0) {
+      this.noteInput("");
+      return;
+    }
+    this.noteInput([...this.working].map((id) => `${this.config.agentById.get(id)?.handle ?? id} …`).join("  "));
   }
 
   private printLayout(): void {
@@ -1228,7 +1243,6 @@ export class Coordinator {
     // A notice means something happened outside a turn: close any line left open, so the
     // transcript never ends mid-sentence with no indication why.
     if (msg.kind === "notice" || msg.kind === "hop_limit_reached") {
-      this.chat.endAll("interrupted");
       // The room's own note, not a participant's message: `[room]` and a `·` mark it as out-of-band,
       // so it cannot be read as somebody speaking (#68, #71).
       this.stdout.write(roomLine("room", stampNow(), `· ${msg.text}\n`, (h) => this.colourFor(h)));

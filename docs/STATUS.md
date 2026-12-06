@@ -174,7 +174,7 @@ started.
 | `AH_DEBUG=1` traces boot, the signal, each stop and each child's exit with code and signal | `test/debug.test.ts`, `test/pi-protocol.test.ts`, `test/coordinator.test.ts`, #55 |
 | A startup task that names agents dispatches only the lead, and pushes the text to the named agents as context | `test/turn-loop.test.ts`, #57 |
 | The room prints its banner (name, handles, run dir, ask, transcript) and the measured layout before dispatching, and appends every line to `room.log` | `test/coordinator.test.ts`, `test/room-log.test.ts`, #59 |
-| An agent's prose reaches the room from the stream deltas, before the turn settles; the settled text is not printed twice, and a dying turn closes the line | `test/chat-stream.test.ts`, `test/coordinator.test.ts`, #63 |
+| An agent's reply reaches the room once, whole, when its turn settles — no partial text, and two turns settling at once print one block each rather than interleaved; what the room shows while the work runs is the strip naming the agents still writing, cleared when they settle | `test/chat-stream.test.ts`, `test/coordinator.test.ts`, #131, D59 |
 | An agent's pane stream belongs to one boot: truncated on open, `log.jsonl` still append-only, and the pane clears herdr's restored scrollback first | `test/agent-stream.test.ts`, `test/pane-command.test.ts`, `test/coordinator.test.ts`, #61 |
 | A pane opens with `[started] pid=<pid>` and nothing else, and marks `handle — working` once per turn, so an unused pane cannot read as activity | `test/coordinator.test.ts`, #62 |
 | The agent pane carries tool calls and lifecycle lines, never the agent's prose | `test/coordinator.test.ts`, `test/agent-stream.test.ts`, #65 |
@@ -183,7 +183,7 @@ started.
 | A pane title starts with a coloured mark (`🟨 @lead`); an escape there shows literally — measured live | `test/coordinator.test.ts`, D17 |
 | A reply logs why it dispatched whom (`dispatch`: targets, queued, broadcast, self-mention) | `test/turn-loop.test.ts`, #73 |
 | A turn that times out hands on what it streamed, so the agent it named is still dispatched | `test/turn-loop.test.ts`, D20 |
-| An acknowledgement prints when the turn starts working, not when it ends | `test/chat-stream.test.ts`, `test/coordinator.test.ts`, D21 |
+| An acknowledgement prints when the turn settles, with the rest of the reply, not when the turn starts working | `test/chat-stream.test.ts`, `test/coordinator.test.ts`, D21, D59 |
 | Per-turn timing readout: first token, tool time, longest gap and what preceded it | `test/timings.test.ts`, `test/coordinator.test.ts`, `test/pi-protocol.test.ts`, D22 |
 | Per-agent tokens and cost printed once, when the session ends — not after a chain, and not mid-conversation — `unknown` where the provider is silent, and one line saying a stop mid-turn may have missed its last usage | `test/coordinator.test.ts`, D22, #106 |
 | A room's agents spawn under a config directory of the room's own: `PI_CODING_AGENT_DIR` is in the child's environment, and the `settings.json` it names carries no `extensions` and no `packages`, so an operator's extension cannot gate a room's tools | `test/pi-protocol.test.ts`, D52, #104 |

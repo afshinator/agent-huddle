@@ -379,7 +379,7 @@ line per direct message.
 noisy when a model drifts. `hasAck` / `needsAck` in `src/turn-loop.ts`, the rule in
 `buildSocialContract` (`src/prompts.ts`).
 
-## D16 — The room prints an agent's words as it writes them (#63)
+## D16 — The room prints an agent's words as it writes them (#63) — superseded by D59 for the room, kept for the record
 
 **Context.** The room printed a message when it was appended to `messages.jsonl`, and a message is
 appended when a turn settles. A ten-minute turn was therefore ten minutes of silence followed by a wall
@@ -1508,3 +1508,29 @@ refused; the strip's terminal height is what it asked for either way.
 Measured after the change, on a tab whose height the manager reads from `pane layout`: the ratio it computes is
 `(height - (INPUT_ROWS + STRIP_BORDER_ROWS)) / height`, the strip's `tput lines` is `INPUT_ROWS`, `pane get`
 reports the same, and a healthy launch therefore prints no notice.
+
+## D59 — The chat shows a finished message; the strip shows who is still writing
+
+**Context.** The room printed every `stream` delta as it arrived (#63), so a long turn was not silence. With two
+agents working at once — which a wave of mentions produces on its own, `Promise.all` over the wave's dispatches —
+that printout is two pens alternating, a line each: not garbled (each agent's line was assembled from its own
+buffer) but unreadable, and with nothing saying who is still working. A chat room shows a finished statement under
+its speaker and marks the ones still composing, which is what Matrix's typing notification and Discord's
+`Typing Start` are for.
+
+**Decision.** The room prints an agent's turn once, from the record that lands when it settles: one block, under
+its handle, in settlement order. Nothing is printed while a turn runs, and no partial line exists to close when one
+dies — the text a timed-out turn had written comes back as a message (D20). The live signal is the strip's note,
+written by the coordinator as a set of the agents whose turns are dispatched and not yet settled, and cleared when
+the set empties. The chat is the conversation; the strip is where composition shows.
+
+**Rejected:** a pinned activity band at the foot of the chat pane — that pane is an append-only log written through
+one sink, and any line printed between painting the band and clearing it scrolls it out of place; the strip is
+already a repainted surface with one owner. Rejected: keeping delta printing and prefixing each line — that is what
+produced the wall. Rejected: screenshot-style "X is typing" lines in the chat itself — every one would be a message
+in `messages.jsonl` or a line the scrollback keeps forever, and a chat room does not archive its typing indicator.
+
+**Cost.** The human no longer watches prose arrive word by word; they see a name and an ellipsis until the turn
+lands. `#63`'s own problem — a ten-minute turn reading as ten minutes of silence — is answered by the strip rather
+than by the room, and a reader who scrolls back sees no record of how long an agent took to write, only when its
+turn settled.

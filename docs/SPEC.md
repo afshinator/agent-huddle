@@ -597,16 +597,14 @@ meet the small floors either fails with one line naming the size and the agent c
 
 Rules:
 
-- **room pane** (the shared chat room): runs the coordinator process. Its stdout prints the room
-  stream as it happens: an agent's prose is printed from the `stream` deltas as it is written, one
-  prefix per turn (`[handle] `), never waiting for the turn to settle (D16, #63). The settled record
-  goes to `messages.jsonl` and is **not** printed a second time; a turn that streams no deltas prints
-  its settled text once. A turn is every assistant message it contains, joined by a newline: pi opens
-  a message with `agent_start`, and a model's acknowledgement and its `DONE` are two messages (§T11). A
-  provider that streams the messages glued and reports the boundary afterwards sends `message_end`, and
-  the room splits the line it is still holding. A line the provider left unterminated is printed when the
-  turn starts a tool call, not when the turn ends, so an acknowledgement is visible while the work runs
-  (D21). A turn that times out hands on the text it had written,
+- **room pane** (the shared chat room): runs the coordinator process. Its stdout prints a finished turn as one
+  block under its speaker's handle, when the turn settles (D59, #131): no partial text, nothing spliced, and two
+  turns that settle at once print one after the other rather than interleaved. The settled record goes to
+  `messages.jsonl` and is printed once, from that record; a turn that produced no text prints nothing. What the
+  room shows while the work runs is the strip's line naming the agents still writing (§8), which is the chat
+  client's typing indicator and the reason nothing here streams. A turn is every assistant message it contains,
+  joined by a newline: pi opens a message with `agent_start`, and a model's acknowledgement and its `DONE` are two
+  messages (§T11). A turn that times out hands on the text it had written,
   with a notice, instead of ending the chain (D20). Its **stdin** is where the human types. Input → appended to `messages.jsonl` as a user message → routed per §6 (`@agent` / `@all` / no mention → nobody, D6). Notices/errors print here too. The human can steer at any time (§6.4).
 - **per-agent panes**: one per agent, `tail -f <room_dir>/agents/<id>/output.log` (D7). The coordinator writes tool calls (`[tool] <name> <args>`) and lifecycle lines to it, never the agent's prose — the conversation lives in the room, once (#65). `log.jsonl` holds the JSON records for machines, deltas included, and no pane reads it. Writable by default (`pane_writable: false` gives a tail-only pane with a banner, §9.2); closeable (hidden) in herdr — this only hides the pane; the `pi` process keeps running (child of coordinator, §2).
 
@@ -667,12 +665,12 @@ the measured shape — `layout: tab <cols>x<rows> above · chat <cols>x<rows> ·
 screenshot. A manager that reports nothing says so; the line is never silently absent. With
 `AH_DEBUG=1` each pane's `rect` is traced too.
 
-An agent's prose is printed while it is being written, not when its turn ends (D16), and the
-settled record is that same text: the turn's own streamed text wins, with the provider's
-`get_last_assistant_text` used only when a turn streamed nothing (#64). A partial line is
-held, not broken; when a turn dies — timeout, abort, a notice — the open line is closed with
-`[handle] (interrupted)` so the transcript never stops mid-sentence. Tool calls stay in the agent's own
-pane: the room is the conversation, not the machine log.
+An agent's prose reaches the room once, when its turn settles (D59), and what it prints is the turn's own text:
+the provider's `get_last_assistant_text` is the fallback when a turn produced none (#64). Nothing is printed
+mid-sentence, so a turn that dies — timeout, abort, a notice — leaves no half line to close: the text it had
+written comes back as a message and the failure is a notice (D20). While the work runs, the strip names the agents
+still writing, which is the room's live signal instead of a second copy of the sentence. Tool calls stay in the
+agent's own pane: the room is the conversation, not the machine log.
 
 Every agent gets a colour, and the `[handle]` prefix of the messages it speaks is printed in it; a
 handle named inside somebody's text stays **uncoloured**, because colour marks the speaker and not the
