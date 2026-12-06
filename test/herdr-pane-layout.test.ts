@@ -183,9 +183,9 @@ describe("HerdrPaneManagerReal layout", () => {
   }, 20_000);
 
   test("the strip's height notice reads the pane's own height, not the layout's rectangle (#128)", async () => {
-    // Measured in a live room: `pane layout` gave the strip four rows, `pane list` gave its terminal two. The
-    // check compared the rectangle to INPUT_ROWS, found them equal, and said nothing — so the one case the notice
-    // exists for was the one case it never fired in.
+    // Measured against this herdr: a split's rectangle is `STRIP_BORDER_ROWS` taller than its terminal, so a pane
+    // whose rectangle is INPUT_ROWS has a terminal INPUT_ROWS short of the border — two rows, not four. The old
+    // check compared the rectangle to INPUT_ROWS, found them equal and said nothing.
     const said: string[] = [];
     await withStub(
       async ({ manager }) => {
@@ -195,12 +195,12 @@ describe("HerdrPaneManagerReal layout", () => {
       "49",
       (text) => void said.push(text),
       { width: 176, height: 49, inputStrip: true },
-      { split: INPUT_ROWS, viewport: 2 },
+      { split: INPUT_ROWS, viewport: INPUT_ROWS - STRIP_BORDER_ROWS },
     );
     expect(said).toHaveLength(1);
     expect(said[0]).toContain("p1");
     expect(said[0]).toContain(`asked for ${INPUT_ROWS} rows`);
-    expect(said[0]).toContain("herdr gave 2");
+    expect(said[0]).toContain(`herdr gave ${INPUT_ROWS - STRIP_BORDER_ROWS}`);
   }, 20_000);
 
   test("a strip that did get its rows says nothing, even when asked twice (#128)", async () => {
@@ -214,7 +214,8 @@ describe("HerdrPaneManagerReal layout", () => {
       "49",
       (text) => void said.push(text),
       { width: 176, height: 49, inputStrip: true },
-      { split: INPUT_ROWS, viewport: INPUT_ROWS },
+      // What a healthy launch produces: six rectangles, four rows of terminal.
+      { split: INPUT_ROWS + STRIP_BORDER_ROWS, viewport: INPUT_ROWS },
     );
     expect(said).toHaveLength(0);
   }, 20_000);
