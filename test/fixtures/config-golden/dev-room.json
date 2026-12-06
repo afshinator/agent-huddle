@@ -44,10 +44,10 @@
         ]
       },
       {
-        "id": "reviewer",
-        "handle": "@reviewer",
+        "id": "dev3",
+        "handle": "@dev3",
         "role": "Read the diff and run the check yourself. Name the defect, the file and the line, or say the change holds. Never edits a file.",
-        "system_prompt_file": "rooms/templates/dev-room/prompts/reviewer.md",
+        "system_prompt_file": "rooms/templates/dev-room/prompts/dev3.md",
         "provider": "commandcode",
         "model": "deepseek/deepseek-v4-pro",
         "thinking": "high",
@@ -93,10 +93,10 @@
       ]
     },
     {
-      "id": "reviewer",
-      "handle": "@reviewer",
+      "id": "dev3",
+      "handle": "@dev3",
       "role": "Read the diff and run the check yourself. Name the defect, the file and the line, or say the change holds. Never edits a file.",
-      "system_prompt_file": "rooms/templates/dev-room/prompts/reviewer.md",
+      "system_prompt_file": "rooms/templates/dev-room/prompts/dev3.md",
       "provider": "commandcode",
       "model": "deepseek/deepseek-v4-pro",
       "thinking": "high",

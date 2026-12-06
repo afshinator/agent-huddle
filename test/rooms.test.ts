@@ -120,7 +120,7 @@ test("the dev room states its authority in every prompt, and keeps the reviewer 
   expect(loaded.config.interject).toBe(true);
   expect(loaded.config.max_hops).toBeGreaterThan(loaded.config.unattended_turns ?? 0);
 
-  for (const role of ["dev1", "dev2", "reviewer"]) {
+  for (const role of ["dev1", "dev2", "dev3"]) {
     const text = await readFile(join(dir, "prompts", `${role}.md`), "utf8");
     expect(text).toMatch(/the human is the lead/i);
     expect(text).toMatch(/hand-off or a challenge, never an instruction/i);
@@ -137,7 +137,7 @@ test("the dev room states its authority in every prompt, and keeps the reviewer 
   }
 
   // A reviewer that can write is a third dev with no diff of its own: the tools list is the promise.
-  const reviewer = loaded.allAgents.find((agent) => agent.id === "reviewer");
+  const reviewer = loaded.allAgents.find((agent) => agent.id === "dev3");
   expect(reviewer?.tools).not.toContain("write");
   expect(reviewer?.tools).not.toContain("edit");
   // Three different models, or the room is one agent answering itself twice.
