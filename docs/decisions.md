@@ -318,12 +318,13 @@ is the point, but it means the snapshot is the evidence, not the template.
 **Context.** The manager split the current pane once per agent with herdr's default ratio, so the room
 pane halved itself repeatedly and the last agent landed furthest from the chat. `herdr` only accepts a
 `--ratio` per split, and a probe elsewhere measured exactly this failure: repeated 0.5 splits produce a
-staircase (29/14/7/4/2/1 rows), while equal bands come from splitting one base pane with
+staircase (each split keeps half of what it was given), while equal bands come from splitting one base pane with
 `(n-k)/(n-k+1)` (probe notes in `pi-herdr-panes/SPEC.md`, F6/F7).
 
-**Decision.** `src/layout.ts` owns the geometry: six named constants at the top of that one file, and
-`chooseLayout` tests both orientations and every grid shape against two floors (a pane needs 64x8, the
-chat 100x24), scoring survivors by worst aspect against 3.0. The manager reads the tab from
+**Decision.** `src/layout.ts` owns the geometry: the named constants at the top of that one file, and
+`chooseLayout` tests both orientations and every grid shape against two floors (a pane needs `MIN_PANE_COLS` x
+`MIN_PANE_ROWS`, the chat `MIN_CHAT_COLS` x `MIN_CHAT_ROWS`), scoring survivors by worst aspect against
+`TARGET_ASPECT`. The manager reads the tab from
 `herdr pane layout`, carves the chat pane once, splits the region with those ratios, and assigns slots
 by measured `rect` order.
 
@@ -452,7 +453,7 @@ dispatches. `lead` restricts it — an agent's reply dispatches only the lead, o
 the lead; every other mention is recorded and pushed to that agent as context and starts nothing. The
 docs-audit template sets `lead`.
 
-**Why:** a live run had dev1's report end `@reviewer count is 28 rows …` and the reviewer began verifying
+**Why:** a live run had dev1's report end with a `@reviewer count is … rows` line and the reviewer began verifying
 on its own initiative, mid-report, before the lead had asked for anything. A report is not an assignment,
 and a mention inside a report must not be read as one. Reports go to the lead because that is the one
 edge the loop needs.
@@ -681,10 +682,10 @@ changes nothing about what the reader can see.
 ## D30 — A green check is not re-derived, and a gate has a budget (T20)
 
 **Context:** run `007-ticket-52`, gate 1. Both checkers were dispatched with the same instruction, "verify
-every factual claim", while the ticket's ```claims block had already answered all 24 structural claims in
-0.15 s at Gate 0. The reviewer settled in 24 s with a counts line. dev1 spent 71 tool calls and 25 minutes
-— `rg` per symbol, `git log -S` per absent declaration, files read 50 lines at a time, and 11 `psql`
-queries against production to re-derive counts no record covers. Same prompt, same message, an order of
+every factual claim", while the ticket's ```claims block had already answered its structural claims in a fraction
+of a second at Gate 0. The reviewer settled in seconds with a counts line. dev1 spent tens of tool calls and a
+long stretch of wall clock — `rg` per symbol, `git log -S` per absent declaration, files read in slices, and a run
+of `psql` queries against production to re-derive counts no record covers. Same prompt, same message, an order of
 magnitude apart: nothing told either of them the block had settled the claims, and dev1's prompt said a
 read-only `select` was "allowed and expected".
 
@@ -705,7 +706,7 @@ were spent on real commands, not on reasoning; and deleting the claims block fro
 
 ## D31 — Green means the rows hold, not that every criterion has one (T21)
 
-**Context:** #52's block passed pickup with 24 rows while criterion 1 asked for a `new: rollup.ts`
+**Context:** #52's block passed pickup with every row green while criterion 1 asked for a `new: rollup.ts`
 declaring `ComboAccum` — a name then exported from `group-stats.ts`, and moved into `rollup.ts` by the
 fix this entry describes — and the leaf's second
 type was named in neither the criteria nor any record. `claim-check` had no way to see this: it derives
@@ -835,12 +836,11 @@ criteria that are not about the future — rule 7 already forbids a nearby fact 
 **Context:** `absent-symbol` reads every file under `dir`, not only source, because prose that names the
 symbol is a place it appears (`bin/claim.ts:94-95`, `:354`, pinned by AC29 after `_system`#13 read a `.md`
 as absent). A run's own collateral is such prose. Smoke ticket #77 carried
-`{"symbol": "smokeAfterRow", "dir": "."}`: `publish` derived it green from the room's worktree (136 files
-walked), and the same row is red in the main checkout, where the run's own `_run/006-ticket-77/` collateral
-lives — 300 files walked and all ten derived hits under `_run/`, a path `.gitignore:9` ignores. The same
-claim scoped to `src` passes from either checkout (`1 records, 0 disagreement(s)`). Of the eight
-`absent-symbol` rows in five tickets, seven
-are already scoped to `src`, `src/lib/fastmail` or `fixtures/src`; `#77` is the only `.`.
+`{"symbol": "smokeAfterRow", "dir": "."}`: `publish` derived it green from the room's worktree, and the same
+row is red in the main checkout, where the run's own `_run/006-ticket-77/` collateral lives — the walk finds the
+symbol there, under a path `.gitignore` ignores. The same claim scoped to `src` passes from either checkout. Of
+the `absent-symbol` rows in the smoke tickets, the ones scoped to `src`, `src/lib/fastmail` or `fixtures/src` pass
+from both, and `#77` was the only `.`.
 
 **Decision:** prep rule 9 tells the prep room to scope an absence claim to the tree that could declare the
 symbol — `src`, `scripts`, `tests`, one row per root, because `dir` is a single path — rather than `.`.
@@ -896,8 +896,8 @@ printed the first and swallowed the second. A missing `durationMs` now prints `n
 recurrence that matters; and notice-only — the operator watching the pane is the one who can stop a room
 that is failing in a loop, and the pane was where the failure was already invisible.
 
-**Cost:** three more `watchFailure` sites (14 → 17 lines, no existing message edited), one new notice per
-harness failure in the transcript, and a room that can now say "failed" where it used to say nothing.
+**Cost:** more `watchFailure` call sites (no existing message edited), one new notice per harness failure in the
+transcript, and a room that can now say "failed" where it used to say nothing.
 
 ## D40 — The warm-up's effects take their IO as parameters, and return the row (#90)
 

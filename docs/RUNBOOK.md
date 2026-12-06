@@ -72,7 +72,8 @@ the ticket. The worktree is reused and the resolved config is re-prepared from y
 
 ## 3. What you should see
 
-1. A banner, the brief, and a layout line; three panes titled `🟨 @lead` `🟦 @dev1` `🟪 @reviewer`.
+1. A banner, the brief, and a layout line; one pane per agent the template lists — derive them with
+   `rg -n "^  - id:" rooms/templates/<name>/template.yaml` — each titled with the mark `src/colors.ts` gives it.
 2. The lead's triage line: `bug, ready-for-agent, P2` — or a warning that the ticket was never triaged.
 3. Gate 1: dev1 reports `true/false/cannot check` per claim; the reviewer does its own pass.
 4. Gate 2: dev1 commits on `run/<slug>`; the reviewer runs the project's checks and rules `go` or

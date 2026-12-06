@@ -657,7 +657,7 @@ prompt (D19).
 
 Before the first dispatch the coordinator prints a banner: the room's name, its handles, the run
 directory, the ask's first non-blank line, and the path of `room.log`. After the panes exist it prints
-the measured shape — `layout: tab 176x49 above · chat 176x25 · 2 panes 88x24` — read back from
+the measured shape — `layout: tab <cols>x<rows> above · chat <cols>x<rows> · <n> panes <cols>x<rows>` — read back from
 `HerdrPaneManager.layoutReport()`, so a shape nobody can read is visible instead of guessed at from a
 screenshot. A manager that reports nothing says so; the line is never silently absent. With
 `AH_DEBUG=1` each pane's `rect` is traced too.

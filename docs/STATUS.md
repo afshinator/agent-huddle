@@ -243,11 +243,11 @@ started.
 
 ## Not proven
 
-- **Nothing beyond three agents.** Run #3 used one lead, one specialist, one provider and a two-turn task;
-  the three-agent `docs-audit` room did reach `DONE` in a manned room (`2026-11-21-docs-audit`, three
-  providers), so three agents are behaviour, not configuration. Unproven above that: `@all`, a fourth agent,
-  a lead that refuses to emit `DONE`, a chain that reaches `max_hops`, and a reviewer that pushes work back
-  to another specialist.
+- **Nothing beyond the agent count the templates ship.** A shipped template booted to `DONE` in a manned room
+  (`2026-11-21-docs-audit`) — derive which agents any template lists with
+  `rg -n "^  - id:" rooms/templates/<name>/template.yaml` — so a room of that size is behaviour, not
+  configuration. Unproven above that: `@all`, more agents than any template ships, a lead that refuses to emit
+  `DONE`, a chain that reaches `max_hops`, and a reviewer that pushes work back to another specialist.
 - **The template/run launcher is verified to the boot, and once past it.** `rooms/launch.sh` writes the
   collateral, creates the worktree, resolves the config and boots; the `ticket-prep` room booted through it
   on smoke tickets (#71, #72–#75), read the ticket, published one corrected row or refused, and stopped.
