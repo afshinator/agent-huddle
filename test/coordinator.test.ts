@@ -189,20 +189,23 @@ describe("Coordinator chat stream (#63)", () => {
     });
   }, 20_000);
 
-  test("a running turn's prose reaches the room only when it settles, and the strip names it meanwhile", async () => {
+  test("a running turn's prose reaches the room only when it settles (#131)", async () => {
     await harness({ task: "do the work" }, async ({ coordinator, pi, out }) => {
-      // The first turn settles and hands off; the second never settles. Nothing of dev1's prose may appear, and
-      // the room must still say that dev1 is writing — the strip is the live signal (#131).
+      // The first turn settles and hands off; the second is held open, which is the only shape a live turn has.
+      // Not a byte of it may appear until it settles. The strip's note is its own case, under "the input strip".
       pi.script("lead", [{ deltas: ["Got it: start\n", "@dev1 check the footer\n"], lastText: "Got it: start\n@dev1 check the footer" }]);
       pi.script("dev1", [{ deltas: ["Got it: checking\n", "the footer now\n"], hold: true }]);
 
       const boot = coordinator.boot();
-      await waitUntil(() => out.join("").includes("@dev1 check the footer"), 3000);
-      await waitUntil(() => out.join("").includes("dev1"), 3000);
+      const run = coordinator.submit("@dev1 check the footer");
+      await waitUntil(() => pi.calls.some((call) => call.op === "prompt" && call.agentId === "dev1"), 10_000);
 
-      // Not a byte of the unfinished turn: the room shows it once, when it settles.
       expect(out.join("")).not.toContain("the footer now");
       expect(out.join("")).not.toContain("Got it: checking");
+
+      // Released before shutdown, or the room waits on a turn that never ends and the case times out.
+      pi.release("dev1", "checked it");
+      await run.catch(() => undefined);
       await coordinator.shutdown();
       await boot.catch(() => undefined);
     });
