@@ -201,7 +201,7 @@ bun run test:live    # adds the live pi/herdr adapter tests (skipped by default)
 
 Behaviour that the code cannot show is recorded in [`docs/decisions.md`](docs/decisions.md). Agent-facing pointers — gate, ticket loop, probe convention — are in [`AGENTS.md`](AGENTS.md).
 
-Implementation boundaries and test seams are documented in [`docs/SPEC.md`](docs/SPEC.md). The project deliberately excludes the source video's web UI, generative HTML, tracing dashboard, cron daemon, sub-rooms, and autonomous configuration changes.
+Implementation boundaries and test seams are documented in [`docs/SPEC.md`](docs/SPEC.md). The input surface was designed against a reading of the pi harness's own editor, recorded with its symbols and re-derivations in [`docs/pi-input-ux.md`](docs/pi-input-ux.md). The project deliberately excludes the source video's web UI, generative HTML, tracing dashboard, cron daemon, sub-rooms, and autonomous configuration changes.
 
 Two rules earn their own documents: decisions whose reasons are not visible in the code go in [`docs/decisions.md`](docs/decisions.md), and a spec edit made *after* the code exists must say in its commit message which side moved and why.
 
