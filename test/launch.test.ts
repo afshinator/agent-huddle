@@ -3,7 +3,7 @@ import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import {
   askedFrom,
   blockerReason,
@@ -479,6 +479,107 @@ describe("the template follows the ticket", () => {
 
   test("the template path comes from this file's location, not the cwd", () => {
     expect(templatePath("ticket-resolver1")).toMatch(/\/rooms\/templates\/ticket-resolver1\/template\.yaml$/);
+  });
+});
+
+describe("which directory a launch may boot in", () => {
+  /** The check, run the way `rooms/launch.sh` runs it: its own process, stderr for rows, exit status. */
+  const check = (dir: string) =>
+    spawnSync(Bun.which("bun") ?? "bun", [join(import.meta.dir, "..", "src", "launch.ts"), "check", "--repo", dir], {
+      cwd: join(import.meta.dir, ".."),
+      encoding: "utf8",
+    });
+
+  /** The launcher itself, which is what a human runs: `check` alone writes nothing by construction. */
+  const launch = (dir: string) =>
+    spawnSync(
+      Bun.which("bun") ?? "bun",
+      [join(import.meta.dir, "..", "src", "launch-plan.ts"), "--repo", dir, "--template", "ticket-resolver1", "--slug", "probe"],
+      { cwd: join(import.meta.dir, ".."), encoding: "utf8", env: { ...process.env, HERDR_ENV: "0" } },
+    );
+
+  test("the launcher refuses a repo inside a checkout's _run/, and creates nothing", async () => {
+    const repo = await mkdtemp(join(tmpdir(), "ah-root-"));
+    spawnSync("git", ["init", "-q"], { cwd: repo });
+    // The operator's own probe path: a directory inside `_run/` of a checkout (#137).
+    const probe = join(repo, "_run", "probe");
+    await mkdir(probe, { recursive: true });
+    try {
+      const toplevel = spawnSync("git", ["-C", probe, "rev-parse", "--show-toplevel"], { encoding: "utf8" }).stdout.trim();
+      const result = launch(probe);
+      expect(result.status).not.toBe(0);
+      expect(result.stderr).toContain(`launch: FAIL repository root — ${probe} is inside ${toplevel}; pass the repository root`);
+      // Nothing created: no run directory, no worktree beside it, no branch for the slug it was given.
+      expect(existsSync(join(probe, "_run"))).toBe(false);
+      expect(existsSync(join(repo, "_run", "probe-probe"))).toBe(false);
+      expect(spawnSync("git", ["-C", repo, "branch", "--list", "run/*"], { encoding: "utf8" }).stdout).toBe("");
+    } finally {
+      await rm(repo, { recursive: true, force: true });
+    }
+  });
+
+  test("check refuses the same path, and says which root to pass", async () => {
+    const repo = await mkdtemp(join(tmpdir(), "ah-root-"));
+    const sub = join(repo, "src");
+    await mkdir(sub);
+    try {
+      spawnSync("git", ["init", "-q"], { cwd: repo });
+      const result = check(sub);
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain(`launch: FAIL repository root — ${sub} is inside `);
+      // The repo-wide rows are not printed for a path the launch is about to refuse.
+      expect(result.stderr).not.toContain("_run/ gitignored");
+    } finally {
+      await rm(repo, { recursive: true, force: true });
+    }
+  });
+
+  test("the toplevel passes whatever spelling it is given in", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "ah-root-"));
+    try {
+      spawnSync("git", ["init", "-q"], { cwd: dir });
+      const toplevel = spawnSync("git", ["-C", dir, "rev-parse", "--show-toplevel"], { encoding: "utf8" }).stdout.trim();
+      // Absolute, trailing slash, and relative to the parent with a `.` segment: three spellings, one root.
+      const relative = `./${basename(toplevel)}`;
+      for (const [spelling, cwd] of [[toplevel, toplevel], [`${toplevel}/`, toplevel], [relative, dirname(toplevel)]] as const) {
+        const result = spawnSync(Bun.which("bun") ?? "bun", [join(import.meta.dir, "..", "src", "launch.ts"), "check", "--repo", spelling], {
+          cwd,
+          encoding: "utf8",
+        });
+        expect(result.stderr).toContain("launch: ok   repository root");
+        expect(result.stderr).not.toContain("launch: FAIL");
+        expect(result.status).toBe(0);
+      }
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("a path outside any repository still fails the git working tree row, in place", async () => {    const dir = await mkdtemp(join(tmpdir(), "ah-root-plain-"));
+    try {
+      const result = check(dir);
+      expect(result.status).toBe(1);
+      const rows = result.stderr.split("\n").filter((line) => line.startsWith("launch: "));
+      expect(rows[0]).toBe(`launch: FAIL git working tree — ${dir}`);
+      // One fatal row, not two: the root question is never asked of a path that has no root.
+      expect(result.stderr).not.toContain("repository root");
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("a comparison that cannot be made refuses rather than passes", async () => {
+    // A bare repository answers `--git-dir` and fails `--show-toplevel`: the state where a check that fell back
+    // to "the paths look different, so fine" would boot a room into a repository with no checkout at all.
+    const dir = await mkdtemp(join(tmpdir(), "ah-root-bare-"));
+    try {
+      spawnSync("git", ["init", "-q", "--bare", dir]);
+      const result = check(dir);
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain(`launch: FAIL repository root — ${dir} is not the top of a working tree`);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 });
 

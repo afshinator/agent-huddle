@@ -7,7 +7,7 @@
  * live here where a test can hold them (e12c556). The shell script keeps only what needs git and gh.
  */
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { checkMeasurements, type MeasurementDiagnostic } from "./prose-measurements";
 
@@ -560,6 +560,28 @@ export function warmUp(
   return { code: 0, row: `launch: warm ${plan.mode} in ${seconds.toFixed(1)}s — ${plan.reason}` };
 }
 
+/**
+ * `git`'s answer for this path, as git spelled it, or `null` when this path is not a worktree at all.
+ *
+ * The caller canonicalizes both sides before comparing, never the strings: `--repo` reaches here as typed, so a
+ * trailing slash, a relative spelling, a `.` segment or the macOS `/tmp` → `/private/tmp` symlink all name the
+ * same root (#137). A path that will not resolve must not default to a pass, so the resolution happens at the
+ * comparison and a `null` there is a fatal row.
+ */
+function toplevelOf(dir: string): string | null {
+  const top = trySh("git", ["-C", dir, "rev-parse", "--show-toplevel"]);
+  return top === null ? null : top.trim();
+}
+
+/** The one directory a path names, with symlinks and `.`/`..` segments resolved. */
+function canonicalPath(path: string): string | null {
+  try {
+    return realpathSync(path);
+  } catch {
+    return null;
+  }
+}
+
 function cmdCheck(argv: string[]): number {
   const args = argsOf(argv);
   const repo = args.get("repo")!;
@@ -568,7 +590,28 @@ function cmdCheck(argv: string[]): number {
   const rows: Row[] = [];
   const isRepo = trySh("git", ["-C", repo, "rev-parse", "--git-dir"]) !== null;
   rows.push({ ok: isRepo, fatal: true, label: "git working tree", detail: repo });
+  // A subdirectory passes `rev-parse --git-dir`, so the row above cannot see it; the launch then writes its run
+  // directory inside that subdirectory and boots a room there (#137). Every row below asks a question about the
+  // repository as a whole — its ignored `_run/`, its base branch, its checkout — so they nest under this one
+  // rather than following it with `ok` lines for a path the launch is about to refuse.
+  const toplevel = isRepo ? toplevelOf(repo) : null;
+  const root = toplevel === null ? null : canonicalPath(toplevel);
+  const atRoot = root !== null && root === canonicalPath(repo);
   if (isRepo) {
+    rows.push({
+      ok: atRoot,
+      fatal: true,
+      label: "repository root",
+      // `--show-toplevel` fails in a repository with no working tree (a bare one), so there is a root to name
+      // only when git reported one.
+      detail: atRoot
+        ? ""
+        : toplevel === null
+          ? `${repo} is not the top of a working tree; pass the checkout's root`
+          : `${repo} is inside ${toplevel}; pass the repository root`,
+    });
+  }
+  if (isRepo && atRoot) {
     const ignored = trySh("git", ["-C", repo, "check-ignore", "-q", "_run/"]) !== null;
     rows.push({ ok: ignored, fatal: false, label: "_run/ gitignored", detail: ignored ? "" : "add `_run/` before a room writes there" });
     const base = trySh("git", ["-C", repo, "rev-parse", "--short", "HEAD"]) ?? "?";
