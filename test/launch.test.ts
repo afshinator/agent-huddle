@@ -555,14 +555,27 @@ describe("which directory a launch may boot in", () => {
     }
   });
 
-  test("a path outside any repository still fails the git working tree row, in place", async () => {    const dir = await mkdtemp(join(tmpdir(), "ah-root-plain-"));
+  test("a path that is not a repository root is refused, whichever question answers first", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "ah-root-plain-"));
     try {
+      // `tmpdir()` is outside every repository on a bare machine and inside one wherever the harness keeps scratch
+      // there — this session's `TMPDIR` sits inside a checkout. Ask git which shape this machine is instead of
+      // assuming: the invariant is the same either way, a path that is not a root is refused by one fatal row.
+      const top = spawnSync("git", ["-C", dir, "rev-parse", "--show-toplevel"], { encoding: "utf8" });
+      const insideRepo = top.status === 0 && top.stdout.trim() !== "";
       const result = check(dir);
       expect(result.status).toBe(1);
       const rows = result.stderr.split("\n").filter((line) => line.startsWith("launch: "));
-      expect(rows[0]).toBe(`launch: FAIL git working tree — ${dir}`);
-      // One fatal row, not two: the root question is never asked of a path that has no root.
-      expect(result.stderr).not.toContain("repository root");
+      expect(rows.filter((line) => line.startsWith("launch: FAIL"))).toHaveLength(1);
+      if (insideRepo) {
+        // Inside a checkout: the git row passes and the root row is the one that refuses.
+        expect(rows[0]).toBe(`launch: ok   git working tree — ${dir}`);
+        expect(rows[1]).toContain("launch: FAIL repository root");
+      } else {
+        // Outside any repository: the git row refuses and the root question is never asked of it.
+        expect(rows[0]).toBe(`launch: FAIL git working tree — ${dir}`);
+        expect(result.stderr).not.toContain("repository root");
+      }
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
