@@ -19,11 +19,11 @@ const INVENTORY = new RegExp(
 );
 
 /**
- * A bare digital count of a measured unit — "750 tests, CI green", "4 files", "19 rows".
- *
- * No verb in front of it, which is why it needs its own pattern; and it is tested against the line with inline
- * commands removed, because a command that *derives* the number is the fix, not the defect. Digits only: a spelled
- * "two sources" is a fact about the design, not a measurement that moves when the tree does.
+ * A bare digital count of a measured unit, as a summary line writes it: the run's total followed by `tests`,
+ * `files`, `rows` or `lines` with no verb in front of it. No verb is why it needs its own pattern; it is tested
+ * against the line with inline commands removed, because a command that *derives* the number is the fix, not the
+ * defect. Digits only: a spelled number in ordinary prose is a fact about the design, not a measurement that moves
+ * when the tree does.
  */
 const BARE_COUNT = /\b\d+\s+(?:tests?|assertions?|rows?|files?|lines?)\b/i;
 
