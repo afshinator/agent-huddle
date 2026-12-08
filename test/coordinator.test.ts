@@ -1628,6 +1628,49 @@ describe("a failure the harness reported reaches the room (#82)", () => {
     });
   });
 
+  // pi accepts `1`, `true` and `yes`, case-insensitively, and reads everything else as online. The room's row
+  // has to agree with pi about what happened, or it reports a download pi actually attempted as one it skipped
+  // (#140) — a false cause in the one place the room speaks about the cause.
+  test.each([
+    ["1", true],
+    ["TRUE", true],
+    ["yes", true],
+    ["Yes", true],
+    ["0", false],
+    ["false", false],
+    ["no", false],
+    ["", false],
+  ])("PI_OFFLINE=%j is offline=%j to pi", async (value, skipped) => {
+    await harness({ task: "search the repo" }, async ({ coordinator, pi, out, dir }) => {
+      await mkdir(join(dir, "agents", "pi-config", "bin"), { recursive: true });
+      const savedPath = process.env.PATH;
+      const savedOffline = process.env.PI_OFFLINE;
+      process.env.PATH = join(dir, "nothing-here");
+      process.env.PI_OFFLINE = value;
+      try {
+        pi.script("lead", [{ hold: true }]);
+        coordinator.boot();
+        await waitUntil(() => pi.calls.some((c) => c.op === "prompt"), 2000);
+        pi.toolFailed("lead", "grep", "ripgrep (rg) is not available and could not be downloaded", { toolCallId: "c1" });
+        await waitUntil(() => out.some((line) => line.includes("tool grep failed")), 5_000);
+        const visible = out.find((line) => line.includes("tool grep failed"))!;
+        if (skipped) {
+          expect(visible).toContain("PI_OFFLINE is set, so pi skipped the download");
+        } else {
+          // The false claim this case exists for: `PI_OFFLINE=false` is online to pi, so the row must not say
+          // the download was skipped.
+          expect(visible).not.toContain("skipped the download");
+          expect(visible).toContain("did not report why");
+        }
+      } finally {
+        process.env.PATH = savedPath;
+        if (savedOffline === undefined) delete process.env.PI_OFFLINE;
+        else process.env.PI_OFFLINE = savedOffline;
+      }
+      await coordinator.shutdown();
+    });
+  });
+
   test("a refused tool end prints once per call, and a second call prints again", async () => {
     await harness({ task: "write the file" }, async ({ coordinator, pi, telemetry, out, store, dir }) => {
       pi.script("lead", [{ hold: true }]);

@@ -24,7 +24,7 @@ import { ChatStream, noticeSummary, roomLine } from "./chat-stream";
 import { colorOf, markMentions, markOf, plainName, speakerStyle, TURN_DONE_LINE } from "./colors";
 import { stampNow } from "./stamp";
 import { TurnTrace } from "./turn-trace";
-import { describeToolAbsence } from "./tool-availability";
+import { describeToolAbsence, offlineModeEnabled } from "./tool-availability";
 
 /** The banner shows the ask as a pointer, not a transcript: its first non-blank line. */
 function firstLine(text: string): string {
@@ -796,7 +796,9 @@ export class Coordinator {
       agentDir,
       path: process.env.PATH,
       operatorBinDir: join(homedir(), ".pi", "agent", "bin"),
-      offline: (process.env.PI_OFFLINE ?? "") !== "" && process.env.PI_OFFLINE !== "0",
+      // pi's own predicate, not an approximation of it: `false`/`no`/`0` mean online, and a room that read them
+      // as offline would tell the operator pi skipped a download it actually attempted (#140).
+      offline: offlineModeEnabled(process.env.PI_OFFLINE),
     });
   }
 

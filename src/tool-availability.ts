@@ -11,7 +11,7 @@
  * operator's copies by symlink at boot, and `describeToolAbsence` names the cause the room can measure
  * when nothing was linked and nothing ran.
  */
-import { chmodSync, mkdirSync, readdirSync, rmSync, statSync, symlinkSync } from "node:fs";
+import { mkdirSync, readdirSync, rmSync, statSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 
 /**
@@ -24,6 +24,9 @@ import { join } from "node:path";
  * through to the room's generic row rather than break it.
  */
 const EXHAUSTED = /is not available and could not be downloaded/i;
+
+/** The managed tools a room links and diagnoses: pi's `grep` and `find` implementations (#140). */
+export const MANAGED_TOOLS: readonly string[] = ["rg", "fd"];
 
 /** Whether a tool result is pi saying it could not resolve a managed tool at all. */
 export function isManagedToolExhausted(result: string): boolean {
@@ -55,7 +58,10 @@ export function linkOperatorTools({ agentDir, operatorBinDir }: LinkInput): stri
     return [];
   }
   const linked: string[] = [];
-  for (const name of entries.sort()) {
+  // The two managed tools this ticket names, not every executable the operator happens to keep there: the
+  // room's job is to make its own agents' search tools reachable, not to expose the rest of the operator's
+  // bin to every seat in the room.
+  for (const name of entries.sort().filter((entry) => MANAGED_TOOLS.includes(entry))) {
     const source = join(operatorBinDir, name);
     let executable = false;
     try {
@@ -68,9 +74,9 @@ export function linkOperatorTools({ agentDir, operatorBinDir }: LinkInput): stri
     const target = join(binDir, name);
     rmSync(target, { force: true });
     symlinkSync(source, target);
-    // The link's own mode is what the shell tests for `-x`; a symlink takes its mode from the target on
-    // most systems, but setting it makes the intent explicit and keeps a `noexec` source obvious.
-    chmodSync(target, 0o755);
+    // No chmod: `chmod` follows the link, so it would rewrite the *operator's* file mode — a 0700 copy
+    // turned 0755 on their machine. The source is already known executable from the check above, and a
+    // symlink has no mode of its own for the shell's `-x` to read.
     linked.push(name);
   }
   return linked;
@@ -143,6 +149,21 @@ export function describeToolAbsence({ result, tool, agentDir, path, operatorBinD
     return `${subject}: nothing at ${linked} and no ${binary} on the agent's PATH, and PI_OFFLINE is set, so pi skipped the download. Put ${binary} in ${operatorBinDir} (the room links it), or unset PI_OFFLINE and let pi fetch it.`;
   }
   return `${subject}: nothing at ${linked} and no ${binary} on the agent's PATH. pi fetched and did not report why — run \`pi\` interactively and search once to see its own status, or put ${binary} in ${operatorBinDir} (the room links it at boot).`;
+}
+
+/**
+ * pi's own reading of `PI_OFFLINE` (`isOfflineModeEnabled` in its `tools-manager`).
+ *
+ * Mirrored exactly, not approximated: pi accepts `1`, `true` and `yes`, case-insensitively, and treats
+ * everything else — including `false`, `no` and `0` — as online. The room's row must agree with pi about what
+ * happened, or it tells an operator "pi skipped the download" about a fetch pi actually attempted, which is the
+ * invented cause this whole row exists to avoid. The one difference kept is shape, not meaning: an unset
+ * variable is `undefined` here rather than `""`, and both mean offline is off.
+ */
+export function offlineModeEnabled(value: string | undefined): boolean {
+  if (value === undefined) return false;
+  if (value === "") return false;
+  return value === "1" || value.toLowerCase() === "true" || value.toLowerCase() === "yes";
 }
 
 /** Whether a tool exists for an agent: the room's own `bin` first, then the PATH pi would search. */

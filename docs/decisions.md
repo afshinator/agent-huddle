@@ -1718,6 +1718,12 @@ looked in), nothing linked and pi online (saying pi fetched and did not report w
 mode, which is the one place pi does pass the status callback), or the result unchanged when the tool resolves or the
 failure is not this one at all.
 
+Two details decide whether that row is true. "Offline" is `offlineModeEnabled`, pi's own predicate mirrored exactly —
+`1`, `true` and `yes`, case-insensitively, and everything else including `false`, `no` and `0` is online, because a room
+that read them the other way would report a download pi actually attempted as one it skipped. And only `rg` and `fd` are
+linked, from `MANAGED_TOOLS`, not every executable in the operator's bin: the room's job is its agents' search tools,
+not exposing the rest of that directory to every seat.
+
 `PI_OFFLINE` joins the agent environment allowlist (#141).
 The row names the tool the agent called and the binary it needs separately, because the two differ — pi's event
 says `grep` while the binary is `rg` — and a lookup keyed on the event's name would find `/usr/bin/grep` on a
@@ -1732,7 +1738,8 @@ measurement this repo's checker exists to refuse. Downloading the tools into the
 the same reason. A boot-time probe of tool availability: an online room whose tool would be fetched successfully on
 first use would be told at boot that the tool is missing, reporting a failure that never happens.
 
-**Cost.** The room matches pi's wording — a string contract with a vendored dist, like the `exited before settling`
+**Cost.** Nothing is `chmod`ed after linking — `chmod` follows a symlink and would rewrite the *operator's* file mode,
+so a mode the room did not create is a mode it must not change. The room matches pi's wording — a string contract with a vendored dist, like the `exited before settling`
 matching it already does — so a change upstream must fall through to the generic row, and a case asserts exactly that
 rather than the match's success alone. The third answer admits it does not know, so an operator on an unsupported
 platform reads "pi did not report why" and has to run `pi` interactively to learn more; the alternative was a table

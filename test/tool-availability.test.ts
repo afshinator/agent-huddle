@@ -34,7 +34,7 @@ async function operatorBin(names: readonly string[]): Promise<string> {
 
 describe("linking the operator's managed tools into the room", () => {
   test("each executable in the operator's bin becomes a link the room resolves, with no copy and no fetch", async () => {
-    const bin = await operatorBin(["rg", "fd"]);
+    const bin = await operatorBin(["rg", "fd", "other-tool"]);
     const roomDir = await mkdtemp(join(tmpdir(), "ah-room-bin-"));
     try {
       const agentDir = join(roomDir, "agents", "pi-config");
@@ -42,6 +42,7 @@ describe("linking the operator's managed tools into the room", () => {
       expect(linked.sort()).toEqual(["fd", "rg"]);
       // A link, not a copy: the operator's file stays the one file, so an upgrade reaches the room.
       expect(await readlink(join(agentDir, "bin", "rg"))).toBe(join(bin, "rg"));
+      await expect(readlink(join(agentDir, "bin", "other-tool"))).rejects.toThrow();
       // And resolvable the way pi resolves it: the room's own bin first.
       expect(toolResolves("rg", agentDir, "/nonexistent")).toBe(join(agentDir, "bin", "rg"));
       expect(toolResolves("fd", agentDir, "/nonexistent")).toBe(join(agentDir, "bin", "fd"));
@@ -62,6 +63,38 @@ describe("linking the operator's managed tools into the room", () => {
       // The failure this closes: a non-executable link in the room's bin looks resolvable to a lookup and
       // fails only when the tool runs.
       expect(linked).toEqual(["rg"]);
+    } finally {
+      await rm(roomDir, { recursive: true, force: true });
+      await rm(bin, { recursive: true, force: true });
+    }
+  });
+
+  test("a link does not rewrite the operator's own file mode", async () => {
+    // `chmod` follows a symlink, so a chmod after `symlinkSync` changes the operator's copy on their machine —
+    // a 0700 file turned 0755. The room must not modify what it links; the case pins the mode, not the call.
+    const bin = await operatorBin(["rg"]);
+    const roomDir = await mkdtemp(join(tmpdir(), "ah-room-bin-"));
+    try {
+      await chmod(join(bin, "rg"), 0o700);
+      const agentDir = join(roomDir, "agents", "pi-config");
+      expect(linkOperatorTools({ agentDir, operatorBinDir: bin })).toEqual(["rg"]);
+      expect((await stat(join(bin, "rg"))).mode & 0o777).toBe(0o700);
+      // And the link is still executable through, which is what pi and the agent's shell need.
+      expect((await stat(join(agentDir, "bin", "rg"))).mode & 0o111).not.toBe(0);
+    } finally {
+      await rm(roomDir, { recursive: true, force: true });
+      await rm(bin, { recursive: true, force: true });
+    }
+  });
+
+  test("only the managed tools are linked, not everything executable in the operator's bin", async () => {
+    // #140 names `rg` and `fd`. Exposing the rest of the operator's bin to every seat in the room is a
+    // least-privilege hole nobody asked for, so only the named tools are linked.
+    const bin = await operatorBin(["rg", "fd", "deploy-script", "aws"]);
+    const roomDir = await mkdtemp(join(tmpdir(), "ah-room-bin-"));
+    try {
+      const linked = linkOperatorTools({ agentDir: join(roomDir, "agents", "pi-config"), operatorBinDir: bin });
+      expect(linked.sort()).toEqual(["fd", "rg"]);
     } finally {
       await rm(roomDir, { recursive: true, force: true });
       await rm(bin, { recursive: true, force: true });
