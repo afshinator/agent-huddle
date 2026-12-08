@@ -60,7 +60,8 @@ room with no lead, after the wave in flight settles, recorded as a message so th
 ended it. The ceiling is checked before the hop cap, so when both are due the ceiling reports and no
 concluding turn is bought. `rooms/templates/roundtable/` is the room that uses all four.
 
-**The human types in a pane of their own.** With panes, the room pane carries the transcript and nothing else:
+**The human types in a pane of their own.** With panes, the room pane carries the transcript and nothing else, and
+what it shows while an agent works is its own last row naming who is composing — not the strip's note (#133, D63):
 a strip on the tab's last rows, full width, takes the typed line and hands it to the room's stdin through `herdr`,
 so the room keeps one reader and the queue-versus-join decision stays where it was. The room pane's terminal echo is
 turned off — the human's line is the room's own `[supervisor]` record, not two copies of one keystroke — and put
@@ -177,7 +178,8 @@ started.
 | `AH_DEBUG=1` traces boot, the signal, each stop and each child's exit with code and signal | `test/debug.test.ts`, `test/pi-protocol.test.ts`, `test/coordinator.test.ts`, #55 |
 | A startup task that names agents dispatches only the lead, and pushes the text to the named agents as context | `test/turn-loop.test.ts`, #57 |
 | The room prints its banner (name, handles, run dir, ask, transcript) and the measured layout before dispatching, and appends every line to `room.log` | `test/coordinator.test.ts`, `test/room-log.test.ts`, #59 |
-| An agent's reply reaches the room once, whole, when its turn settles — its own line, terminated, so three answers to one question print as three lines — no partial text, and two turns settling at once print one block each rather than interleaved; what the room shows while the work runs is the strip naming the agents still writing, cleared when they settle | `test/chat-stream.test.ts`, `test/coordinator.test.ts`, #131, D59 |
+| An agent's reply reaches the room once, whole, when its turn settles — its own line, terminated, so three answers to one question print as three lines — no partial text, and two turns settling at once print one block each rather than interleaved | `test/chat-stream.test.ts`, `test/coordinator.test.ts`, #131, D59 |
+| What the room shows while the work runs is the chat pane's last row: `@dev1 is typing…`, or one row naming each agent that is composing, erased before every write and repainted after — the settle and its reply are one write, so a sole turn ends erase-message — truncated to one row with a single ellipsis when the pane is narrower, the width read from the live terminal on each paint so a resize mid-turn lands on the next write, and never in `messages.jsonl` or `room.log`, never on a non-TTY output | `test/typing-line.test.ts`, `test/coordinator.test.ts`, #133, D63 |
 | An agent's pane stream belongs to one boot: truncated on open, `log.jsonl` still append-only, and the pane clears herdr's restored scrollback first | `test/agent-stream.test.ts`, `test/pane-command.test.ts`, `test/coordinator.test.ts`, #61 |
 | A pane opens with `[started] pid=<pid>` and nothing else, and marks `handle — working` once per turn, so an unused pane cannot read as activity | `test/coordinator.test.ts`, #62 |
 | The agent pane carries tool calls and lifecycle lines, never the agent's prose | `test/coordinator.test.ts`, `test/agent-stream.test.ts`, #65 |

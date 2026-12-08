@@ -6,9 +6,9 @@
  * statement under its speaker and marks the ones still composing somewhere else, so this prints the settled
  * message and nothing else: one block per turn, under the handle, in the order the turns settled (#131).
  *
- * The liveness #63 was for has not gone away — the input strip carries a line naming the agents still working,
- * written by the coordinator and cleared when their turns end. What went away is a second, partial copy of the
- * same sentence in the room.
+ * The liveness #63 was for has not gone away — the chat pane's own last row carries it, one phrase per agent
+ * whose turn is dispatched and not yet settled (#133, D63). What went away is a second, partial copy of the same
+ * sentence in the room.
  */
 import { paintStamp, paintTag } from "./colors";
 

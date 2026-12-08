@@ -14,6 +14,12 @@ import { AgentStream } from "../src/agent-stream";
 import { gitRepo, waitForMessage, waitForText, waitUntil } from "./helpers";
 import type { AgentSpec, LoadedConfig } from "../src/config";
 import type { ChainState } from "../src/state";
+import { ERASE } from "../src/typing-line";
+
+/** The rows a pane was painted with: everything after an erase, in paint order. */
+function typingRows(pane: string): string[] {
+  return pane.split(ERASE).slice(1).filter((row) => row !== "");
+}
 
 const lead: AgentSpec = { id: "lead", handle: "@lead", role: "lead" };
 const dev1: AgentSpec = { id: "dev1", handle: "@dev1", role: "dev" };
@@ -70,6 +76,10 @@ async function harness(
     roomLogPath?: string;
     turnTimeoutMs?: number;
     color?: boolean;
+    /** #133: paint the typing row, on a sink the test can read. `tty` alone is off in this harness. */
+    typingRow?: { paneOut: { write(s: string): void }; tty: boolean; columns?: () => number };
+    /** #133: the transcript sink itself, for a test that mirrors `roomLog` — it prints *and* archives. */
+    stdout?: { write(s: string): void };
     debug?: (message: string) => void;
     leadless?: boolean;
     /** #138: hand the room a manager with no `stripAlive`, so the pane-only watch is what it has. */
@@ -112,7 +122,7 @@ async function harness(
       pi,
       telemetry,
       panes,
-      stdout: { write: (s) => out.push(s) },
+      ...(opts.stdout ? { stdout: opts.stdout } : { stdout: { write: (s) => out.push(s) } }),
       stderr: { write: (s) => err.push(s) },
       ...(opts.now ? { now: opts.now } : {}),
       ...(opts.cwd ? { cwd: opts.cwd } : { cwd: dir }),
@@ -133,6 +143,13 @@ async function harness(
       ...(opts.inboxRead ? { inboxRead: opts.inboxRead } : {}),
       ...(opts.roomLogPath ? { roomLogPath: opts.roomLogPath } : {}),
       color: opts.color ?? false,
+      ...(opts.typingRow
+        ? {
+            paneOut: opts.typingRow.paneOut,
+            tty: opts.typingRow.tty,
+            ...(opts.typingRow.columns !== undefined ? { typingColumns: opts.typingRow.columns } : {}),
+          }
+        : {}),
       ...(opts.debug ? { debug: opts.debug } : {}),
     });
     // Narrowed non-null locally: the `let` above exists only for the finally block, and a
@@ -2044,30 +2061,143 @@ describe("the unattended ceiling in a room (#101)", () => {
 });
 
 describe("the input strip (#108)", () => {
-  test("the strip names the agents still writing, and stops when their turns end (#131)", async () => {
+  test("the chat pane names the agents still writing, and stops when their turns end (#133)", async () => {
     const saved = process.env.HERDR_PANE_ID;
     process.env.HERDR_PANE_ID = "w1:p1";
+    const pane: string[] = [];
+    const file: string[] = [];
+    // The terminal, as `room.log` sees it: the transcript sink prints to it and archives the same line, and the
+    // row is painted on it alone. Two sinks, one screen — exactly the wiring `src/index.ts` does.
+    const terminal = { write: (s: string) => pane.push(s) };
+    const sink = {
+      write(s: string) {
+        terminal.write(s);
+        file.push(s);
+      },
+    };
     try {
-      await harness({ leadless: true, debate: true }, async ({ coordinator, pi, dir }) => {
-        pi.script("dev1", [{ lastText: "one", hold: true }]);
-        pi.script("dev2", [{ lastText: "two", hold: true }]);
-        await coordinator.boot();
-        void coordinator.submit("@dev1 @dev2 go");
+      await harness(
+        {
+          leadless: true,
+          debate: true,
+          stdout: sink,
+          typingRow: { paneOut: terminal, tty: true },
+        },
+        async ({ coordinator, pi, dir }) => {
+          pi.script("dev1", [{ lastText: "one", hold: true }]);
+          pi.script("dev2", [{ lastText: "two", hold: true }]);
+          await coordinator.boot();
+          void coordinator.submit("@dev1 @dev2 go");
 
-        // A loaded machine runs this suite in parallel with forty others; the wait is for a state, not a duration.
-        const both = await waitForText(join(dir, "input-status"), "@dev2 …", 10_000);
-        expect(both).toContain("@dev1 …");
-        expect(both).toContain("@dev2 …");
+          // A loaded machine runs this suite in parallel with forty others; the wait is for a state, not a
+          // duration. Both composing is one row, with a verb each and no shared verb.
+          await waitUntil(() => pane.join("").includes("@dev1 is typing… · @dev2 is typing…"), 10_000);
+          const row = typingRows(pane.join("")).at(-1)!;
+          expect(row).toBe("@dev1 is typing… · @dev2 is typing…");
 
-        pi.release("dev1", "one done");
-        pi.release("dev2", "two done");
-        // Both settled: the note is replaced by nothing, rather than left claiming work is happening.
-        await waitUntil(() => (readFileSync(join(dir, "input-status"), "utf8") ?? "x") === "", 10_000);
-        await coordinator.shutdown();
-      });
+          // Settle one: its reply lands, and the row goes back naming only the other.
+          pi.release("dev1", "one done");
+          await waitForText(join(dir, "messages.jsonl"), "one done", 10_000);
+          await waitUntil(() => typingRows(pane.join("")).at(-1) === "@dev2 is typing…", 10_000);
+          // The exact bytes around that reply: the row is out of its way before it, and back after it. Each
+          // segment here is what followed one erase, so a reply that shared its row with the typing line, or
+          // a settle that cleared the row before the append, splits differently.
+          const segments = pane.join("").split(ERASE);
+          const said = segments.findIndex((segment) => segment.includes("one done"));
+          expect(said).toBeGreaterThan(0);
+          expect(segments[said]!.endsWith("\n")).toBe(true);
+          expect(segments[said]!.startsWith("@dev1 is typing…")).toBe(false);
+          expect(segments[said + 1]).toBe("@dev2 is typing…");
+
+          pi.release("dev2", "two done");
+          await waitForText(join(dir, "messages.jsonl"), "two done", 10_000);
+          // The last turn settles with nobody left to paint: the row is erased, not left naming a finished
+          // agent, and the erase comes after the message rather than before it.
+          await waitUntil(() => typingRows(pane.join("").slice(pane.join("").lastIndexOf(ERASE))).length === 0, 10_000);
+          await coordinator.shutdown();
+
+          // Nobody said the row, so nobody's record holds it: not the archive, not the machine record. And the
+          // archive holds no control byte the terminal was given — the erase lives on the paint sink alone.
+          expect(await readFile(join(dir, "messages.jsonl"), "utf8")).not.toContain("is typing");
+          const transcript = file.join("");
+          expect(transcript).toContain("one done");
+          expect(transcript).not.toContain("is typing");
+          expect(transcript).not.toContain("\u001b");
+          expect(transcript).not.toContain("\r");
+        },
+      );
     } finally {
       if (saved === undefined) delete process.env.HERDR_PANE_ID;
       else process.env.HERDR_PANE_ID = saved;
+    }
+  }, 20_000);
+
+  test("output that is not a terminal gets no typing row and no escape codes (#133)", async () => {
+    // The pane is not a TTY: the same held turn produces the messages and no control bytes anywhere.
+    await harness({ leadless: true, debate: true }, async ({ coordinator, pi, out }) => {
+      pi.script("dev1", [{ lastText: "answer", hold: true }]);
+      await coordinator.boot();
+      void coordinator.submit("@dev1 go");
+      // The turn is in flight before anything can be released.
+      await waitUntil(() => pi.calls.some((call) => call.op === "prompt"), 10_000);
+      pi.release("dev1", "the answer");
+      await waitUntil(() => out.join("").includes("the answer"), 10_000);
+      const printed = out.join("");
+      expect(printed).toContain("the answer");
+      expect(printed).not.toContain("is typing");
+      expect(printed).not.toContain("\u001b");
+      expect(printed).not.toContain("\r");
+    });
+  }, 20_000);
+
+  test("the typing row is fitted to the terminal's width now, not the width the tab was laid out at (#133)", async () => {
+    // The pane manager's report is the shape it *planned*, assigned at boot and returned unchanged afterwards
+    // (`HerdrPaneManagerReal.layoutReport`). A row fitted to it stays at the boot width for the whole run, so a
+    // tab that shrank repaints a row that wraps onto a second line — the failure the narrow-pane rule forbids.
+    const pane: string[] = [];
+    const savedColumns = Object.getOwnPropertyDescriptor(process.stdout, "columns");
+    Object.defineProperty(process.stdout, "columns", { value: 200, configurable: true, writable: true });
+    try {
+      await harness(
+        {
+          leadless: true,
+          debate: true,
+          noticeWidth: "derived",
+          typingRow: { paneOut: { write: (s) => pane.push(s) }, tty: true },
+        },
+        async ({ coordinator, pi, panes }) => {
+          panes.setLayoutReport({
+            tab: { width: 200, height: 50 },
+            orientation: "above",
+            chat: { x: 0, y: 0, width: 200, height: 25 },
+            panes: [],
+          });
+          pi.script("dev1", [{ lastText: "one", hold: true }]);
+          pi.script("dev2", [{ lastText: "two", hold: true }]);
+          await coordinator.boot();
+          void coordinator.submit("@dev1 @dev2 go");
+          await waitUntil(() => pane.join("").includes("@dev1 is typing… · @dev2 is typing…"), 10_000);
+
+          // The tab narrows mid-turn. Nothing tells the pane manager: only the terminal knows.
+          Object.defineProperty(process.stdout, "columns", { value: 30, configurable: true, writable: true });
+          const mark = pane.join("").length;
+          // Anything the room says repaints the row, and both are still composing. A second line queued behind
+          // the run is that write, and it costs no turn.
+          void coordinator.submit("@dev1 @dev2 again");
+          await waitUntil(() => typingRows(pane.join().slice(mark)).length > 0, 10_000);
+          const repainted = typingRows(pane.join()).at(-1)!;
+          // Both names, one ellipsis, one row: the width the terminal reports now, not the 200 the tab was
+          // laid out at — which would have fitted two phrases and produced no truncation at all.
+          expect(repainted).toBe("@dev1 is typing · @dev2 is t…");
+          expect(repainted.length).toBeLessThanOrEqual(30);
+          pi.release("dev1", "one done");
+          pi.release("dev2", "two done");
+          await coordinator.shutdown();
+        },
+      );
+    } finally {
+      if (savedColumns === undefined) delete (process.stdout as { columns?: number }).columns;
+      else Object.defineProperty(process.stdout, "columns", savedColumns);
     }
   }, 20_000);
 
