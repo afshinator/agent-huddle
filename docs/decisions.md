@@ -1663,6 +1663,11 @@ before the stored auth, so a catalogue whose `apiKey` is an uppercase identifier
 is a literal needs nothing. A `models.json` that is missing, unreadable or malformed yields no names — the room narrows
 and still boots.
 
+The name test is `^[A-Z_][A-Z0-9_]*$`, a deliberate superset of the derivation the ticket gives (`^[A-Z_]+$`): it admits a
+digit inside or at the end of a name. Widening in that direction can only copy a name `pi` might look up and never drop
+one it does, so the difference costs an unused variable at worst — stated here because the two patterns read side by
+side look like a slip.
+
 The baseline is `PATH`, `SHELL`, `HOME`, `USER`, `LOGNAME`, `LANG`, `LC_ALL`, `LC_CTYPE`, `TZ`, `TMPDIR`, `TMP`, `TEMP`
 and `TERM`. Each is a case in `test/agent-env.test.ts`, so the list is checked name by name rather than trusted.
 
