@@ -174,8 +174,9 @@ describe("RealPiAgentClient child environment", () => {
       const env = await Bun.file(dump).text();
       // the live adapter tests open real panes; a room's agent must never reach them
       expect(env).toContain("PI_TEST_INTEGRATION=0");
-      // panes are the room's own business, so the herdr gate passes through untouched
-      expect(env).toContain("HERDR_ENV=1");
+      // #141: the room's own switch does not pass through. `HERDR_ENV` is read by this repo and never by
+      // `pi`, so a child holding `1` could be taken as licence to open panes from inside an agent.
+      expect(env).not.toContain("HERDR_ENV=");
       // #104: a scoped config of its own, and that config carries no extensions — operator extensions are
       // settings-configured, so `--no-extensions` alone left one of them refusing a room agent's tool call.
       const scoped = /PI_CODING_AGENT_DIR=(.*)/.exec(env)?.[1]?.trim();

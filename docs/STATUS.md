@@ -74,7 +74,10 @@ transcript; a strip that cannot be opened at all fails the boot, because there i
 **A room's agents run under the room's config, not the operator's.** Each agent spawns with
 `PI_CODING_AGENT_DIR` pointing at a config directory this repo writes: an empty `settings.json` with the
 operator's credentials and model catalogue symlinked in, and no extensions, packages or skills. A run's tool
-access is therefore the room's decision rather than whatever the host has installed (#104, D52).
+access is therefore the room's decision rather than whatever the host has installed (#104, D52). The child's
+**environment** is chosen the same way (#141, D61): an allowlist starts empty and adds named variables, so a
+secret in the human's shell does not reach every seat, and the provider key names come from the room's own
+`models.json` so a provider that needs one keeps working.
 
 **Mentions decide who acts, nothing else.** `@agent` dispatches those agents, `@all` dispatches
 everyone, `no mention activates nobody` — the message is still delivered to every agent as context, so
@@ -187,6 +190,8 @@ started.
 | Per-turn timing readout: first token, tool time, longest gap and what preceded it | `test/timings.test.ts`, `test/coordinator.test.ts`, `test/pi-protocol.test.ts`, D22 |
 | Per-agent tokens and cost printed once, when the session ends — not after a chain, and not mid-conversation — `unknown` where the provider is silent, and one line saying a stop mid-turn may have missed its last usage | `test/coordinator.test.ts`, D22, #106 |
 | A room's agents spawn under a config directory of the room's own: `PI_CODING_AGENT_DIR` is in the child's environment, and the `settings.json` it names carries no `extensions` and no `packages`, so an operator's extension cannot gate a room's tools | `test/pi-protocol.test.ts`, D52, #104 |
+| A spawned agent's environment is built from an allowlist: a marker variable in the room's own environment is absent in the child through the spawn seam, the baseline names are copied one by one and none is invented when the parent lacks it, the room's own `PI_*` values cannot be overridden by a parent, and a provider key named by the room's `models.json` reaches the child while a literal-key catalogue asks for nothing | `test/agent-env.test.ts`, D61, #141 |
+| A room's agents find `rg` and `fd` without a download: the room symlinks the operator's executables into `<room>/agents/pi-config/bin`, links only files the shell can execute, links nothing and still boots when the operator has no such directory, and when pi reports a managed tool unavailable the room names what it measured — offline, or absent from both directories — while passing every other tool failure through untouched | `test/tool-availability.test.ts`, D62, #140 |
 | The input strip is the tab's last rows, full width, it is where focus lands, and the relay sends each line to the room pane with one `herdr pane run` | `test/layout.test.ts`, `test/pane-command.test.ts`, `test/herdr-pane-layout.test.ts`, D53, #108, #112 |
 | The strip paints to the rows the terminal reports, not the rows the plan reserved: it repaints when the pane is resized, a shorter pane drops the transient note rather than the line being typed, and the boot check reads that pane's own height from `pane get` — a split's rectangle is `STRIP_BORDER_ROWS` taller than its terminal, so the carve now reserves those rows too and a healthy launch has nothing to report | `test/input-strip.test.ts`, `test/herdr-pane-layout.test.ts`, #125, #128, D58 |
 | A tab below the readable floors still boots: the plan falls back to the small floors and the room says once that its panes are small | `test/layout.test.ts`, `test/herdr-pane-layout.test.ts`, f8d273e |

@@ -1,5 +1,5 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
-import { appendFile, mkdir } from "node:fs/promises";
+import { appendFile, mkdir, readFile } from "node:fs/promises";
 import { existsSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -15,6 +15,8 @@ import type {
 } from "../seams/pi-agent-client";
 import { AgentListeners, requireAgentEntry } from "../seams/pi-agent-client";
 import { awaitSettle, childExitedMessage, settledResult, steersInFlight } from "../seams/turn";
+import { agentEnv, providerEnvNames } from "../agent-env";
+import { linkOperatorTools } from "../tool-availability";
 import { errorMessage } from "../errors";
 import { shellWord } from "../shell";
 import type { Debug } from "../debug";
@@ -129,6 +131,11 @@ export class RealPiAgentClient implements PiAgentClient {
       stderr?: { write(s: string): void };
       /** Lifecycle trace; `AH_DEBUG=1` in the CLI wires it (#55). Silent by default. */
       debug?: Debug;
+      /**
+       * The operator's pi config directory, linked into the room's and read for provider key names.
+       * Defaults to `~/.pi/agent`; a test passes a fixture so nothing here depends on the machine.
+       */
+      operatorAgentDir?: string;
     },
   ) {
     this.stderrSink = opts.stderr ?? process.stderr;
@@ -153,13 +160,37 @@ export class RealPiAgentClient implements PiAgentClient {
     mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, "settings.json"), "{}\n", "utf8");
     for (const file of ["auth.json", "models.json", "models-store.json"]) {
-      const source = join(homedir(), ".pi", "agent", file);
+      const source = join(this.operatorAgentDir(), file);
       if (!existsSync(source)) continue;
       const target = join(dir, file);
       rmSync(target, { force: true });
       symlinkSync(source, target);
     }
+    // #140: pi resolves `rg` and `fd` from `<agent dir>/bin` first, and puts that directory on the shell it
+    // hands a `bash` call. Linking the operator's copies there is what makes the first search in a fresh
+    // room a lookup rather than a network race; nothing is downloaded, and a copy the operator lacks is
+    // simply absent, which is the state the room explains at first use (`describeToolAbsence`).
+    linkOperatorTools({ agentDir: dir, operatorBinDir: join(this.operatorAgentDir(), "bin") });
     return dir;
+  }
+
+  private operatorAgentDir(): string {
+    return this.opts.operatorAgentDir ?? join(homedir(), ".pi", "agent");
+  }
+
+  /**
+   * The provider key names the room's own catalogue refers to by environment variable (#141).
+   *
+   * Read once per spawn from the linked `models.json`. A config that is missing, unreadable or malformed
+   * yields no names: the room narrows and still boots, and a provider that needed the variable reports it
+   * in pi's own words at the turn rather than as a room that refused to start.
+   */
+  private async providerEnvNames(): Promise<string[]> {
+    try {
+      return providerEnvNames(JSON.parse(await readFile(join(this.roomAgentDir(), "models.json"), "utf8")));
+    } catch {
+      return [];
+    }
   }
 
   async spawn(agent: AgentSpec, spawnOpts: SpawnOptions): Promise<AgentProcessInfo> {
@@ -178,13 +209,14 @@ export class RealPiAgentClient implements PiAgentClient {
     if (spawnOpts.systemPrompt) args.push("--system-prompt", spawnOpts.systemPrompt);
     if (spawnOpts.appendSystemPrompt) args.push("--append-system-prompt", spawnOpts.appendSystemPrompt);
 
+    const agentDir = this.roomAgentDir();
     const child = spawn(this.piBin, args, {
       cwd: spawnOpts.cwd,
       stdio: ["pipe", "pipe", "pipe"],
-      // A room's agent is spawned with a config of its own (#104): the live adapter tests open real herdr
-      // panes, and the operator's extensions gate tool calls — one of them read the human's question and
-      // refused the clerk's `bash` mid-run, so a run's behaviour depended on whose machine booted it.
-      env: { ...process.env, PI_TEST_INTEGRATION: "0", PI_CODING_AGENT_DIR: this.roomAgentDir() },
+      // A config of the room's own (#104), and an environment of the room's choosing (#141). The child used
+      // to inherit the operator's whole environment, so every key in the human's shell reached every seat,
+      // and nothing logged a name the agent was never given. What a child gets is `agentEnv`'s decision.
+      env: agentEnv({ parent: process.env, agentDir, providerEnvNames: await this.providerEnvNames() }),
     });
 
     const info: AgentProcessInfo = { sessionDir, pid: child.pid ?? 0 };

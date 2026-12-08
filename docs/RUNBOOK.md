@@ -16,11 +16,18 @@ room's agents write real files, so every run happens in a linked worktree, and n
 
 ## 2. Check ticket wording and start a ticket run
 
-Before publishing a ticket draft, check its Markdown:
+Before publishing a ticket draft, check the bytes that get filed — no scratch file in between:
 
 ```sh
-bun src/prose-measurements.ts <draft.md>
+bun src/prose-measurements.ts --stdin < <draft.md>
+bun src/prose-measurements.ts --issue <n> [--repo <path>]
 ```
+
+The first reads the body from standard input, so `gh issue create --body-file - <<<"$body"` and an editor buffer can
+be checked before they are filed. The second reads an issue's body through `gh issue view <n> --json body` in
+`--repo` (default: the current directory) and checks it, which is how an already-filed body is rechecked in place,
+after an edit rather than before. A path argument checks that file and is unchanged. Combining a path with
+`--stdin` or `--issue`, or `--stdin` with `--issue`, is a usage error naming both rather than one silently winning.
 
 Exit `1` reports known copied-inventory values, source line locators, or a line position stated in words (a guard said to sit at a given line or a range of lines); replace them with a scoped command or symbol/search, or mark the position as the assertion with `line-is`, `expect`, `asserts` or `exactly`. Numeric requirements, IDs, dates, commands and regression expectations are allowed. To preserve captured results as historical evidence, use a fenced `evidence` block with `revision`, `observed` (`YYYY-MM-DD`), `command`, and `output:` fields. Historical values in inline prose are not exempt; keep full outputs in an `evidence` fence. This records an observation; it does not prove the result or query is true now. The check covers documented patterns only.
 

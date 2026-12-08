@@ -496,6 +496,16 @@ pi --mode rpc \
   remove them — measured on a real spawn, where a question-ended prompt still hit a guard extension and
   refused an agent's `bash` — and a room whose tool access depends on whose machine booted it cannot produce
   reproducible evidence.
+- `<room_dir>/agents/pi-config/bin/` holds symlinks to the operator's managed tools (`rg`, `fd`), so pi's
+  lookup finds them without a download and the shell an agent's `bash` call runs gets the same directory
+  on its PATH (#140, D62). Nothing is fetched at boot; a tool the operator does not have is absent, and
+  the room names the cause it can measure when pi reports the tool unavailable.
+- The child's environment is built from an allowlist, not inherited (#141, D61): `agentEnv` in
+  `src/agent-env.ts` starts empty and adds a named baseline, the room's own `PI_TEST_INTEGRATION` and
+  `PI_CODING_AGENT_DIR`, and the provider key names the room's `models.json` refers to by environment
+  variable. A variable in the room's environment reaches an agent only because it is named, so an operator's
+  secrets are not handed to every seat, and the provider names come from the room's own catalogue rather
+  than a list in the code.
 
 ### 7.2 RPC protocol usage
 
