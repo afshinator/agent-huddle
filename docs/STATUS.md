@@ -74,7 +74,10 @@ transcript; a strip that cannot be opened at all fails the boot, because there i
 **A room's agents run under the room's config, not the operator's.** Each agent spawns with
 `PI_CODING_AGENT_DIR` pointing at a config directory this repo writes: an empty `settings.json` with the
 operator's credentials and model catalogue symlinked in, and no extensions, packages or skills. A run's tool
-access is therefore the room's decision rather than whatever the host has installed (#104, D52).
+access is therefore the room's decision rather than whatever the host has installed (#104, D52). The child's
+**environment** is chosen the same way (#141, D61): an allowlist starts empty and adds named variables, so a
+secret in the human's shell does not reach every seat, and the provider key names come from the room's own
+`models.json` so a provider that needs one keeps working.
 
 **Mentions decide who acts, nothing else.** `@agent` dispatches those agents, `@all` dispatches
 everyone, `no mention activates nobody` — the message is still delivered to every agent as context, so

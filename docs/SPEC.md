@@ -496,6 +496,12 @@ pi --mode rpc \
   remove them — measured on a real spawn, where a question-ended prompt still hit a guard extension and
   refused an agent's `bash` — and a room whose tool access depends on whose machine booted it cannot produce
   reproducible evidence.
+- The child's environment is built from an allowlist, not inherited (#141, D61): `agentEnv` in
+  `src/agent-env.ts` starts empty and adds a named baseline, the room's own `PI_TEST_INTEGRATION` and
+  `PI_CODING_AGENT_DIR`, and the provider key names the room's `models.json` refers to by environment
+  variable. A variable in the room's environment reaches an agent only because it is named, so an operator's
+  secrets are not handed to every seat, and the provider names come from the room's own catalogue rather
+  than a list in the code.
 
 ### 7.2 RPC protocol usage
 

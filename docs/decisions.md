@@ -1644,3 +1644,44 @@ only — the lead-holding wording was the same claim.
 **Cost.** A human who types into a room whose agents are all busy loses the one receipt the notice was: nothing
 answers, and the only sign the line landed is its own stored record. That is what the context push exists for, and
 it is why the tests assert the pushes rather than only the absence of the row.
+
+## D61 — An agent's environment is built from an allowlist, and the provider names come from the room's catalogue
+
+**Context.** The spawn handed each `pi` child `{ ...process.env }`. A room is started from a shell that holds provider
+keys, deploy tokens and CI credentials, so every seat — and every command an agent chose to run through its `bash` tool
+— saw all of them. Nothing warned, nothing logged, and the transcript looked identical whether an agent held one
+credential or thirty. D52 had already scoped the room's config directory for the same reason: the environment was the
+hole left open beside it. The same inheritance also decided what an agent's shell could run, since the room's own `PATH`
+was passed through unchecked.
+
+**Decision.** `agentEnv` in `src/agent-env.ts` starts from `{}` and adds only named values: a documented baseline, the
+room's two own values (`PI_TEST_INTEGRATION=0`, `PI_CODING_AGENT_DIR=<room>/agents/pi-config`), and the provider key
+names the room's linked `models.json` refers to by environment variable. A name the parent does not export is absent in
+the child rather than an empty string. The room's own two are set last, so a parent carrying either cannot override
+them. The provider names are derived per spawn, not hardcoded: pi reads a provider's key from a per-provider variable
+before the stored auth, so a catalogue whose `apiKey` is an uppercase identifier needs that name, and one whose `apiKey`
+is a literal needs nothing. A `models.json` that is missing, unreadable or malformed yields no names — the room narrows
+and still boots.
+
+The baseline is `PATH`, `SHELL`, `HOME`, `USER`, `LOGNAME`, `LANG`, `LC_ALL`, `LC_CTYPE`, `TZ`, `TMPDIR`, `TMP`, `TEMP`
+and `TERM`. Each is a case in `test/agent-env.test.ts`, so the list is checked name by name rather than trusted.
+
+The room's own variables are not in it. `HERDR_ENV` selects whether this repo opens panes; it is read by `src/index.ts`
+and `src/launch-plan.ts` and never by `pi`, and the old spawn passed it through. A child holding `1` is a child that
+could take its own room's pane switch as licence to open panes that outlive the process.
+
+**Rejected.** Filtering the parent instead of allowlisting — a deleted deny-list is silent by construction, and the next
+secret exports itself. Enumeration without `USER`, `LOGNAME` and `SHELL` — an agent's `bash` runs `git commit`, which
+needs a committer, and tools that shell out read `$SHELL`; dropping them trades a leak for a confusing failure. A
+prefix rule for `PI_*` — the inheritance bug wearing a narrower hat. Passing `HERDR_ENV` through, as the old spawn did,
+on the reasoning that it is the room's own variable — it is the room's to read, not the agent's, and the case that named
+it was asserting inheritance rather than need. Hardcoding the provider variable names — the ticket's
+own derivation shows a catalogue can name any of them. Refusing the spawn when `models.json` cannot be read — a
+permissions problem in the operator's home would become a room that will not start, where D52's precedent is that a
+config-dependent failure lands later and in the provider's own words.
+
+**Cost.** An agent no longer inherits anything the human's shell exports, so a workflow that relied on a token in the
+environment now needs it in the room's template or in the agent's own config — known by its absence rather than by a
+setting. The baseline is a list a person maintains: a tool that reads a variable nobody listed fails in the child, so
+each addition needs a case, and the cost of forgetting is one more confusing failure whose cause is written down here. A
+provider whose key arrives through a variable the catalogue does not declare breaks until that declaration is fixed.
