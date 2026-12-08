@@ -18,6 +18,15 @@ const INVENTORY = new RegExp(
   "i",
 );
 
+/**
+ * A bare digital count of a measured unit — "750 tests, CI green", "4 files", "19 rows".
+ *
+ * No verb in front of it, which is why it needs its own pattern; and it is tested against the line with inline
+ * commands removed, because a command that *derives* the number is the fix, not the defect. Digits only: a spelled
+ * "two sources" is a fact about the design, not a measurement that moves when the tree does.
+ */
+const BARE_COUNT = /\b\d+\s+(?:tests?|assertions?|rows?|files?|lines?)\b/i;
+
 const LOCATOR = /\b(?:src|test|docs|rooms)\/[\w./-]+\.(?:ts|tsx|js|jsx|sh|md|json|yaml|yml):\d+(?:-\d+)?\b/i;
 const POSITION = /\blines? +\d+(?:\s*(?:-|\u2013|to)\s*\d+)?\b/i;
 // A position the line states as the assertion, not a locator. `exactly` and `assertions` are
@@ -35,6 +44,7 @@ function proseWithoutCommand(line: string): string {
 
 function inventoryLine(lines: string[], index: number): boolean {
   if (INVENTORY.test(lines[index]!)) return true;
+  if (BARE_COUNT.test(proseWithoutCommand(lines[index]!))) return true;
   if (index + 1 < lines.length && /\b(?:repo(?:sitory)?|codebase|tree|project|search|scan|query|run|test suite|ticket|criterion|criteria|claim|claims|test)\b/i.test(lines[index]!)) {
     return INVENTORY.test(`${lines[index]} ${lines[index + 1]}`);
   }

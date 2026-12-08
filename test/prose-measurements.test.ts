@@ -16,8 +16,18 @@ describe("copied measurements in Markdown", () => {
     "The search returned 123 hits.",
     "24 claims passed yesterday.",
     "The repo contains\\n123 files.",
+    // A bare digital count of a measured unit is a frozen measurement even with no verb in front of it: the total
+    // is right until the next commit. Commits may state one, docs and tickets may not.
+    "The suite is green: 750 tests, CI too.",
+    "Four files changed and 19 rows moved.",
   ])("flags mutable inventory prose: %s", (text) => {
     flagged(text.replaceAll("\\n", "\n"));
+  });
+
+  test("a spelled number in ordinary prose stays clean", () => {
+    // "two sources" is a fact about the design, not a measurement that moves when the tree does.
+    clean("Two sources, because either can be missing.");
+    clean("The room keeps one reader and one writer.");
   });
 
   test("flags source-line locations in prose and inline code", () => {

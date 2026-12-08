@@ -137,7 +137,7 @@ carries from then on:
   and keep it out of the transcript: `npm ci >/dev/null 2>&1` (or the project's equivalent) — the exit
   code is the answer, and the install log is not.
 - **Locate with `rg`, read the function you are changing.** Open the file around the change with
-  `offset`/`limit`; do not read 800 lines to edit twenty.
+  `offset`/`limit`; do not read a whole file to edit a clause.
 - **Green runs summarize, failures do not.** On a passing suite quote the counts and the last few lines
   (`| tail -40`); on a failure show the failing test and its assertion in full, and re-run only that file.
 - **Print a report whole when it fits.** A fifty-line report is one tool result. The green-suite cut above
