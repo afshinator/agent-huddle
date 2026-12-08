@@ -172,6 +172,55 @@ export class HerdrPaneManagerReal implements HerdrPaneManager {
     }
   }
 
+  /**
+   * Whether the process this pane was opened for still runs in it (#138).
+   *
+   * `pane layout --pane` (what `hasPane` asks) only says the pane is in the tab, and a strip that died inside a
+   * live pane leaves the pane holding a shell: the room then watches a pane, not a strip, and its fallback never
+   * fires. `pane process-info` is the one herdr surface that answers with argv — `pane get` has no process field
+   * and `pane list` carries no foreground argv.
+   *
+   * Three answers, not two. `true` when some foreground process's argv *element* is the marker (an exact argv
+   * element, never a substring: `argv[0]` is the interpreter, and the strip's own path is what the room generated).
+   * `false` when herdr answered and nothing matched, and also for `pane_not_found` — the pane went between the two
+   * calls, which is the pane-gone shape arriving one tick late. `null` for anything else: a timeout, another
+   * non-zero, an unparseable body, an empty process list. Those mean "could not ask", and reading them as death
+   * would restore echo over a live strip, which is the failure this whole watch exists to prevent.
+   */
+  async stripAlive(paneId: PaneId, marker: string): Promise<boolean | null> {
+    // herdr carries its error in the JSON body, and it writes that body to stderr when it exits non-zero — so
+    // `exec` throwing and `exec` succeeding are two routes to the same response, and both are read here.
+    let body: string;
+    let failed = false;
+    try {
+      body = await this.exec(["pane", "process-info", "--pane", paneId]);
+    } catch (e) {
+      body = (e as { message?: string }).message ?? "";
+      failed = true;
+    }
+    type Response = {
+      error?: { code?: unknown };
+      result?: { process_info?: { foreground_processes?: Array<{ argv?: unknown }> } };
+    };
+    let parsed: Response;
+    try {
+      // `exec` wraps a non-zero exit as `herdr …: <stderr>`, so the body is the tail after the last `: `.
+      const json = body.slice(body.indexOf("{"));
+      parsed = JSON.parse(json) as Response;
+    } catch {
+      return null;
+    }
+    // Asked first, because it is the one error that is evidence: the pane was reaped between the two calls, which
+    // is the pane-gone shape arriving a tick late. Every other error is "could not ask".
+    if (parsed.error?.code === "pane_not_found") return false;
+    if (failed || parsed.error !== undefined) return null;
+    const running = parsed.result?.process_info?.foreground_processes;
+    if (!Array.isArray(running)) return null;
+    if (running.some((proc) => Array.isArray(proc.argv) && proc.argv.includes(marker))) return true;
+    // An empty list is not evidence of a dead strip: it is a pane the query could not read.
+    return running.length === 0 ? null : false;
+  }
+
   /** The pane this slot occupies, laying the agent region out on first use. */
   private async paneFor(slot: number, slots: number): Promise<PaneId> {
     if (this.assignment === null) await this.layoutAgentPanes(slots);

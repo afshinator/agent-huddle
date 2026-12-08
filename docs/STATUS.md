@@ -196,6 +196,7 @@ started.
 | Echo is turned off in the room pane and restored by a guard that is idempotent, so a close and a signal cannot toggle the terminal twice | `test/terminal.test.ts`, #108 |
 | The strip's only note is the coordinator's own knowledge that a line had to wait behind one in flight, never an inference from how long the transcript takes to change, and never a confirmation of a line that was delivered | `test/coordinator.test.ts`, #108, #109 |
 | A strip that dies mid-run restores echo, prints one line and hands typing back to the transcript while the room and its agents keep running | `test/coordinator.test.ts`, #109 |
+| A strip that dies *inside a live pane* is detected and takes the same fallback: the watch asks herdr which foreground processes the pane has and matches the strip's own path as an exact argv element, so a shell holding a live pane is not mistaken for a working strip, the line appears once rather than on every tick, a herdr that cannot answer fires nothing and does not latch the watch off, and a manager with no process query keeps the pane-only watch | `test/coordinator.test.ts`, `test/herdr-pane-layout.test.ts`, #138, D53 |
 | A strip that cannot be opened fails the boot instead of leaving a silent input surface | `test/coordinator.test.ts`, #108 |
 | `… said go. DONE` ends the chain; `almost DONE` does not, and an empty reply owes no ack | `test/turn-loop.test.ts`, D21 |
 | A turn's messages print on their own lines even when the provider streams them glued | `test/chat-stream.test.ts`, `test/pi-protocol.test.ts`, D20 |
@@ -278,10 +279,11 @@ started.
 
 ## Known limits
 
-- **The input strip is watched by asking herdr whether its pane still exists**, not by watching a process: a
-  pane whose shell died but whose id herdr still lists reads as alive, and that shape is untested (#109). The
-  relay has the same blind spot from the other side — after an abnormal room death it keeps typing into the
-  room pane's shell (#108).
+- **The input strip is watched by asking herdr what is running in its pane** (#138), which closes the older
+  blind spot where a dead strip under a live pane read as alive. What remains open: a strip that is *running but
+  wedged* still reads as alive, because the signal is presence, not liveness — restarting or probing it is out of
+  scope for #138. The relay has its own blind spot from the other side — after an abnormal room death it keeps
+  typing into the room pane's shell (#108).
 - **The cost block is a stop-time snapshot.** It is read from the agents' RPC while they can still answer,
   because that is the only source and it dies with them, so a long in-flight turn may be undercounted; the room
   says so in one line rather than presenting the number as final (#106).

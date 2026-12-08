@@ -33,6 +33,29 @@ if (args[0] === "pane" && args[1] === "layout") {
   } } });
   process.exit(0);
 }
+if (args[0] === "pane" && args[1] === "process-info") {
+  // #138: the foreground processes a pane reports, spliced in as a JSON literal. The string ERROR answers the way
+  // herdr does when it cannot serve the query at all: non-zero, with the error in the body.
+  const shaped = __STRIP_ARGV__;
+  const NL = String.fromCharCode(10);
+  if (shaped === "ERROR") {
+    process.stderr.write(JSON.stringify({ error: { code: "herdr_unavailable", message: "timed out" } }) + NL);
+    process.exit(1);
+  }
+  if (shaped === "NOT_FOUND") {
+    // Measured: herdr writes this to stderr and exits 1, which the manager's exec wraps into its message.
+    process.stderr.write(JSON.stringify({ error: { code: "pane_not_found", message: "pane not found" } }) + NL);
+    process.exit(1);
+  }
+  if (shaped === "NOT_FOUND_STDOUT") {
+    // The same error response on stdout with a zero exit — a shape the CLI's own transport permits, and the one a
+    // status-only reader would take for a body it could not understand.
+    out({ error: { code: "pane_not_found", message: "pane not found" }, id: "cli:pane:process_info" });
+    process.exit(0);
+  }
+  out({ id: "cli:pane:process_info", result: { process_info: { foreground_processes: shaped } } });
+  process.exit(0);
+}
 if (args[0] === "pane" && args[1] === "get") {
   // The height a pane's terminal actually has, which herdr reports apart from the layout's rectangles.
   const scroll = { viewport_rows: Number("__VIEWPORT_ROWS__") };
@@ -53,6 +76,8 @@ async function withStub(
   onNotice?: (text: string) => void,
   size: { width: number; height: number; inputStrip?: boolean } = { width: 176, height: 49 },
   heights: { split?: number; viewport?: number } = {},
+  /** #138: the `foreground_processes` a stub answers `pane process-info` with. */
+  stripArgv: unknown = [{ argv: ["bash", "/tmp/input.sh"] }],
 ): Promise<void> {
   const dir = await mkdtemp(join(tmpdir(), "ah-pane-"));
   const stub = join(dir, "herdr");
@@ -66,7 +91,8 @@ async function withStub(
       // What `pane layout` claims each split pane is, and what `pane list` says its terminal has. They disagree
       // by default, as they did in a live room (128).
       .replaceAll("__SPLIT_HEIGHT__", String(heights.split ?? 12))
-      .replaceAll("__VIEWPORT_ROWS__", String(heights.viewport ?? (heights.split ?? 12))),
+      .replaceAll("__VIEWPORT_ROWS__", String(heights.viewport ?? (heights.split ?? 12)))
+      .replaceAll("__STRIP_ARGV__", JSON.stringify(stripArgv)),
     "utf8",
   );
   await chmod(stub, 0o755);
@@ -252,5 +278,99 @@ describe("HerdrPaneManagerReal layout", () => {
       const agent = (await log()).find((c) => c[0] === "pane" && c[1] === "split");
       expect(agent).toContain("--no-focus");
     }, "49");
+  }, 20_000);
+});
+
+// #138: the room must be able to tell a strip that is running from a pane that merely exists, and must never read
+// "could not ask" as "dead" — that would restore echo over a live strip, the failure the watch exists to prevent.
+describe("HerdrPaneManagerReal strip liveness (#138)", () => {
+  const STRIP = "/repo/src/input-strip.ts";
+
+  test("a foreground process whose argv element is the strip path is a live strip", async () => {
+    await withStub(
+      async ({ manager, log }) => {
+        expect(await manager.stripAlive("w1:p1", STRIP)).toBe(true);
+        const call = (await log()).find((c) => c[0] === "pane" && c[1] === "process-info");
+        expect(call).toEqual(["pane", "process-info", "--pane", "w1:p1"]);
+      },
+      "49",
+      undefined,
+      { width: 176, height: 49 },
+      {},
+      [{ argv: ["bash", "/repo/_run/x/input.sh"] }, { argv: ["/usr/bin/bun", STRIP, "--room", "w1:p1"] }],
+    );
+  }, 20_000);
+
+  test("a live pane holding only a shell is a dead strip, not an unreadable one", async () => {
+    await withStub(
+      async ({ manager }) => {
+        // The shape the ticket describes: the pane is in the tab, a shell has the typing, no strip runs.
+        expect(await manager.stripAlive("w1:p1", STRIP)).toBe(false);
+      },
+      "49",
+      undefined,
+      { width: 176, height: 49 },
+      {},
+      [{ argv: ["-zsh"] }],
+    );
+  }, 20_000);
+
+  test("the marker is matched as an argv element, never as a substring", async () => {
+    await withStub(
+      async ({ manager }) => {
+        // argv[1] is a different file whose *name* mentions the strip: a substring test would call this alive.
+        expect(await manager.stripAlive("w1:p1", STRIP)).toBe(false);
+      },
+      "49",
+      undefined,
+      { width: 176, height: 49 },
+      {},
+      [{ argv: ["bun", "/repo/src/input-strip.ts.bak"] }],
+    );
+  }, 20_000);
+
+  test("an answer with no process list, or an error, is cannot-tell rather than dead", async () => {
+    for (const answer of [[], "ERROR"] as const) {
+      await withStub(
+        async ({ manager }) => {
+          expect(await manager.stripAlive("w1:p1", STRIP)).toBeNull();
+        },
+        "49",
+        undefined,
+        { width: 176, height: 49 },
+        {},
+        answer,
+      );
+    }
+  }, 20_000);
+
+  test("a pane_not_found response on stdout is the same answer as one on stderr", async () => {
+    await withStub(
+      async ({ manager }) => {
+        // The body, not the exit status, is what says which error this is: reading only the status (or only the
+        // process list) files this as "could not ask" and delays the fallback by a tick.
+        expect(await manager.stripAlive("gone:p1", STRIP)).toBe(false);
+      },
+      "49",
+      undefined,
+      { width: 176, height: 49 },
+      {},
+      "NOT_FOUND_STDOUT",
+    );
+  }, 20_000);
+
+  test("pane_not_found is an answer — the pane went between the two calls — not cannot-tell", async () => {
+    await withStub(
+      async ({ manager }) => {
+        // The shape a reaped pane gives: herdr writes the error to stderr and exits 1. It is evidence the pane is
+        // gone, which is the #109 fallback arriving one tick late, so it must not be filed as "could not ask".
+        expect(await manager.stripAlive("gone:p1", STRIP)).toBe(false);
+      },
+      "49",
+      undefined,
+      { width: 176, height: 49 },
+      {},
+      "NOT_FOUND",
+    );
   }, 20_000);
 });

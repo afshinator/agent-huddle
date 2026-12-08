@@ -176,6 +176,13 @@ export class Coordinator {
   private readonly probeTimeoutMs: number;
   /** Where the coordinator records what happened to a typed line, for the input pane to tail. */
   private inputStatusPath: string | null = null;
+  /**
+   * The strip program the pane was opened for, as the room generated it (#138).
+   *
+   * The watch asks whether *this* is running in the pane, and the marker is the same path `input.sh` execs, so the
+   * question and the launch cannot drift.
+   */
+  private inputStripPath: string | null = null;
   /** Agents whose turn has been dispatched and not yet settled: the strip names them as still writing (#131). */
   private readonly working = new Set<string>();
   /** The strip's note is written in order: dispatches in one wave arrive together (#131). */
@@ -1099,6 +1106,8 @@ export class Coordinator {
     if (roomPane === undefined || roomPane === "") return;
     const statusPath = join(this.config.config.room_dir, "input-status");
     const scriptPath = join(this.config.config.room_dir, "input.sh");
+    // One value for the file that is exec'd and the string the watch looks for (#138).
+    const stripPath = join(import.meta.dir, "input-strip.ts");
     try {
       await writeFile(statusPath, "", "utf8");
       // The strip runs this repo's reader, so the script that a pane runs is two lines: clear, then exec it
@@ -1109,7 +1118,7 @@ export class Coordinator {
           roomPane,
           status: statusPath,
           bun: process.execPath,
-          strip: join(import.meta.dir, "input-strip.ts"),
+          strip: stripPath,
         }),
         "utf8",
       );
@@ -1122,6 +1131,7 @@ export class Coordinator {
         command: ["bash", scriptPath],
       });
       this.inputStatusPath = statusPath;
+      this.inputStripPath = stripPath;
       // The pane the room's stdin lives in, kept for the boot probe (#124).
       this.roomPaneId = roomPane;
       this.watchInputPane();
@@ -1148,10 +1158,25 @@ export class Coordinator {
   private watchInputPane(): void {
     if (this.inputPaneId === null || !this.panes?.hasPane) return;
     const paneId = this.inputPaneId;
+    const stripPath = this.inputStripPath;
     this.inputWatch = setInterval(() => {
       void this.panes?.hasPane?.(paneId).then(
-        (alive) => {
-          if (!alive) this.inputPaneGone();
+        async (pane) => {
+          // The pane is the first question, unchanged (#109): gone takes this path and this line, exactly as before.
+          if (!pane) {
+            this.inputPaneGone();
+            return;
+          }
+          // Then the strip inside it (#138). A pane is not a strip: a dead strip under a live pane left the room
+          // silent while a shell took the typing. One fallback, so both shapes end at `inputPaneGone`.
+          if (stripPath === null) return;
+          try {
+            // `false` is the only evidence of death. `true` and `null` both mean nothing has changed: `null` is
+            // herdr unable to answer, and a watch that read that as death would restore echo over a live strip.
+            if ((await this.panes?.stripAlive?.(paneId, stripPath)) === false) this.inputPaneGone();
+          } catch {
+            // Same rule the pane check has always had: a manager that cannot answer is not evidence.
+          }
         },
         () => {
           // A manager that cannot answer is not evidence the pane died; asking again is free.
@@ -1166,6 +1191,7 @@ export class Coordinator {
     this.stopInputWatch();
     this.inputPaneId = null;
     this.inputStatusPath = null;
+    this.inputStripPath = null;
     this.restoreEcho?.();
     this.printLine("input: the strip is gone - echo restored, type in this pane");
     this.telemetry.log("warn", "input pane vanished");

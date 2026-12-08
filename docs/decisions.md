@@ -1402,6 +1402,39 @@ was off there — so the human's keystrokes landed in the one pane that prints n
 split that takes focus, and `test/herdr-pane-layout.test.ts` asserts both halves: the strip omits `--no-focus` and
 an agent pane still passes it.
 
+**Amendment (#138).** The #109 watch asked whether the strip's *pane* still existed, and room `018-tickets` ended
+as the shape that cannot see: the strip process was gone, its pane was still in the tab, and `room.log` had no
+line — the pane's shell took the typing and the room sat idle. The watch now asks a second question, and the
+signal is `herdr pane process-info --pane <id>`: the pane's `foreground_processes[].argv`, matched against the
+strip path the room itself generated into `input.sh`, as an exact argv element rather than a substring (`argv[0]`
+is the interpreter; a `.bak` beside the strip must not pass). Measured, not assumed: a live pane reports
+`["-zsh"]` or whatever it runs, a pane the room's strip holds reports
+`["…/bun.exe", "…/src/input-strip.ts", "--room", …, "--status", …]`, and a reaped id answers `pane_not_found` on
+stderr with exit 1. So a pane that is merely present cannot fake liveness, which is the property the old check
+lacked.
+
+The seam answers three ways, and the third is the point: `true` the marker is a foreground process; `false` when
+herdr answered with at least one foreground process and none matched, **or** with `error.code === "pane_not_found"`
+— definitive, because `stripAlive` is only asked once `hasPane` said yes, so that answer means the pane was reaped
+between the two calls, the #109 shape one tick late; `null` for any other error, a non-JSON body, or an empty
+process list. The body is parsed before the status is believed and `pane_not_found` is checked first, because herdr
+writes the same error response to stdout with a zero exit as to stderr with a non-zero one — reading the exit status
+alone filed a reaped pane as "could not ask". Only `false` feeds the one fallback. A timeout, another non-zero, an unparseable body or an empty
+process list is "no news": echoing death there would restore echo and silence a *live* strip, which is the bug
+wearing the fix's face. The method is optional on the seam, so a manager that cannot answer keeps exactly today's
+pane-only watch.
+
+**Rejected:** a heartbeat file the strip stamps, read by the coordinator (it turns "dead" into a staleness
+threshold, and choosing a constant is the same temptation as stretching the watch interval to hide flapping); a
+`read -e`-style shell check inside the pane (which is the shell belonging to the pane, not the process the room
+started); folding the question into `hasPane` as a tri-state (that method answers the pane-gone case for every
+caller, and changing its meaning would rewrite the #109 path for all of them); and treating any error from herdr
+as death (a single wedged CLI call would then take the human's input away while the strip was working).
+
+**Cost.** One more `herdr` call per watch tick, on a 2s interval, next to the layout question that was already
+there. The signal is presence, not liveness: a strip that is running but wedged reads as alive, and detecting that
+— by restart, timeout or output probe — is a different ticket.
+
 
 ## D54 — A provider that cut the stream is asked once more, and a dead turn is ended by an opt-in bound
 

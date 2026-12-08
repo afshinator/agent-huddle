@@ -35,6 +35,16 @@ export interface HerdrPaneManager {
   openInputPane?(spec: PaneSpec): Promise<PaneId>;
   /** Whether a pane this manager opened still exists (#109). Absent: the room cannot tell. */
   hasPane?(paneId: PaneId): Promise<boolean>;
+  /**
+   * Whether the process this pane was opened for is still running in it (#138).
+   *
+   * `hasPane` answers whether the pane is in the tab, and a strip that died inside a live pane is invisible to
+   * it: the pane keeps its place, shows a shell, and every keystroke goes there. Three answers, and they are not
+   * two — `true` the marker is a foreground process of the pane, `false` herdr answered and it is not, `null`
+   * herdr could not be asked. "Could not be asked" must never read as death: one wedged CLI call would turn echo
+   * back on over a live strip, which is the bug wearing the fix's face. Absent: the room cannot tell at all.
+   */
+  stripAlive?(paneId: PaneId, marker: string): Promise<boolean | null>;
   layoutReport?(): PaneLayoutReport | null;             // measured shape, once panes exist
   tailLog(paneId: PaneId, logFile: string): Promise<void>;
   readOutput(paneId: PaneId): Promise<string>;          // herdr pane read; tests assert
@@ -42,7 +52,7 @@ export interface HerdrPaneManager {
 }
 
 export interface PaneCall {
-  op: "open" | "input" | "tail" | "close";
+  op: "open" | "input" | "tail" | "close" | "strip";
   paneId: PaneId;
   payload?: unknown;
 }
@@ -53,7 +63,7 @@ interface FakePane {
   closed: boolean;
 }
 
-export type FakePaneOp = "open" | "input" | "tail" | "close";
+export type FakePaneOp = "open" | "input" | "tail" | "close" | "strip";
 
 export class FakeHerdrPaneManager implements HerdrPaneManager {
   readonly calls: PaneCall[] = [];
@@ -114,6 +124,31 @@ export class FakeHerdrPaneManager implements HerdrPaneManager {
   async hasPane(paneId: PaneId): Promise<boolean> {
     const pane = this.panes.get(paneId);
     return pane !== undefined && !pane.closed;
+  }
+
+  /** The answer `stripAlive` gives per pane, when a case sets one. Unset: alive, as a fresh pane is. */
+  private readonly stripAnswers = new Map<PaneId, boolean | null>();
+  private readonly stripFailures: unknown[] = [];
+
+  /** Model the strip *inside* a pane that stays in the tab — the silent shape #138 is about. */
+  setStripAlive(paneId: PaneId, alive: boolean | null): void {
+    this.stripAnswers.set(paneId, alive);
+  }
+
+  /** Make the next `stripAlive` reject, so a case can prove a wedged CLI does not fire the fallback. */
+  failNextStripAlive(error: unknown): void {
+    this.stripFailures.push(error);
+  }
+
+  async stripAlive(paneId: PaneId, marker: string): Promise<boolean | null> {
+    const failure = this.stripFailures.shift();
+    if (failure !== undefined) throw failure;
+    this.calls.push({ op: "strip", paneId, payload: marker });
+    // A pane that is gone answers no — herdr's `pane_not_found`, which is an answer, not an inability to ask.
+    if (!(await this.hasPane(paneId))) return false;
+    // `has` rather than a `??` default: `null` is a modelled answer ("cannot tell"), not an absent one, and a `??`
+    // would quietly turn every modelled null into a live strip — the very confusion this seam exists to avoid.
+    return this.stripAnswers.has(paneId) ? this.stripAnswers.get(paneId)! : true;
   }
 
   async close(paneId: PaneId): Promise<void> {
