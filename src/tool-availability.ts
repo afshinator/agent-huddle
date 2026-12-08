@@ -116,7 +116,10 @@ function onPath(binary: string, path: string | undefined): string | null {
     if (dir === "") continue;
     const candidate = join(dir, binary);
     try {
-      if (statSync(candidate).isFile()) return candidate;
+      // Executable mode, not merely a regular file: pi resolves a tool by looking for something it can run,
+      // so a `0o644` file named `rg` on the PATH is not a resolved tool and must not silence the row.
+      const stats = statSync(candidate);
+      if (stats.isFile() && (stats.mode & 0o111) !== 0) return candidate;
     } catch {
       continue;
     }

@@ -201,6 +201,25 @@ describe("the clause the room adds when a managed tool is missing", () => {
     })).toContain("did not report why");
   });
 
+  test("a non-executable PATH file is not mistaken for a resolved managed tool", async () => {
+    const pathDir = await mkdtemp(join(tmpdir(), "ah-nonexec-path-"));
+    try {
+      await writeFile(join(pathDir, "rg"), "not executable\n", "utf8");
+      await chmod(join(pathDir, "rg"), 0o644);
+      const clause = describeToolAbsence({
+        result: RG_EXHAUSTED,
+        tool: "ripgrep (rg)",
+        agentDir,
+        path: pathDir,
+        operatorBinDir,
+        offline: false,
+      });
+      expect(clause).toContain("did not report why");
+    } finally {
+      await rm(pathDir, { recursive: true, force: true });
+    }
+  });
+
   test("the binary is read from pi's message, not from the event's tool name", () => {
     // The event says `grep` and `find`; the binaries are `rg` and `fd`. Looking up the tool name would find
     // `/usr/bin/grep` on a machine where the search tool is genuinely missing and call it resolved — the
