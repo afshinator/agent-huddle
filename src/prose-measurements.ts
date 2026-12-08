@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import process from "node:process";
 
@@ -115,28 +116,151 @@ export function checkMeasurements(markdown: string): MeasurementDiagnostic[] {
   return diagnostics;
 }
 
+/** One body to check, wherever it comes from. */
+export type BodySource =
+  | { kind: "file"; path: string }
+  | { kind: "stdin" }
+  | { kind: "issue"; issue: number; repo: string | null };
+
+/** What the argument list selected: bodies to check, a request for help, or a refusal to parse. */
+export type Selection =
+  | { kind: "sources"; sources: BodySource[] }
+  | { kind: "help" }
+  | { kind: "usage"; message: string };
+
+export const USAGE = [
+  "usage: bun src/prose-measurements.ts <markdown-file> [markdown-file ...]",
+  "       bun src/prose-measurements.ts --stdin",
+  "       bun src/prose-measurements.ts --issue <n> [--repo <path>]",
+].join("\n");
+
+const usage = (message: string): Selection => ({ kind: "usage", message });
+
+/**
+ * The flags, parsed once.
+ *
+ * `--stdin` and `--issue` select one body, so they refuse a path argument rather than let one source
+ * win silently: a body checked was the point, and a checker that quietly checks the wrong one is the
+ * defect this tool exists to catch.
+ */
+export function parseArgs(args: readonly string[]): Selection {
+  if (args.includes("--help")) return { kind: "help" };
+  const paths: string[] = [];
+  let stdin = false;
+  let issueRaw: string | null = null;
+  let repo: string | null = null;
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i]!;
+    if (arg === "--stdin") {
+      stdin = true;
+      continue;
+    }
+    const next = args[i + 1];
+    const value = next === undefined || next.startsWith("--") ? null : next;
+    if (arg === "--issue" || arg === "--repo") {
+      if (value === null) return usage(`${arg} needs a value`);
+      if (arg === "--issue") issueRaw = value;
+      else repo = value;
+      i += 1;
+      continue;
+    }
+    if (arg.startsWith("--")) return usage(`unknown option ${arg}`);
+    paths.push(arg);
+  }
+  if (stdin && issueRaw !== null) return usage("--stdin and --issue are exclusive; pass one source");
+  if (stdin && paths.length > 0) return usage(`--stdin and a path are exclusive; got --stdin and ${paths.join(" ")}`);
+  if (issueRaw !== null && paths.length > 0) return usage(`--issue and a path are exclusive; got --issue ${issueRaw} and ${paths.join(" ")}`);
+  if (repo !== null && issueRaw === null) return usage("--repo needs --issue <n>");
+  if (stdin) return { kind: "sources", sources: [{ kind: "stdin" }] };
+  if (issueRaw !== null) {
+    const issue = Number(issueRaw);
+    if (!Number.isInteger(issue) || issue <= 0) return usage(`--issue needs a positive issue number, got ${issueRaw}`);
+    return { kind: "sources", sources: [{ kind: "issue", issue, repo }] };
+  }
+  if (paths.length === 0) return usage("no source: pass a markdown file, --stdin or --issue <n>");
+  return { kind: "sources", sources: paths.map((path) => ({ kind: "file", path })) };
+}
+
+const reason = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+
+/**
+ * The body of one issue, through `gh`.
+ *
+ * `--json body` without `--jq`: the extraction stays here so a malformed answer is a refusal rather
+ * than a body-shaped string that checks clean. Every failure is named, and only a failure: a body
+ * that is legitimately empty is a read that succeeded, and `checkMeasurements("")` is clean, so an
+ * issue with nothing in it reports clean rather than borrowing the refusal for a read that happened.
+ *
+ * `--repo` is the directory `gh` runs in, not `gh`'s own `--repo`, which takes `OWNER/REPO`: the
+ * flag here names a checkout, and `gh` already resolves the repository from the working directory.
+ */
+function issueBody(issue: number, repo: string | null): string {
+  const argv = ["issue", "view", String(issue), "--json", "body"];
+  let raw: string;
+  try {
+    raw = execFileSync("gh", argv, { cwd: repo ?? undefined, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  } catch (error) {
+    const stderr = (error as { stderr?: unknown }).stderr;
+    const detail = typeof stderr === "string" ? stderr.trim().split("\n")[0] : Buffer.isBuffer(stderr) ? stderr.toString("utf8").trim().split("\n")[0] : undefined;
+    throw new Error(`cannot read issue #${issue}: ${detail === undefined || detail === "" ? reason(error) : detail}`);
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    throw new Error(`cannot read issue #${issue}: gh did not return JSON`);
+  }
+  const body = typeof parsed === "object" && parsed !== null ? (parsed as { body?: unknown }).body : undefined;
+  if (typeof body !== "string") throw new Error(`cannot read issue #${issue}: gh returned no body field`);
+  return body;
+}
+
+/** The bytes to check and the name to report them under. Throws a message that already names the source. */
+export async function readBody(source: BodySource): Promise<{ label: string; markdown: string }> {
+  if (source.kind === "file") {
+    try {
+      return { label: source.path, markdown: await readFile(source.path, "utf8") };
+    } catch (error) {
+      throw new Error(`cannot read ${source.path}: ${reason(error)}`);
+    }
+  }
+  if (source.kind === "stdin") {
+    try {
+      return { label: "stdin", markdown: await Bun.stdin.text() };
+    } catch (error) {
+      throw new Error(`cannot read the body from stdin: ${reason(error)}`);
+    }
+  }
+  return { label: `#${source.issue}`, markdown: issueBody(source.issue, source.repo) };
+}
+
 async function main(args: string[]): Promise<number> {
-  if (args.length === 0 || args.includes("--help")) {
-    process.stderr.write("usage: bun src/prose-measurements.ts <markdown-file> [markdown-file ...]\n");
-    return args.length === 0 ? 2 : 0;
+  const selection = parseArgs(args);
+  if (selection.kind === "help") {
+    process.stderr.write(`${USAGE}\n`);
+    return 0;
+  }
+  if (selection.kind === "usage") {
+    process.stderr.write(`measurement-check: ${selection.message}\n${USAGE}\n`);
+    return 2;
   }
   let violations = 0;
-  for (const path of args) {
-    let markdown: string;
+  for (const source of selection.sources) {
+    let body: { label: string; markdown: string };
     try {
-      markdown = await readFile(path, "utf8");
+      body = await readBody(source);
     } catch (error) {
-      process.stderr.write(`measurement-check: cannot read ${path}: ${error instanceof Error ? error.message : String(error)}\n`);
+      process.stderr.write(`measurement-check: ${reason(error)}\n`);
       return 2;
     }
-    const diagnostics = checkMeasurements(markdown);
+    const diagnostics = checkMeasurements(body.markdown);
     if (diagnostics.length === 0) {
-      process.stdout.write(`${path}: clean\n`);
+      process.stdout.write(`${body.label}: clean\n`);
       continue;
     }
     for (const diagnostic of diagnostics) {
       violations += 1;
-      process.stderr.write(`${path}:${diagnostic.line}: ${diagnostic.message}\n  ${diagnostic.text}\n`);
+      process.stderr.write(`${body.label}:${diagnostic.line}: ${diagnostic.message}\n  ${diagnostic.text}\n`);
     }
   }
   return violations > 0 ? 1 : 0;
