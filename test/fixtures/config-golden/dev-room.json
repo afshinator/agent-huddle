@@ -3,13 +3,13 @@
   "room": {
     "name": "dev-room",
     "room_dir": "rooms/dev-room",
-    "max_hops": 12,
+    "max_hops": 18,
     "turn_timeout_ms": 900000,
     "launch_guard": "warn",
     "ack_scope": "off",
     "dispatch_scope": "anyone",
     "interject": true,
-    "unattended_turns": 6,
+    "unattended_turns": 12,
     "agents": [
       {
         "id": "dev1",

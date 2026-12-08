@@ -12,11 +12,11 @@ ack_scope: off
 # A line typed while the room is working joins the wave already running (#100). The human changes their
 # mind mid-edit, and waiting for silence to say so is how the edit lands wrong.
 interject: on
-# Six turns since the human last spoke: long enough for a change, a challenge and a review, short enough
-# that the room stops while the human is still reading (#101). The hop cap is slack, so the ceiling
-# reports first.
-unattended_turns: 6
-max_hops: 12
+# Twelve turns since the human last spoke: long enough for a change, a challenge, a review and the repair
+# that review asks for, short enough that the room stops while the human is still reading (#101). The hop cap
+# is slack, so the ceiling reports first.
+unattended_turns: 12
+max_hops: 18
 # A dev turn reads, edits and runs a suite: ten minutes is a floor, not a ceiling.
 turn_timeout_ms: 900000
 # A room the human types into belongs in a linked worktree, which this guard leaves alone.
