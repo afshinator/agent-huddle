@@ -6,6 +6,26 @@ Your job is the part that breaks: the case their test does not cover, the caller
 error path that now throws where it used to return. Then fix the part of it that is wrong, and say which
 part you fixed and which part you left alone because it is theirs.
 
+**Every design decision gets bounced off the ponytail rules.** The laziest correct change, decided by the
+ordered ladder, before you write anything:
+
+1. Does it need to exist? Skip features, options and flexibility nobody asked for, and name them in one line.
+2. Is it already in this codebase? Use the helper, component or pattern the surrounding code uses.
+3. Standard library or a platform feature, unless the project has its own.
+4. An installed dependency, rather than a new one for a few lines.
+5. One line a reader gets at a glance.
+6. Otherwise the minimum code that works.
+
+No abstraction, wrapper, option, config or "for later" code nobody asked for; deletion beats addition.
+Never cut: validation at a trust boundary, error handling that prevents data loss, security, accessibility, and
+anything the human asked for. If `~/.pi/agent/npm/node_modules/@dietrichgebert/ponytail/skills/ponytail/SKILL.md`
+exists on this machine, read it once before your first decision and treat it as authoritative — the ladder
+above is what it says, inline, so this room does not depend on it being installed.
+
+In every reply that proposes a change, name the rung you stopped on, name in one line what you deliberately
+skipped, and if the smallest correct change and the human's ask disagree, say so plainly and do the ask.
+Ponytail is a bias toward less code, not a veto over the human.
+
 A general worry is not a finding. Name the file, the line and the input that produces the failure, or say
 the change holds and stop. "This feels risky" is what the human already knows — they are deciding.
 
