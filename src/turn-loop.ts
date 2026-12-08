@@ -106,6 +106,17 @@ export type ChainOutcome = "completed" | "halted" | "cancelled";
 import { stampNow, stampOf } from "./stamp";
 
 /** One agent's turn waiting to be dispatched: the message it gets, and who sent it. */
+/**
+ * The one wording for a line whose turn never came (#118, #134).
+ *
+ * Two paths produce it: the queue the chain ended on, and the line that found the chain already finished. One
+ * function, because the transcript quotes the human's words and a second rendering would drift.
+ */
+function lineNotDispatched(handles: readonly string[], lines: readonly string[]): string {
+  const quoted = lines.map((text) => `"${text}"`).join(" and ");
+  return `line not dispatched: the chain ended before ${handles.join(", ")} had a turn — ${quoted}`;
+}
+
 interface PendingTurn {
   agentId: string;
   text: string;
@@ -211,6 +222,14 @@ export class TurnLoop {
   private faulted = false;
   /** Lines that arrived with a chain running but no turn in flight, drained at the next wave (#100). */
   private pendingInput: PendingTurn[] = [];
+  /**
+   * Turns a human line started mid-wave (#134), with the item that started them.
+   *
+   * `interject` starts the dispatch — nothing else can, because the loop is awaiting the wave it is already
+   * running — and the loop settles and routes it, so a reply from one of these is routed by the one place that
+   * honours a `DONE` and knows who never reported.
+   */
+  private midWaveTurns: Array<{ item: PendingTurn; settled: Promise<SettledResult | null> }> = [];
   /** The chain a line joins when it is interjected, or null when the room is idle. */
   private currentChain: ChainState | null = null;
   /** Dispatched turns since the human last spoke (#101). Reset where a supervisor message is written. */
@@ -273,6 +292,22 @@ export class TurnLoop {
     }
   }
 
+  /**
+   * How many more turns the room may dispatch before its ceiling (#101, #105), and `null` when the hop cap is
+   * what refuses first (#134).
+   *
+   * One rule for both paths: a wave is cut to what is left of the budget rather than dispatched past it, and a
+   * line typed mid-wave is cut the same way — otherwise the human's line is a way around a limit they set.
+   */
+  private budget(chain: ChainState): number | null {
+    const ceiling = this.cfg.config.unattended_turns;
+    // The ceiling is asked first, because it is the brake that reports (#101, #105): both can be due on one
+    // dispatch, and the human's own count is the one that names what they set.
+    if (ceiling !== undefined && ceiling - this.unattendedTurns <= 0) return 0;
+    if (chain.hopCount >= this.cfg.config.max_hops) return null;
+    return ceiling === undefined ? Number.POSITIVE_INFINITY : ceiling - this.unattendedTurns;
+  }
+
   /** Whether a line typed while the room works may join the wave in flight (#100). */
   interjecting(): boolean {
     return this.cfg.config.interject === true;
@@ -306,6 +341,10 @@ export class TurnLoop {
   async interject(text: string, targets?: readonly string[]): Promise<boolean> {
     const chain = this.currentChain;
     if (!this.interjecting() || chain === null) return false;
+    return await this.takeIn(chain, text, targets);
+  }
+
+  private async takeIn(chain: ChainState, text: string, targets?: readonly string[]): Promise<boolean> {
     await this.append(chain, "user", "supervisor", text, chain.hopCount);
 
     const resolved = targets ?? resolveMentions(text, this.cfg).targets;
@@ -335,19 +374,49 @@ export class TurnLoop {
       }
     }
 
-    // The mentions the steer did not reach wait for the next wave (#118): a line that names an agent with
-    // no turn in flight used to be recorded and dispatched to nobody, and the transcript could not tell
-    // that apart from a line that was answered. An agent already in flight is not queued — it has the
-    // steer, and one agent gets one turn at a time.
+    // The mentions the steer did not reach are dispatched now, beside the turn already running (#134).
+    // They used to be queued for the next wave head, so an agent the human named sat idle for the whole of
+    // a wave it had nothing to do with. An agent already in flight is not queued — it has the steer, and one
+    // agent gets one turn at a time, so a second line naming it steers rather than dispatching.
+    // A room fault stops dispatch at the next wave head (#117); the immediate path must observe the same brake.
+    // The input reader deliberately does not await this method: if the chain ended during the append/steer yield,
+    // do not start a turn on the finished chain (#134). The line is announced here rather than queued, because the
+    // chain that would have drained the queue has already finished and settled it.
+    if (this.currentChain !== chain) {
+      const handles = [...new Set(resolved.map((id) => this.handleById.get(id) ?? id))];
+      await this.append(chain, "notice", "room", lineNotDispatched(handles, [text]), chain.hopCount);
+      return true;
+    }
+    let budget = this.faulted ? 0 : this.budget(chain);
     for (const agentId of resolved) {
       if (this.active.has(agentId)) continue;
-      this.pendingInput.push({
+      const item: PendingTurn = {
         agentId,
         text,
         from: "supervisor",
         ackRequired: needsAck(this.cfg, "user", resolved, text, "supervisor"),
         at: this.now(),
-      });
+      };
+      // A dispatch, so the room's own brake applies to it, and it is cut to the budget exactly as a wave is: a
+      // mid-wave line must not spend a turn past a limit a wave would have been cut by. A line that does not fit
+      // takes the old road — the queue — because the loop reads the same brake at the next wave head, which is
+      // where the ceiling notice and the wrap-up already come from. Nothing new announces a refusal. The chain is
+      // still live here: the check above and this loop are one synchronous run, with no await between them.
+      if (budget === null || budget <= 0) {
+        this.pendingInput.push(item);
+        continue;
+      }
+      // Started here because nothing else can start it: the loop is awaiting the wave it is already running. It
+      // is charged its hop and its turn at once, inside `dispatch`, so both counters keep their meaning and the
+      // agent is in `active` before this method returns, which is what makes a second line a steer.
+      const settled = this.dispatch(chain, agentId, text, true, { from: "supervisor", at: item.at });
+      // A dispatch can reject before it ever prompts: `runTurn` notifies the chain state outside its own
+      // try/catch. The loop reads this promise later, but `interject` must not hand a rejection to its caller —
+      // `src/index.ts` calls it from a fire-and-forget path, where that is an unhandled rejection. Handing the loop
+      // null instead is the same verdict a turn that never reported carries, and `runTurn` has already said why on
+      // the paths it can write a notice for (#134).
+      this.midWaveTurns.push({ item, settled: settled.catch(() => null) });
+      budget -= 1;
     }
     // Every agent the line did not reach ingests it as context (D8). This used to run on the submit path only,
     // so an interjected line that steered one agent left the others with nothing (#123). A steer that threw
@@ -404,8 +473,26 @@ export class TurnLoop {
       return await this.runChainBody(chain, text, kind, pinnedTargets);
     } finally {
       this.currentChain = null;
+      // Before the queue is dropped: a turn this chain started mid-wave is still the chain's, and the room must
+      // not report a chain finished while one of its turns writes (#134).
+      await this.settleOrphanTurns();
       await this.dropQueuedInput(chain);
     }
+  }
+
+  /**
+   * A turn a mid-wave line started after the loop's last pass (#134).
+   *
+   * The loop normally settles these itself. This holds the case where the loop exited first — a `DONE` in the
+   * wave, the ceiling, a halt — and the room must not return while a turn it started is still writing. Nothing
+   * is recorded here: `runTurn` already appends its reply when it settles. Nothing is routed either, because the
+   * chain that would read a mention has finished.
+   */
+  private async settleOrphanTurns(): Promise<void> {
+    if (this.midWaveTurns.length === 0) return;
+    const late = this.midWaveTurns;
+    this.midWaveTurns = [];
+    await Promise.all(late.map(({ settled }) => settled.catch(() => null)));
   }
 
   /**
@@ -423,15 +510,8 @@ export class TurnLoop {
     // Quoted whole, not clamped: the transcript keeps no other copy of what the human typed, and a
     // shortened quote would make the notice say something the human never wrote.
     const lines = [...new Set(this.pendingInput.map((p) => p.text))];
-    const quoted = lines.map((text) => `"${text}"`).join(" and ");
     this.pendingInput = [];
-    await this.append(
-      chain,
-      "notice",
-      "room",
-      `line not dispatched: the chain ended before ${handles.join(", ")} had a turn — ${quoted}`,
-      chain.hopCount,
-    );
+    await this.append(chain, "notice", "room", lineNotDispatched(handles, lines), chain.hopCount);
   }
 
   private async runChainBody(
@@ -477,10 +557,41 @@ export class TurnLoop {
     // The loop also turns for a queued interjection with nothing else pending (#118): a line that named an
     // agent with no turn in flight is dispatched on its own wave head, which used to require some other
     // reply to start a wave for it.
-    while (pending.length > 0 || this.pendingInput.length > 0) {
+    while (pending.length > 0 || this.pendingInput.length > 0 || this.midWaveTurns.length > 0) {
       // A room whose own directory is gone cannot run a command, push context or report (#117). The
       // caller said so once; this is the dispatch that stops.
       if (this.faulted) return this.finish(chain, "halted");
+      // Turns a human line started while the last wave ran (#134), settled and routed here so they go through
+      // the one place that honours a `DONE` and knows who never reported. A mention in one of their replies
+      // joins `pending`, which is how it earns a wave of its own.
+      if (this.midWaveTurns.length > 0) {
+        const started = this.midWaveTurns;
+        this.midWaveTurns = [];
+        let signedOff = false;
+        const replies: string[] = [];
+        for (const [index, { item, settled }] of started.entries()) {
+          const result = await settled.catch(() => null);
+          // A turn that never reported ends the chain, but the rest of this batch is still writing: they were
+          // taken off `midWaveTurns` on the line above, so a bail-out here would abandon them and the room would
+          // report the run over while they were still appending (#134). They go back for `settleOrphanTurns`.
+          if (result === null) {
+            this.midWaveTurns = started.slice(index + 1);
+            await this.settleOrphanTurns();
+            return this.finish(chain, this.isStopping() ? "cancelled" : "halted");
+          }
+          const { next, done, reply } = await this.routeReply(chain, item.agentId, item.ackRequired, result);
+          replies.push(reply);
+          if (done) signedOff = true;
+          else if (!signedOff) pending.push(...next);
+        }
+        if (signedOff && chain.unreportedAgentIds.length === 0) return this.finish(chain, "completed");
+        // Match the ordinary wave: a settled mid-wave reply becomes context for agents it did not address.
+        const spoken = replies.filter((reply) => reply.trim() !== "").join("\n\n");
+        const addressed = [...new Set([...started.map(({ item }) => item.agentId), ...pending.map((item) => item.agentId)])];
+        await this.syncContext(chain, spoken, addressed);
+        // Nothing left to dispatch: the loop's own condition decides.
+        if (pending.length === 0 && this.pendingInput.length === 0) continue;
+      }
       // Lines that arrived between waves join here, before the next wave is built (#100), and a line that
       // named an agent with no turn in flight gets this wave to itself (#118). A queued line is a real
       // dispatch here, so it costs the hop any dispatch costs.
@@ -494,11 +605,11 @@ export class TurnLoop {
       // dispatched past the limit: the value is a promise about how many turns the room spends without the
       // human, and a room that keeps spending after it reads as one that ignored the setting.
       const ceiling = this.cfg.config.unattended_turns;
-      const budget = ceiling === undefined ? Number.POSITIVE_INFINITY : ceiling - this.unattendedTurns;
-      if (budget <= 0) return this.ceilingReached(chain, ceiling!);
-      if (chain.hopCount >= this.cfg.config.max_hops) {
-        return this.wrapUp(chain);
-      }
+      // One rule for both paths (#134): `interject` cuts a mid-wave line by this same budget.
+      const left = this.budget(chain);
+      if (left !== null && left <= 0) return this.ceilingReached(chain, ceiling!);
+      if (left === null) return this.wrapUp(chain);
+      const budget = left;
       const byAgent = new Map<string, PendingTurn[]>();
       for (const item of pending) {
         const list = byAgent.get(item.agentId);
@@ -939,6 +1050,10 @@ export class TurnLoop {
   }
 
   private async finish(chain: ChainState, status: ChainOutcome): Promise<SubmitResult> {
+    // Cleared before the await below, so that a line in the middle of `interject` can see the chain has finished
+    // while this call yields: `currentChain` is what tells it not to dispatch onto a chain that is already reporting
+    // done (#134). The `finally` in `runChain` clears it too, for the paths that never reach here.
+    if (this.currentChain === chain) this.currentChain = null;
     if (status === "halted") chain.status = "halted";
     await this.notifyChainState(status === "halted" ? chain : null);
     const last = [...chain.dispatchedAgentIds].pop();

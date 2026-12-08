@@ -128,6 +128,7 @@ say what each turn cost.
 | the summary line names a branch whose old worktree was behind and merged | the worktree was replaced from the base; that is the normal redo, and it is quiet because nothing is wrong | nothing |
 | `launch: FAIL git working tree` | wrong `--repo`, or not a repo | pass the repo root |
 | `launch: FAIL git working tree — <path>: does not exist`, or `: is not a directory` | the `--repo` path cannot be a working directory, so nothing was spawned or created | pass the path of a checkout that exists |
+| `launch: FAIL repository root — <path> is inside <toplevel>; pass the repository root` | `--repo` names a subdirectory of a checkout, so a run would be created inside it and a room booted there | pass the checkout's root, which is the `<toplevel>` the row names |
 | `launch: warn checkout clean — N uncommitted path(s)` | your checkout has changes | they will not be in the worktree; commit them or accept it |
 | `launch: warn branch run/…` | a branch by that name exists | the worktree decision handles it; a fresh `--slug` avoids it |
 | `launch: refusing — #54 is needs-info` | triage has not cleared the ticket | triage it, or `--any-state` if you know better |
