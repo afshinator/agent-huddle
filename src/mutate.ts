@@ -31,9 +31,10 @@ export type Runner = (command: readonly string[]) => number;
 /**
  * The path a mutation may write to, refusing anything outside the project tree.
  *
- * Resolved through `realpath` where it exists, so a symlink inside the tree that points out of it is refused
- * too — the check is about where the bytes land, not how the path was spelled. A path that does not exist yet
- * is resolved against its directory, which `mkdirSync` below may be the first to create.
+ * Resolved through `realpath`, so a symlink inside the tree that points out of it is refused too — the check is
+ * about where the bytes land, not how the path was spelled. A path that does not resolve falls back to its
+ * lexical form, which is still contained by the check below; such a file cannot be mutated anyway, because
+ * reading it refuses first.
  */
 export function insideTree(file: string, root: string): string {
   const realRoot = realpathSync(root);
@@ -98,7 +99,10 @@ export function backupPath(file: string, root: string): string {
  * The restore is in a `finally` against the bytes read at the start, never `git checkout`: the worktree may
  * hold a peer's uncommitted edit, and restoring from a copy of the file respects it. The backup file is
  * written before the mutation so a hard kill leaves something to recover from, and deleted in the same
- * `finally`, so a normal exit — including a command that dies — leaves nothing behind.
+ * `finally`, so a normal exit — including a command that dies — leaves nothing behind. A signal delivered to
+ * *this* process is the one exception: `SIGKILL` cannot be caught by anything, and `SIGINT`/`SIGTERM` are
+ * deliberately not handled, so Ctrl-C mid-run leaves the mutated file and its copy under `_run/mutations/` to
+ * recover from by hand. The backup is inside the tree and gitignored, which is what makes that recoverable.
  */
 export function runMutation(request: MutationRequest, run: Runner): Verdict {
   const root = realpathSync(request.root ?? process.cwd());
@@ -107,7 +111,18 @@ export function runMutation(request: MutationRequest, run: Runner): Verdict {
   let original: string;
   try {
     file = insideTree(request.file, root);
+  } catch (error) {
+    if (error instanceof MutationRefusal) return { kind: "refused", message: error.message };
+    throw error;
+  }
+  try {
     original = readFileSync(file, "utf8");
+  } catch (error) {
+    // An absent or unreadable file is a refusal like every other bad input, not a stack trace: the CLI's other
+    // refusals all say what to change, and a raw ENOENT says only that something threw.
+    return { kind: "refused", message: `cannot read ${relative(root, file)}: ${error instanceof Error ? error.message : String(error)}` };
+  }
+  try {
     mutated = applyMutation(original, request.from, request.to, relative(root, file));
   } catch (error) {
     if (error instanceof MutationRefusal) return { kind: "refused", message: error.message };

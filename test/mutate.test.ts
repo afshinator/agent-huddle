@@ -159,6 +159,19 @@ describe("the dance", () => {
     }
   });
 
+  test("a file that cannot be read is a refusal like every other bad input, not a stack trace", async () => {
+    const { root, cleanup } = await fixture();
+    try {
+      const run = sequence(1, 0);
+      const verdict = runMutation({ file: "src/absent.ts", from: "x", to: "y", command: ["true"], root }, run);
+      expect(verdict.kind).toBe("refused");
+      expect(verdict.kind === "refused" ? verdict.message : "").toContain("cannot read src/absent.ts");
+      expect(run.calls).toBe(0);
+    } finally {
+      await cleanup();
+    }
+  });
+
   test("a refused path outside the tree leaves the tree alone", async () => {
     const { root, cleanup } = await fixture();
     const outside = await mkdtemp(join(tmpdir(), "ah-outside-"));
@@ -176,17 +189,11 @@ describe("the dance", () => {
     }
   });
 
-  test("a command that kills itself still leaves the file restored", async () => {
-    // The interruption the ticket names: the restore is a `finally`, so it runs whether the command exits,
-    // crashes or is signalled.
+  test("a runner that throws still leaves the file restored, which is the harder case for a `finally`", async () => {
     const { root, file, source, cleanup } = await fixture();
     try {
-      const killer: Runner = () => {
-        process.kill(process.pid, "SIGTERM");
-        return 1;
-      };
-      // The signal is caught by Bun's default handling in a test process, so the case drives the throw path
-      // instead: a runner that throws is the strongest form of "the command did not return".
+      // A throw is stronger than a signal: a signalled child returns a status, while a throw unwinds through
+      // the `finally` the same way an exception does.
       const thrower: Runner = () => {
         throw new Error("the command was killed");
       };
@@ -195,11 +202,45 @@ describe("the dance", () => {
       );
       expect(digest(await readFile(file, "utf8"))).toBe(digest(source));
       expect(existsSync(backupPath(file, root))).toBe(false);
-      // `killer` is here to keep the intent of the case visible: a real child that dies must not be the only
-      // path that restores.
-      expect(typeof killer).toBe("function");
     } finally {
       await cleanup();
+    }
+  });
+
+  test("a child command that kills itself restores the file, through the real CLI", async () => {
+    // The DoD's own wording, literally: the child is killed mid-run. A signalled child returns `status: null`,
+    // which the CLI reads as a failure — so the mutation half is red, the restore still runs, and the second
+    // run is asked of a child that now succeeds. This case is the one the throw above stands in for, and the
+    // pair is why neither is a proxy for the other.
+    const root = await mkdtemp(join(tmpdir(), "ah-mutate-kill-"));
+    try {
+      await mkdir(join(root, "src"), { recursive: true });
+      const source = "export const answer = 1;\n";
+      const file = join(root, "src", "thing.ts");
+      await writeFile(file, source, "utf8");
+      const marker = join(root, "first-run");
+      const check = join(root, "check.sh");
+      // Kill itself on the first run only; after the restore it behaves like a suite that passes.
+      await writeFile(
+        check,
+        `#!/bin/sh\nif [ ! -f '${marker}' ]; then touch '${marker}'; kill -9 $$; fi\ngrep -q 'answer = 1;' '${file}'\n`,
+        "utf8",
+      );
+      await chmod(check, 0o755);
+      const cli = join(repo, "scripts", "mutate.ts");
+      const result = Bun.spawnSync({
+        cmd: [process.execPath, cli, "--file", "src/thing.ts", "--from", "answer = 1;", "--to", "answer = 99;", "--", "sh", "check.sh"],
+        cwd: root,
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      // The command failed with the mutation because it killed itself, and passed after the restore.
+      expect(result.exitCode).toBe(0);
+      expect(result.stdout.toString()).toContain("red with the mutation, green after restore");
+      expect(digest(await readFile(file, "utf8"))).toBe(digest(source));
+      expect(await readdir(join(root, "_run", "mutations")).catch(() => [])).toEqual([]);
+    } finally {
+      await rm(root, { recursive: true, force: true });
     }
   });
 });
