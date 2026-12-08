@@ -616,8 +616,8 @@ Rules:
   block under its speaker's handle, when the turn settles (D59, #131): no partial text, nothing spliced, and two
   turns that settle at once print one after the other rather than interleaved. The settled record goes to
   `messages.jsonl` and is printed once, from that record; a turn that produced no text prints nothing. What the
-  room shows while the work runs is the strip's line naming the agents still writing (§8), which is the chat
-  client's typing indicator and the reason nothing here streams. A turn is every assistant message it contains,
+  room shows while the work runs is its own last row naming the agents still writing (§8), which is the chat
+  client's typing indicator and the reason nothing here streams — never the input strip (D63). A turn is every assistant message it contains,
   joined by a newline: pi opens a message with `agent_start`, and a model's acknowledgement and its `DONE` are two
   messages (§T11). A turn that times out hands on the text it had written,
   with a notice, instead of ending the chain (D20). Its **stdin** is where the human types. Input → appended to `messages.jsonl` as a user message → routed per §6 (`@agent` / `@all` / no mention → nobody, D6). Notices/errors print here too. The human can steer at any time (§6.4).
@@ -683,9 +683,21 @@ screenshot. A manager that reports nothing says so; the line is never silently a
 An agent's prose reaches the room once, when its turn settles (D59), and what it prints is the turn's own text:
 the provider's `get_last_assistant_text` is the fallback when a turn produced none (#64). Nothing is printed
 mid-sentence, so a turn that dies — timeout, abort, a notice — leaves no half line to close: the text it had
-written comes back as a message and the failure is a notice (D20). While the work runs, the strip names the agents
-still writing, which is the room's live signal instead of a second copy of the sentence. Tool calls stay in the
+written comes back as a message and the failure is a notice (D20). Tool calls stay in the
 agent's own pane: the room is the conversation, not the machine log.
+
+**What the chat shows while an agent works (#133).** The pane's last row names who is composing, phrase by
+phrase — `@dev1 is typing…`, and `@dev1 is typing… · @dev2 is typing…` when several are — one row for all of
+them, never one row each and never a shared verb. It is the same set the room already keeps: an agent joins it
+when its turn is dispatched and leaves it when that turn's reply is written. Every chat write erases the row
+before the text and repaints it after (`\r\u001b[2K` + text + `\r\u001b[2K` + row), so a message never shares a
+row with it and no notice can land on it; the settle and the reply are one write, so a sole turn ends
+erase-message rather than erase-repaint-erase. A pane narrower than the row truncates the composed line to the
+width and marks the cut with a single ellipsis — the phrase punctuation goes first, so a narrowed row never
+carries two `…` — and the width is the terminal's, read on every paint, so a resize mid-turn is respected by the
+next write rather than painted at the width the tab was laid out at. The row is not a message: it never reaches `messages.jsonl` and never reaches `room.log`, which
+is why it is painted on the terminal while the messages go to the transcript sink. Output that is not a terminal
+gets no row and no escape at all. The room clears the row when it stops.
 
 Every agent gets a colour, and the `[handle]` prefix of the messages it speaks is printed in it; a
 handle named inside somebody's text stays **uncoloured**, because colour marks the speaker and not the

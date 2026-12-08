@@ -1601,6 +1601,9 @@ reports the same, and a healthy launch therefore prints no notice.
 
 ## D59 — The chat shows a finished message; the strip shows who is still writing
 
+> **Superseded by D63 (#133)** as to *where* who-is-still-writing is shown: it is the chat pane's last row. The
+> rest of this entry — one settled block per turn, no partial text, nothing streamed — stands.
+
 **Context.** The room printed every `stream` delta as it arrived (#63), so a long turn was not silence. With two
 agents working at once — which a wave of mentions produces on its own, `Promise.all` over the wave's dispatches —
 that printout is two pens alternating, a line each: not garbled (each agent's line was assembled from its own
@@ -1745,3 +1748,48 @@ rather than the match's success alone. The third answer admits it does not know,
 platform reads "pi did not report why" and has to run `pi` interactively to learn more; the alternative was a table
 that lies the moment upstream moves. Linking alone does not stop pi from downloading when the operator has no copy, so a
 machine with neither a linked tool nor a network still spends a failed fetch before the room's row appears.
+
+## D63 — Who is composing is the chat pane's last row, erased and repainted, and never archived
+
+**Context.** D59 removed streaming: the room prints a finished turn once, when it settles, so an agent working shows
+nothing at all. The liveness went into the input strip — the coordinator writes a note naming the agents still
+writing and the strip paints it above the prompt — which is the wrong pane (a reader watching the conversation is
+not looking at the box they type in) and the wrong form (Matrix, Discord and Slack all put this where the messages
+are: an `m.typing` event, a `Typing Start` gateway event, an "X is typing" line). The human raised it after seeing
+`@dev1 …` in their input pane: the concept was asked for, the placement was the implementer's choice (#131 → #133).
+
+**Decision.** The chat pane's last row carries one line: a phrase per composing agent, `@dev1 is typing…` joined by
+` · ` when several are, so every handle names itself and no verb is shared; a row too wide for the pane is
+truncated to the width with a single ellipsis, which is the ticket's wording and also the honest one — a dropped
+phrase would leave the reader unable to tell a name that is missing from a name that was never there. It is held by the coordinator — the same
+set that already knows a turn is dispatched and not yet settled — and painted by a band that owns the row, not a
+line of output: **erase, write, repaint**. A repaint happens only after a write that ended its line, so a message
+never shares a row with the row. The ordinary settle rides the write rather than the client's `settled` event, in
+`writeTurn`: erase, the reply, the agent leaves the set, repaint if anyone else is left. Turns with no reply to
+append — an abort, an error — settle from their own event, because nothing else would clear them. Both files are
+told apart at the seam: the row is painted on the terminal, while messages go to the transcript sink, which is
+`room.log` as well; a non-TTY gets no row and no escape. The width is the terminal's, re-read on every paint: the
+pane manager's `layoutReport()` is the shape the tab was laid out at and never moves, so a row fitted to it would
+keep wrapping onto a second line after the pane shrank. The strip's `@dev1 …` note is deleted with its call sites;
+the strip keeps its one remaining note (a line that had to wait behind a run), which is a fact about the human's
+own line and belongs where they typed it.
+
+**Rejected:** delta printing with a prefix per line (D59's wall of two pens). Rejected: the strip's note as the live
+signal (D59) — the wrong pane, and the human said so. Rejected: printing "X is typing" *into* the transcript, the way
+a naive implementation does — every one is a line in `messages.jsonl` or in the scrollback, and a chat room does not
+archive its typing indicator; a `write`-only sink cannot unprint a line, which is why this is a row with an erase
+rather than a message. Rejected: a separate repainting region (a status line at the top of the pane, a second
+full-screen surface): both fight the terminal for rows the pane manager already laid out, and the chat pane's last
+row is the one place that costs nothing. Rejected: settling from the client's `settled` event and letting the
+append repaint — measured in review, the event fires before `TurnLoop` appends the record, so a sole turn wrote
+erase-then-erase and the message landed on the row the name had been on; the sequence is now the write's, where the
+two cannot be separated.
+
+**Cost.** The band writes `\r\u001b[2K` around every chat line, so a non-terminal sink is the one place the row is
+dropped entirely rather than degraded — a piped room has no liveness signal, which is the honest reading of "no
+terminal". A repaint that lands while a message is mid-line would erase it, so the repaint is gated on the write
+having ended its line: `ChatStream.record` terminates every message for exactly this reason. The row is the
+pane's last row, so a message that arrives while nothing is composing repaints it empty — one erase per chat line,
+which is invisible but is real bytes on the wire. And a turn whose reply is appended *after* its `settled` event is
+the ordering this decision depends on; a harness that appended later, or a second append path that bypassed
+`printMessage`, would leave the name up until the next write.

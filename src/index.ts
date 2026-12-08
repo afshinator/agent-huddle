@@ -83,6 +83,12 @@ async function main(): Promise<void> {
     // If the strip dies under a live room, echo comes back so the transcript can take typing again (#109).
     ...(restoreEcho !== null ? { restoreEcho } : {}),
     stdout: roomLog,
+    // The typing row is painted on the terminal and never archived (#133): `stdout` is both the transcript
+    // and `room.log`, so the row gets the terminal itself, and whether it is one is the caller's answer.
+    paneOut: process.stdout,
+    tty: process.stdout.isTTY === true,
+    // Typing width follows the live terminal rather than the pane manager's boot-time layout report (#133).
+    typingColumns: () => process.stdout.columns ?? 80,
     // The coordinator cannot see a terminal through a wrapped stdout, so the caller decides (#67).
     color: colorEnabled(process.env, process.stdout.isTTY === true),
     roomLogPath: roomLog.path,
