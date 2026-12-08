@@ -16,6 +16,7 @@ import type {
 import { AgentListeners, requireAgentEntry } from "../seams/pi-agent-client";
 import { awaitSettle, childExitedMessage, settledResult, steersInFlight } from "../seams/turn";
 import { agentEnv, providerEnvNames } from "../agent-env";
+import { linkOperatorTools } from "../tool-availability";
 import { errorMessage } from "../errors";
 import { shellWord } from "../shell";
 import type { Debug } from "../debug";
@@ -165,6 +166,11 @@ export class RealPiAgentClient implements PiAgentClient {
       rmSync(target, { force: true });
       symlinkSync(source, target);
     }
+    // #140: pi resolves `rg` and `fd` from `<agent dir>/bin` first, and puts that directory on the shell it
+    // hands a `bash` call. Linking the operator's copies there is what makes the first search in a fresh
+    // room a lookup rather than a network race; nothing is downloaded, and a copy the operator lacks is
+    // simply absent, which is the state the room explains at first use (`describeToolAbsence`).
+    linkOperatorTools({ agentDir: dir, operatorBinDir: join(this.operatorAgentDir(), "bin") });
     return dir;
   }
 

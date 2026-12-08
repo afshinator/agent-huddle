@@ -1596,6 +1596,38 @@ describe("Coordinator (fakes)", () => {
 describe("a failure the harness reported reaches the room (#82)", () => {
   const REFUSAL = "Tool call was not executed: the response hit the output token limit";
 
+  // pi's own sentence from `grep.js`/`find.js`, and the one the room matches to know a managed tool was
+  // never resolved (#140). A change upstream must fall through to this same row unrewritten, which the
+  // REFUSAL case above already holds.
+  test("a managed tool pi could not resolve is reported with the cause the room measured", async () => {
+    await harness({ task: "search the repo" }, async ({ coordinator, pi, out, dir }) => {
+      // The state after a boot on a machine whose operator has no `~/.pi/agent/bin` copy: a scoped bin
+      // with nothing in it and no binary on the PATH the child was given. PATH is emptied of tool
+      // directories for the case, because the room reads the same PATH the child inherits (#141).
+      await mkdir(join(dir, "agents", "pi-config", "bin"), { recursive: true });
+      const savedPath = process.env.PATH;
+      process.env.PATH = join(dir, "nothing-here");
+      try {
+        pi.script("lead", [{ hold: true }]);
+        coordinator.boot();
+        await waitUntil(() => pi.calls.some((c) => c.op === "prompt"), 2000);
+        pi.toolFailed("lead", "grep", "ripgrep (rg) is not available and could not be downloaded", { toolCallId: "c1" });
+        await waitUntil(() => out.some((line) => line.includes("tool grep failed")), 5_000);
+        const visible = out.find((line) => line.includes("tool grep failed"))!;
+        // The old row was the one sentence pi sent; the room now says where it looked and what pi did. The
+        // subject is the tool the agent called (`grep`) while the binary it needs is `rg`, which is the
+        // distinction that makes the row actionable.
+        expect(visible).toContain("tool grep failed: grep needs rg: nothing at");
+        expect(visible).toContain(join(dir, "agents", "pi-config", "bin", "rg"));
+        expect(visible).toContain("no rg on the agent's PATH");
+        expect(visible).toContain("did not report why");
+      } finally {
+        process.env.PATH = savedPath;
+      }
+      await coordinator.shutdown();
+    });
+  });
+
   test("a refused tool end prints once per call, and a second call prints again", async () => {
     await harness({ task: "write the file" }, async ({ coordinator, pi, telemetry, out, store, dir }) => {
       pi.script("lead", [{ hold: true }]);

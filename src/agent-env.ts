@@ -34,6 +34,9 @@ export const AGENT_ENV_BASELINE = [
   "LC_ALL",
   "LC_CTYPE",
   "TZ",
+  // pi's own switch over managed-tool downloads (#140). It reads the child's environment, not the room's,
+  // so without this name a room could not be asked to run offline at all.
+  "PI_OFFLINE",
   // Scratch space and terminfo: a tool that writes a temp file, and a pane that renders.
   "TMPDIR",
   "TMP",

@@ -1671,6 +1671,10 @@ side look like a slip.
 The baseline is `PATH`, `SHELL`, `HOME`, `USER`, `LOGNAME`, `LANG`, `LC_ALL`, `LC_CTYPE`, `TZ`, `TMPDIR`, `TMP`, `TEMP`
 and `TERM`. Each is a case in `test/agent-env.test.ts`, so the list is checked name by name rather than trusted.
 
+`PI_OFFLINE` is named because a child genuinely reads it (#140). It is not a claim that the baseline covers every
+variable pi reads: the proxy and certificate variables (`HTTP_PROXY`, `HTTPS_PROXY`, `SSL_CERT_FILE`) are the same
+class and are deliberately not named, since no ticket has needed them yet and naming one is a case and a decision.
+
 The room's own variables are not in it. `HERDR_ENV` selects whether this repo opens panes; it is read by `src/index.ts`
 and `src/launch-plan.ts` and never by `pi`, and the old spawn passed it through. A child holding `1` is a child that
 could take its own room's pane switch as licence to open panes that outlive the process.
@@ -1690,3 +1694,47 @@ environment now needs it in the room's template or in the agent's own config —
 setting. The baseline is a list a person maintains: a tool that reads a variable nobody listed fails in the child, so
 each addition needs a case, and the cost of forgetting is one more confusing failure whose cause is written down here. A
 provider whose key arrives through a variable the catalogue does not declare breaks until that declaration is fixed.
+
+## D62 — The room links the operator's managed tools, and names the cause pi discards
+
+**Context.** pi resolves `rg` and `fd` by looking in `<agent dir>/bin` first and the process PATH second
+(`getToolPath`), and prepends that same `bin` to the shell it gives a `bash` call (`getShellEnv`). A room scopes
+`PI_CODING_AGENT_DIR` (#104), so the directory pi looked in was the room's own and was empty at boot: the first search
+in a fresh room was a race against a network download, and on the machine that produced #140 that race was lost. The
+failure was unreadable because pi's `grep` and `find` tools call `ensureTool` with no status callback, so every cause
+it computes — offline, an unsupported platform/arch, a download failure with its cause chain — is discarded before it
+reaches the rpc stream the room reads. The room's notice then collapsed whatever happened into one sentence.
+
+**Decision.** Two halves, both in `src/tool-availability.ts`.
+
+The room links. `linkOperatorTools` creates `<room>/agents/pi-config/bin/` and symlinks every executable in the
+operator's own `bin` — `~/.pi/agent/bin` by default — beside the `auth.json`/`models.json`/`models-store.json` links
+D52 already makes. Symlinks, not copies, because a copy is a stale binary nobody updates; nothing is fetched, so a tool
+the operator does not have is simply absent. A missing operator directory links nothing and does not refuse the boot.
+
+The room names the cause it can measure. `describeToolAbsence` replaces pi's `is not available and could not be
+downloaded` sentence with three answers: offline and nothing linked (naming `PI_OFFLINE` and both directories it
+looked in), nothing linked and pi online (saying pi fetched and did not report why, and pointing at `pi` interactive
+mode, which is the one place pi does pass the status callback), or the result unchanged when the tool resolves or the
+failure is not this one at all.
+
+`PI_OFFLINE` joins the agent environment allowlist (#141).
+The row names the tool the agent called and the binary it needs separately, because the two differ — pi's event
+says `grep` while the binary is `rg` — and a lookup keyed on the event's name would find `/usr/bin/grep` on a
+machine whose search tool is genuinely missing and call it resolved. pi reads it from the child's environment and the room never
+does, so without the name a room asked to run offline would have the switch dropped — and the offline run this ticket
+is verified by would pass without testing offline mode.
+
+**Rejected.** Reading the cause out of pi: rpc mode discards it, so the alternatives are patching or wrapping a vendored
+dist's tool modules, which is a dependency this repo should not take. Copying pi's `getReleaseTarget` platform/arch map
+to name "unsupported platform" — a copy of an upstream table that goes stale the first time pi adds a target, the frozen
+measurement this repo's checker exists to refuse. Downloading the tools into the room at boot, D52's rejected copy for
+the same reason. A boot-time probe of tool availability: an online room whose tool would be fetched successfully on
+first use would be told at boot that the tool is missing, reporting a failure that never happens.
+
+**Cost.** The room matches pi's wording — a string contract with a vendored dist, like the `exited before settling`
+matching it already does — so a change upstream must fall through to the generic row, and a case asserts exactly that
+rather than the match's success alone. The third answer admits it does not know, so an operator on an unsupported
+platform reads "pi did not report why" and has to run `pi` interactively to learn more; the alternative was a table
+that lies the moment upstream moves. Linking alone does not stop pi from downloading when the operator has no copy, so a
+machine with neither a linked tool nor a network still spends a failed fetch before the room's row appears.

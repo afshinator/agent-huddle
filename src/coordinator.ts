@@ -1,5 +1,6 @@
 import { appendFile, mkdir, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { DEFAULT_LAUNCH_GUARD } from "./config";
 import type { AgentSpec, LoadedConfig } from "./config";
@@ -23,6 +24,7 @@ import { ChatStream, noticeSummary, roomLine } from "./chat-stream";
 import { colorOf, markMentions, markOf, plainName, speakerStyle, TURN_DONE_LINE } from "./colors";
 import { stampNow } from "./stamp";
 import { TurnTrace } from "./turn-trace";
+import { describeToolAbsence } from "./tool-availability";
 
 /** The banner shows the ask as a pointer, not a transcript: its first non-blank line. */
 function firstLine(text: string): string {
@@ -346,11 +348,14 @@ export class Coordinator {
             );
             if (event.isError) {
               // Identity is the call, not the operation: the same agent truncating twice is two facts, and
-              // a run-long key would print the first and swallow the second.
+              // a run-long key would print the first and swallow the second. #140: when the result is pi
+              // saying it could not resolve `rg`/`fd` at all, the reason is replaced by what the room can
+              // measure — pi discards its own status callback in rpc mode, so this is the only place the
+              // cause can be named. Any other result is passed through untouched.
               this.reportHarnessFailure(
                 agent,
                 `tool ${event.name} failed`,
-                event.result ?? "the harness gave no reason",
+                this.toolFailureReason(agent, event.name, event.result ?? "the harness gave no reason"),
                 `tool_failed:${agent.id}:${event.toolCallId ?? event.name}`,
               );
               // #117: the same failure, read as a room-level one when the directory it names is the
@@ -775,6 +780,26 @@ export class Coordinator {
    * "the write was truncated" on the agent's word (#82). No halt: the agent is still working, which is
    * exactly what run 008's dev1 did for twenty minutes around two refused writes.
    */
+  /**
+   * The reason a tool failure carries, with pi's exhausted-managed-tool sentence replaced by a named cause.
+   *
+   * Measured, not guessed: `describeToolAbsence` returns the result unchanged for every failure that is not
+   * pi failing to resolve a managed tool, so a case that is already reported well reads exactly as before
+   * (#140). The directories and the offline switch are the room's own; the PATH is the one the child was
+   * given, which under the allowlist (#141) is this process's PATH copied by name.
+   */
+  private toolFailureReason(agent: AgentSpec, tool: string, result: string): string {
+    const agentDir = join(this.config.config.room_dir, "agents", "pi-config");
+    return describeToolAbsence({
+      result,
+      tool,
+      agentDir,
+      path: process.env.PATH,
+      operatorBinDir: join(homedir(), ".pi", "agent", "bin"),
+      offline: (process.env.PI_OFFLINE ?? "") !== "" && process.env.PI_OFFLINE !== "0",
+    });
+  }
+
   private reportHarnessFailure(agent: AgentSpec, message: string, reason: string, key: string): void {
     if (!this.reportFailure("harness failure", agent.id, reason, key, message)) return;
     this.watchFailure("agent log write", agent.id, this.appendAgentLog(agent.id, "error", `${message}: ${reason}`));
