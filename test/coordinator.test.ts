@@ -72,6 +72,8 @@ async function harness(
     color?: boolean;
     debug?: (message: string) => void;
     leadless?: boolean;
+    /** #138: hand the room a manager with no `stripAlive`, so the pane-only watch is what it has. */
+    noStripAlive?: boolean;
     unattendedTurns?: number;
     debate?: boolean;
     interject?: boolean;
@@ -96,6 +98,11 @@ async function harness(
     const store = new RoomStore(dir);
     const pi = new FakePiAgentClient();
     const panes = new FakeHerdrPaneManager();
+    if (opts.noStripAlive === true) {
+      // A manager that predates the seam: the room must keep the pane-only watch rather than refuse to start.
+      // Assigned rather than deleted: the method lives on the prototype, so `delete` on the instance would do nothing.
+      (panes as { stripAlive?: unknown }).stripAlive = undefined;
+    }
     const out: string[] = [];
     const err: string[] = [];
     const telemetry = new RecordingTelemetry();
@@ -2070,6 +2077,128 @@ describe("the input strip (#108)", () => {
         // And the room is still a room: the next line dispatches.
         expect(coordinator.workInFlight()).toBe(false);
       });
+    } finally {
+      if (saved === undefined) delete process.env.HERDR_PANE_ID;
+      else process.env.HERDR_PANE_ID = saved;
+    }
+  });
+
+  // #138: the watch asked whether the strip's *pane* existed, so a strip that died inside a live pane was silent —
+  // the pane kept its place in the tab, a shell took the typing, and no fallback line was ever printed. All four
+  // shapes below go through the same `watchInputPane`; the pane-only case above is the unchanged fifth.
+  test("a strip that dies inside a live pane restores echo, once, and says so (#138)", async () => {
+    const saved = process.env.HERDR_PANE_ID;
+    process.env.HERDR_PANE_ID = "w1:p1";
+    try {
+      let restored = 0;
+      await harness({ leadless: true, restoreEcho: () => void (restored += 1) }, async ({ coordinator, panes, out }) => {
+        await coordinator.boot();
+        // The pane stays in the tab; the process inside it is gone. This is the shape the watch could not see.
+        panes.setStripAlive("input", false);
+        await waitUntil(() => out.join("").includes("type in this pane"), 2000);
+
+        expect(restored).toBe(1);
+        expect(out.join("")).toContain("the strip is gone");
+        expect(await panes.hasPane("input")).toBe(true); // the pane was never closed: the strip was what died
+        expect(coordinator.workInFlight()).toBe(false);
+      });
+    } finally {
+      if (saved === undefined) delete process.env.HERDR_PANE_ID;
+      else process.env.HERDR_PANE_ID = saved;
+    }
+    void 0;
+  });
+
+  test("the fallback line appears once, not on every tick of the watch (#138)", async () => {
+    const saved = process.env.HERDR_PANE_ID;
+    process.env.HERDR_PANE_ID = "w1:p1";
+    try {
+      let restored = 0;
+      await harness({ leadless: true, restoreEcho: () => void (restored += 1) }, async ({ coordinator, panes, out }) => {
+        await coordinator.boot();
+        panes.setStripAlive("input", false);
+        await waitUntil(() => out.join("").includes("type in this pane"), 2000);
+        // Several watcher intervals with the strip still dead: the watch stops itself, so the line cannot repeat.
+        await new Promise((resolve) => setTimeout(resolve, 60));
+        const lines = out.join("").split("\n").filter((line) => line.includes("the strip is gone"));
+        expect(lines).toHaveLength(1);
+        expect(restored).toBe(1);
+      });
+    } finally {
+      if (saved === undefined) delete process.env.HERDR_PANE_ID;
+      else process.env.HERDR_PANE_ID = saved;
+    }
+  });
+
+  test("a herdr that cannot answer does not fire the fallback, and a later dead strip still does (#138)", async () => {
+    const saved = process.env.HERDR_PANE_ID;
+    process.env.HERDR_PANE_ID = "w1:p1";
+    try {
+      let restored = 0;
+      await harness({ leadless: true, restoreEcho: () => void (restored += 1) }, async ({ coordinator, panes, out }) => {
+        await coordinator.boot();
+        // A wedged CLI: the question could not be asked. Reading that as death would restore echo over a live strip,
+        // which is the bug this whole watch exists to prevent, so nothing may happen here.
+        panes.failNextStripAlive(new Error("herdr pane process-info: timed out"));
+        await new Promise((resolve) => setTimeout(resolve, 40));
+        expect(restored).toBe(0);
+        expect(out.join("")).not.toContain("the strip is gone");
+
+        // And the watch is not latched off: the next tick that gets a real answer still fires.
+        panes.setStripAlive("input", false);
+        await waitUntil(() => out.join("").includes("type in this pane"), 2000);
+        expect(restored).toBe(1);
+      });
+    } finally {
+      if (saved === undefined) delete process.env.HERDR_PANE_ID;
+      else process.env.HERDR_PANE_ID = saved;
+    }
+  });
+
+  test("a strip the manager cannot vouch for is not a dead strip (#138)", async () => {
+    const saved = process.env.HERDR_PANE_ID;
+    process.env.HERDR_PANE_ID = "w1:p1";
+    try {
+      let restored = 0;
+      await harness({ leadless: true, restoreEcho: () => void (restored += 1) }, async ({ coordinator, panes, out }) => {
+        await coordinator.boot();
+        // The third answer: herdr answered, but with nothing it can read as a process list. Echoing death here would
+        // restore echo and silence the strip over a live process, so the watch must treat it as "no news".
+        panes.setStripAlive("input", null);
+        await new Promise((resolve) => setTimeout(resolve, 40));
+        expect(restored).toBe(0);
+        expect(out.join("")).not.toContain("the strip is gone");
+
+        // Still watching: a later definite answer fires the one fallback.
+        panes.setStripAlive("input", false);
+        await waitUntil(() => out.join("").includes("type in this pane"), 2000);
+        expect(restored).toBe(1);
+      });
+    } finally {
+      if (saved === undefined) delete process.env.HERDR_PANE_ID;
+      else process.env.HERDR_PANE_ID = saved;
+    }
+  });
+
+  test("a manager that cannot report process state keeps the pane-only watch (#138)", async () => {
+    const saved = process.env.HERDR_PANE_ID;
+    process.env.HERDR_PANE_ID = "w1:p1";
+    try {
+      let restored = 0;
+      await harness(
+        { leadless: true, restoreEcho: () => void (restored += 1), noStripAlive: true },
+        async ({ coordinator, panes, out }) => {
+          await coordinator.boot();
+          // No method to ask: today's behaviour, unchanged — a live pane is all the room can know.
+          panes.setStripAlive("input", false);
+          await new Promise((resolve) => setTimeout(resolve, 40));
+          expect(restored).toBe(0);
+          // The pane-only fallback still works for that manager.
+          await panes.close("input");
+          await waitUntil(() => out.join("").includes("type in this pane"), 2000);
+          expect(restored).toBe(1);
+        },
+      );
     } finally {
       if (saved === undefined) delete process.env.HERDR_PANE_ID;
       else process.env.HERDR_PANE_ID = saved;

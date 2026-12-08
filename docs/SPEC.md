@@ -555,9 +555,14 @@ in flight, or that a send failed. Nothing is painted for a message that was deli
 confirmation, as in any chat client. Echo is turned off in the room pane — its
 terminal is output only, and the human's line is the room's own `[supervisor]` record rather than two
 copies of the same keystrokes — and restored on every exit path, a signal included, because a terminal
-left silent does not echo the next command anybody types in it. The strip is polled while the room runs:
-if it dies, echo comes back and the room says once that typing has moved to the transcript (#109). A
-strip that cannot be opened fails the boot instead, since there is nothing to fall back to. A room started with
+left silent does not echo the next command anybody types in it. The strip is polled while the room runs, and
+the poll asks two questions: whether its **pane** is still in the tab, and whether the **strip program is still a
+foreground process of that pane** (#138, `pane process-info` and an exact argv match on the path the room
+generated). A pane is not a strip — a strip that died inside a live pane leaves a shell holding the typing, and a
+watch that only asked about the pane sat silent while every keystroke went there. If either answer is gone, echo
+comes back and the room says once that typing has moved to the transcript (#109). An answer herdr could not give
+is *not* such evidence: the watch asks again rather than restoring echo over a live strip. A strip that cannot be
+opened fails the boot instead, since there is nothing to fall back to. A room started with
 no input surface at all — `HERDR_PANE_ID` unset, or stdin not a terminal — prints why, once, before it boots:
 that room draws its panes and closes the moment boot ends, and silence there reads as a room that simply does
 not work (ab7bc45).
