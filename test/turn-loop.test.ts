@@ -64,6 +64,8 @@ async function harness(
     dispatchScope?: "anyone" | "lead";
     leadless?: boolean;
     interject?: boolean;
+    /** Delay a supervisor line's append, so the window where a line is in the room's hands is observable (#134). */
+    appendDelayMs?: number;
     unattendedTurns?: number;
     idleNudgeMs?: number;
     nudgeCheckMs?: number;
@@ -76,6 +78,16 @@ async function harness(
     const config = makeConfig(opts?.maxHops, opts?.agents, opts?.ackScope, opts?.dispatchScope, opts?.leadless, opts?.interject);
     if (opts?.unattendedTurns !== undefined) config.config.unattended_turns = opts.unattendedTurns;
     const store = new RoomStore(dir);
+    if (opts?.appendDelayMs !== undefined) {
+      // A real append is I/O and can take a while. Delaying the *supervisor* append is what makes the window
+      // reachable: `interject` yields there, so a wave that settles in that time is one the line has already
+      // passed the liveness check for (#134).
+      const append = store.appendMessage.bind(store);
+      store.appendMessage = async (msg) => {
+        if (msg.kind === "user") await new Promise((resolve) => setTimeout(resolve, opts.appendDelayMs));
+        return append(msg);
+      };
+    }
     const pi = new FakePiAgentClient();
     const telemetry = new RecordingTelemetry();
     const loop = new TurnLoop({
@@ -1492,6 +1504,66 @@ describe("a human line joins the wave already running (#100)", () => {
   });
 
   // #118: a steer reaches the turns in flight, and a mention of anyone else waits for the next wave.  // Before this, the resolved mention list was dropped: the room looked like it ignored the human.
+  test("a mention of an idle agent is dispatched now, before the held turn is released (#134)", async () => {
+    await harness(
+      async ({ loop, pi }) => {
+        pi.script("dev1", [{ lastText: "sketched A and B", hold: true }]);
+        pi.script("reviewer", [{ lastText: "reviewed both" }]);
+
+        const chain = loop.submit("@dev1 sketch the two options");
+        await waitUntil(() => pi.calls.some((c) => c.op === "prompt"), 2000);
+
+        expect(await loop.interject("@reviewer look at the sketch when it lands")).toBe(true);
+        // The whole of the change: the named agent's turn exists while dev1's is still held. Asserted before
+        // the release, because after it the two orderings look identical — that is why the old case passed.
+        await waitUntil(() => pi.calls.some((c) => c.op === "prompt" && c.agentId === "reviewer"), 2000);
+        const reviewerPrompt = pi.calls.find((c) => c.op === "prompt" && c.agentId === "reviewer");
+        expect((reviewerPrompt!.payload as { streamingBehavior?: string }).streamingBehavior).toBe("followUp");
+        // dev1 keeps the one dispatch it had plus the steer #100 already gave it: the named agent's new turn is
+        // beside that, not instead of it.
+        const dev1Shapes = pi.calls
+          .filter((c) => c.op === "prompt" && c.agentId === "dev1")
+          .map((c) => (c.payload as { streamingBehavior?: string }).streamingBehavior);
+        expect(dev1Shapes).toEqual(["followUp", "steer"]);
+
+        pi.release("dev1", "sketched A and B");
+        const result = await chain;
+
+        const toReviewer = pi.calls.filter((c) => c.op === "prompt" && c.agentId === "reviewer");
+        expect(toReviewer).toHaveLength(1);
+        expect((toReviewer[0]!.payload as { message: string }).message).toContain("look at the sketch when it lands");
+        // Two dispatched turns: the original and the one the line started. The steer costs none.
+        expect(result.hopCount).toBe(2);
+        expect(result.status).toBe("completed");
+      },
+      { agents: [dev1, dev2, reviewer], leadless: true, interject: true },
+    );
+  });
+
+  test("the agent in flight is steered, not dispatched a second time, by a line that also names an idle one (#134)", async () => {
+    await harness(
+      async ({ loop, pi }) => {
+        pi.script("dev1", [{ lastText: "still sketching", hold: true }]);
+        pi.script("reviewer", [{ lastText: "looked at it" }]);
+
+        const chain = loop.submit("@dev1 sketch it");
+        await waitUntil(() => pi.calls.some((c) => c.op === "prompt"), 2000);
+      before: expect(await loop.interject("@dev1 keep going, @reviewer take a look")).toBe(true);
+        await waitUntil(() => pi.calls.some((c) => c.op === "prompt" && c.agentId === "reviewer"), 2000);
+        pi.release("dev1", "still sketching");
+        await chain;
+
+        const forDev1 = pi.calls
+          .filter((c) => c.op === "prompt" && c.agentId === "dev1")
+          .map((c) => (c.payload as { streamingBehavior?: string }).streamingBehavior);
+        // One dispatch and one steer: a second dispatch would be a third agent turn for one line.
+        expect(forDev1).toEqual(["followUp", "steer"]);
+        expect(pi.calls.filter((c) => c.op === "prompt" && c.agentId === "reviewer")).toHaveLength(1);
+      },
+      { agents: [dev1, dev2, reviewer], leadless: true, interject: true },
+    );
+  });
+
   test("a mention of an agent with no turn in flight is dispatched at the next wave head", async () => {
     await harness(
       async ({ loop, pi }) => {
@@ -1540,6 +1612,295 @@ describe("a human line joins the wave already running (#100)", () => {
     );
   });
 
+  test("a turn started mid-wave counts toward the ceiling, so the room stops on the configured count (#134)", async () => {
+    const ceiling = 2;
+    await harness(
+      async ({ loop, pi, msgs }) => {
+        pi.script("dev1", [{ lastText: "@dev2 take the second half", hold: true }]);
+        pi.script("dev2", [{ lastText: "@reviewer look when you can", hold: true }]);
+        pi.script("reviewer", [{ lastText: "@dev1 and @dev2 both?" }]);
+
+        const chain = loop.submit("@dev1 start");
+        await waitUntil(() => pi.calls.some((c) => c.op === "prompt"), 2000);
+        // Mid-wave: the line resets the count because the human spoke, and the turn it starts is spent from it.
+        expect(await loop.interject("@dev2 go")).toBe(true);
+        await waitUntil(() => pi.calls.some((c) => c.op === "prompt" && c.agentId === "dev2"), 2000);
+
+        pi.release("dev1", "@dev2 take the second half");
+        pi.release("dev2", "@reviewer look when you can");
+        const result = await chain;
+
+        // Two dispatched turns after the human's line — dev2's mid-wave turn and the one dev2's reply opened —
+        // and the room stops there. If the mid-wave turn did not count, the count would be one and the room
+        // would take another wave instead of stopping.
+        expect(result.ceiling).toEqual({ turns: ceiling, lastSpeakerId: "dev2" });
+        const notices = (await msgs()).filter((m) => m.kind === "notice").map((m) => m.text);
+        expect(notices).toContain(`${ceiling} turns since you last spoke (unattended_turns=${ceiling}) — waiting for you`);
+        expect(pi.calls.filter((c) => c.op === "prompt" && c.agentId === "reviewer")).toHaveLength(0);
+      },
+      { agents: [dev1, dev2, reviewer], leadless: true, interject: true, unattendedTurns: ceiling },
+    );
+  });
+
+  test("a turn started mid-wave is a dispatched turn: the hop count grows by it, and by nothing else (#134)", async () => {
+    await harness(
+      async ({ loop, pi }) => {
+        pi.script("dev1", [{ lastText: "still going", hold: true }]);
+        pi.script("dev2", [{ lastText: "done with that" }]);
+
+        const chain = loop.submit("@dev1 start");
+        await waitUntil(() => pi.calls.some((c) => c.op === "prompt"), 2000);
+        await loop.interject("@dev2 take it");
+        await waitUntil(() => pi.calls.some((c) => c.op === "prompt" && c.agentId === "dev2"), 2000);
+        pi.release("dev1", "still going");
+        const result = await chain;
+
+        // One dispatch for the submit, one for the mid-wave line; the steer dev1 also received costs none.
+        const dispatched = pi.calls.filter(
+          (c) => c.op === "prompt" && (c.payload as { streamingBehavior?: string }).streamingBehavior !== "steer",
+        );
+        expect(result.hopCount).toBe(dispatched.length);
+        expect(result.hopCount).toBe(2);
+      },
+      { agents: [dev1, dev2], leadless: true, interject: true },
+    );
+  });
+
+  test("a second line naming an agent that now runs is a steer, not a third turn (#134)", async () => {
+    await harness(
+      async ({ loop, pi }) => {
+        pi.script("dev1", [{ lastText: "busy", hold: true }]);
+        pi.script("dev2", [{ lastText: "handled", hold: true }]);
+
+        const chain = loop.submit("@dev1 start");
+        await waitUntil(() => pi.calls.some((c) => c.op === "prompt"), 2000);
+        await loop.interject("@dev2 first ask");
+        await waitUntil(() => pi.calls.some((c) => c.op === "prompt" && c.agentId === "dev2"), 2000);
+        await loop.interject("@dev2 second ask");
+
+        pi.release("dev1", "busy");
+        pi.release("dev2", "handled");
+        const result = await chain;
+
+        const forDev2 = pi.calls
+          .filter((c) => c.op === "prompt" && c.agentId === "dev2")
+          .map((c) => (c.payload as { streamingBehavior?: string }).streamingBehavior);
+        // One dispatch, one steer: one agent still gets one turn at a time.
+        expect(forDev2).toEqual(["followUp", "steer"]);
+        expect(result.hopCount).toBe(2);
+      },
+      { agents: [dev1, dev2], leadless: true, interject: true },
+    );
+  });
+
+  test("a mid-wave line naming more agents than a wave limit dispatches them all, as a wave does today (#134)", async () => {
+    // The room has no wave-size setting of its own; the one bound is the ceiling, and the wave case above covers
+    // it. What this pins is the parity: with no bound reached, every named agent is dispatched at once, exactly as
+    // `@dev2 @reviewer` in one submit would be.
+    await harness(
+      async ({ loop, pi }) => {
+        for (const a of [dev1, dev2, reviewer]) pi.script(a.id, [{ lastText: "ok", hold: true }]);
+
+        const chain = loop.submit("@dev1 start");
+        await waitUntil(() => pi.calls.some((c) => c.op === "prompt"), 2000);
+        await loop.interject("@dev2 @reviewer both of you");
+        await waitUntil(() => pi.calls.filter((c) => c.op === "prompt").length >= 4, 2000);
+
+        // Dispatch calls only: dev1 also took a steer, which is not a turn.
+        const dispatched = pi.calls
+          .filter((c) => c.op === "prompt" && (c.payload as { streamingBehavior?: string }).streamingBehavior !== "steer")
+          .map((c) => c.agentId)
+          .sort();
+        expect(dispatched).toEqual(["dev1", "dev2", "reviewer"]);
+
+        for (const a of [dev1, dev2, reviewer]) pi.release(a.id, "ok");
+        const result = await chain;
+        expect(result.hopCount).toBe(3);
+      },
+      { agents: [dev1, dev2, reviewer], leadless: true, interject: true },
+    );
+  });
+
+  test("a failed mid-wave turn does not abandon the others the same line started (#134)", async () => {
+    await harness(
+      async ({ loop, pi, msgs }) => {
+        // One line starts two turns; the first fails (an aborted turn settles `null`) while the second is still
+        // in flight. The failure ends the chain, and the chain must still wait for the turn it started — the
+        // batch was taken off `midWaveTurns` before the first result was read, so a bail-out here would leave the
+        // second turn writing into a room that had reported the run over.
+        pi.script("dev1", [{ lastText: "holding the floor", hold: true }]);
+        pi.script("dev2", [{ lastText: "gone", aborted: true }]);
+        pi.script("reviewer", [{ lastText: "my finding stands", hold: true }]);
+
+        const chain = loop.submit("@dev1 start");
+        await waitUntil(() => pi.calls.some((c) => c.op === "prompt"), 2000);
+        expect(await loop.interject("@dev2 @reviewer inspect")).toBe(true);
+        await waitUntil(
+          () => pi.calls.filter((c) => c.op === "prompt" && c.agentId === "reviewer").length === 1,
+          2000,
+        );
+
+        pi.release("dev1", "holding the floor");
+        let settledEarly = false;
+        void chain.then(() => { settledEarly = true; });
+        await new Promise((r) => setTimeout(r, 50));
+        // The aborted turn ended the chain; the held one is still writing, so the chain cannot be done yet.
+        expect(settledEarly).toBe(false);
+
+        pi.release("reviewer", "my finding stands");
+        const result = await chain;
+        expect(result.status).toBe("halted");
+        const said = (await msgs()).filter((m) => m.kind === "agent" && m.from === "reviewer").map((m) => m.text);
+        expect(said).toEqual(["my finding stands"]);
+      },
+      { agents: [dev1, dev2, reviewer], leadless: true, interject: true },
+    );
+  });
+
+  test("a mid-wave dispatch that throws is not a silent loss (#134)", async () => {
+    // `runTurn` notifies the chain state before its own try/catch, so a failure there rejects the dispatch. On the
+    // wave path that rejection propagates through `Promise.all`; on the mid-wave path the loop awaits each settle
+    // individually, and swallowing it outright would leave the room with no record that the agent never spoke.
+    let armed = false;
+    const dir = await mkdtemp(join(tmpdir(), "ah-134-throw-"));
+    try {
+      const config = makeConfig(12, [dev1, dev2], "lead", "anyone", true, true);
+      const store = new RoomStore(dir);
+      const pi = new FakePiAgentClient();
+      const loop = new TurnLoop({
+        config,
+        store,
+        pi,
+        telemetry: new RecordingTelemetry(),
+        onChainState: () => {
+          // One shot: the failure this pins is the mid-wave dispatch's, not the room's later state writes.
+          if (armed) {
+            armed = false;
+            throw new Error("state write failed");
+          }
+        },
+      });
+      for (const a of config.allAgents) await pi.spawn(a, { cwd: dir });
+      pi.script("dev1", [{ lastText: "still working", hold: true }]);
+      pi.script("dev2", [{ lastText: "never mind" }]);
+
+      const chain = loop.submit("@dev1 start");
+      await waitUntil(() => pi.calls.some((c) => c.op === "prompt"), 2000);
+      armed = true; // the next dispatched turn fails before it is ever prompted
+      expect(await loop.interject("@dev2 take it")).toBe(true);
+      pi.release("dev1", "still working");
+      const result = await chain;
+
+      // Not an unhandled rejection (the test process would report it), and not a claim that dev2 reported.
+      expect(result.status).toBe("halted");
+      const said = (await store.readMessages()).messages.filter((m) => m.kind === "agent" && m.from === "dev2");
+      expect(said).toHaveLength(0);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("a line arriving at the moment the wave finishes is never dispatched onto the finished chain (#134)", async () => {
+    await harness(
+      async ({ loop, pi, msgs }) => {
+        // A supervisor line's append is delayed here, so the line is genuinely mid-flight when the chain ends: it
+        // has passed the liveness check and is inside its append. The room must not report done with that turn
+        // unprompted-or-unrecorded — it either runs and its reply is recorded, or it is announced. The re-check
+        // before the dispatch loop is what decides; without it, `prompted` here is 0 and nothing is announced.
+        pi.script("lead", [{ lastText: "closing it out", hold: true }]);
+        pi.script("reviewer", [{ lastText: "I inspected it" }]);
+
+        const chain = loop.submit("@lead wrap up");
+        await waitUntil(() => pi.calls.some((c) => c.op === "prompt"), 2000);
+
+        pi.release("lead", "DONE");
+        const joined = loop.interject("@reviewer inspect it");
+        const result = await chain;
+
+        // What the room claims is done at the moment it reports: every dispatch it started has its reply recorded.
+        // A turn started after this point is one nothing awaits and nothing routes.
+        const prompted = pi.calls.filter((c) => c.op === "prompt" && c.agentId === "reviewer").length;
+        const said = (await msgs()).filter((m) => m.kind === "agent" && m.from === "reviewer").length;
+        expect(said).toBe(prompted);
+
+        const returned = await joined;
+        expect(result.status).toBe("completed");
+        // The line is accounted for one way or the other; silence is the failure this pins.
+        const notices = (await msgs()).filter((m) => m.kind === "notice").map((m) => m.text);
+        expect(prompted > 0 || notices.some((t) => t.includes("inspect it"))).toBe(true);
+        expect(returned).toBe(true);
+      },
+      { agents: [dev1, dev2, reviewer], interject: true, appendDelayMs: 5 },
+    );
+  });
+
+  test("a line that arrives as the wave finishes does not dispatch onto a chain already reporting done (#134)", async () => {
+    await harness(
+      async ({ loop, pi, msgs }) => {
+        // The room's own input path does not await `interject` (`src/index.ts`), and `interject` yields on its append
+        // before it dispatches. Here the `DONE` settles during that yield, so the line's dispatch races the chain's
+        // finish. The room must not report the chain over while a turn the line started is still writing: that is
+        // the same guarantee the held-turn case pins, reached through the race instead of through a held wave.
+        pi.script("lead", [{ lastText: "closing it out", hold: true }]);
+        pi.script("reviewer", [{ lastText: "I inspected it", hold: true }]);
+
+        const chain = loop.submit("@lead wrap up");
+        await waitUntil(() => pi.calls.some((c) => c.op === "prompt"), 2000);
+
+        // Released first, not awaited: the same order the terminal produces.
+        pi.release("lead", "DONE");
+        const joined = loop.interject("@reviewer inspect it");
+        let finished = false;
+        void chain.then(() => { finished = true; });
+        await new Promise((r) => setTimeout(r, 50));
+        // The line's turn is in flight and held: the chain cannot be done yet.
+        expect(finished).toBe(false);
+
+        pi.release("reviewer", "I inspected it");
+        const result = await chain;
+        await joined;
+
+        expect(result.status).toBe("completed");
+        // Recorded once, by `runTurn` when it settled — not a second time by whoever awaited it.
+        const said = (await msgs()).filter((m) => m.kind === "agent" && m.from === "reviewer").map((m) => m.text);
+        expect(said).toEqual(["I inspected it"]);
+      },
+      { agents: [dev1, dev2, reviewer], interject: true },
+    );
+  });
+
+  test("a mid-wave turn still running when the chain ends is awaited before the room reports done (#134)", async () => {
+    await harness(
+      async ({ loop, pi, msgs }) => {
+        // The lead's `DONE` ends the chain while the mid-wave turn is still in flight. The room must not report
+        // the chain finished while a turn it started is still writing: `runTurn` appends the reply on settle, so
+        // a chain that returns first leaves a write arriving after it.
+        pi.script("lead", [{ lastText: "closing it out", hold: true }]);
+        pi.script("reviewer", [{ lastText: "my finding stands", hold: true }]);
+
+        const chain = loop.submit("@lead wrap up");
+        await waitUntil(() => pi.calls.some((c) => c.op === "prompt"), 2000);
+        expect(await loop.interject("@reviewer anything to add?")).toBe(true);
+        await waitUntil(() => pi.calls.some((c) => c.op === "prompt" && c.agentId === "reviewer"), 2000);
+
+        pi.release("lead", "DONE");
+        let settledEarly = false;
+        void chain.then(() => { settledEarly = true; });
+        // Long enough that a chain which abandoned the turn would have returned by now.
+        await new Promise((r) => setTimeout(r, 50));
+        expect(settledEarly).toBe(false);
+
+        pi.release("reviewer", "my finding stands");
+        const result = await chain;
+
+        expect(result.status).toBe("completed");
+        const said = (await msgs()).filter((m) => m.kind === "agent" && m.from === "reviewer").map((m) => m.text);
+        expect(said).toEqual(["my finding stands"]);
+      },
+      { agents: [dev1, dev2, reviewer], interject: true },
+    );
+  });
+
   test("a queued mention the chain ends before dispatching is one notice, not a silent drop", async () => {
     await harness(
       async ({ loop, pi, msgs }) => {
@@ -1564,7 +1925,9 @@ describe("a human line joins the wave already running (#100)", () => {
         expect(dropped[0]).toContain(long);
         expect(result.status).toBe("completed");
       },
-      { agents: [dev1, dev2, reviewer], interject: true },
+      // The queue this notice speaks for is reachable one way since #134: a mid-wave line the room's brake
+      // refuses, which is the hop cap here. A line that fits is dispatched now and nothing is ever dropped.
+      { agents: [dev1, dev2, reviewer], interject: true, maxHops: 1 },
     );
   });
 
@@ -1629,6 +1992,26 @@ describe("a human line joins the wave already running (#100)", () => {
 
         const notices = (await msgs()).filter((m) => m.kind === "notice").map((m) => m.text);
         expect(notices.filter((t) => t.includes("reviewer") && t.includes("Got it"))).toHaveLength(1);
+      },
+      { agents: [dev1, dev2, reviewer], leadless: true, interject: true },
+    );
+  });
+
+  test("a room fault blocks an immediate mid-wave dispatch (#134)", async () => {
+    await harness(
+      async ({ loop, pi }) => {
+        pi.script("dev1", [{ lastText: "still working", hold: true }]);
+        pi.script("reviewer", [{ lastText: "should not start" }]);
+
+        const chain = loop.submit("@dev1 start");
+        await waitUntil(() => pi.calls.some((c) => c.op === "prompt" && c.agentId === "dev1"), 2000);
+        loop.stopDispatching();
+        expect(await loop.interject("@reviewer inspect")).toBe(true);
+        pi.release("dev1", "still working");
+        const result = await chain;
+
+        expect(pi.calls.filter((c) => c.op === "prompt" && c.agentId === "reviewer")).toHaveLength(0);
+        expect(result.status).toBe("halted");
       },
       { agents: [dev1, dev2, reviewer], leadless: true, interject: true },
     );

@@ -1127,6 +1127,63 @@ before dispatching is announced once, quoting the words that went nowhere, becau
 other copy of them — `dropQueuedInput` in `src/turn-loop.ts` is that one place, called from `runChain`'s
 `finally`.
 
+**Amendment (#134, 2026-12-07).** A line typed mid-wave that named an agent with no turn in flight waited for
+the next wave head (#118), so the agent the human named sat idle for the whole of a wave it had nothing to do
+with — the case the room's own prompts invite, "@dev2 check what @dev1 just did" typed while dev1 still works.
+`TurnLoop.interject` now dispatches those mentions immediately: it starts the turn itself, because the loop is
+awaiting the wave it is already running and nothing else can, and records it in `midWaveTurns` for the loop to
+settle and route through `routeReply`, so a `DONE` and the unreported-report rule are honoured in one place and
+a mention in that reply earns a wave. Two consequences the queue did not have. The turn is a dispatch, so it
+costs a hop and a ceiling turn, and it is **cut by the budget a wave is cut by**: `budget()` is the one rule
+both paths ask, and a line that does not fit is queued, so refusing to dispatch is announced by the notice that
+already existed. And `runChain`'s `finally` awaits `midWaveTurns` before it reports done, because a turn the
+chain started that is still writing when the chain returns is a write arriving after the room said the run was
+over.
+
+**Rejected:** keeping the queue and draining it first at the next wave head (that is the bug — the named agent
+is idle for a whole wave, and the room already knows who was asked for); treating the mid-wave mentions as a
+*second* submit, so they run in their own chain (the hop counter and the ceiling would be per chain again, D47's
+whole point, and `@dev1 keep going, @dev2 look` would become two conversations); dispatching without asking the
+budget (a typed line would be a way around a limit the human set — a wave is cut, so a line must be too); and
+letting the turn settle outside the loop, route nothing and record itself (the reply would show in the
+transcript with no `DONE` seen and no report owed, and `runTurn` already appends it, so recording it again
+wrote it twice).
+
+**Cost.** The loop now has a second source of turns in flight, so a mid-wave line can put more than one agent in
+`active` at a time and the room's wording for "one turn per agent" is enforced by `active`, not by the wave.
+A refused line still waits for a wave head that may never come, which is the old notice's job and unchanged.
+
+**Amendment (#134, second pass).** `src/index.ts` does not await `interject`, and `interject` yields before it
+dispatches. A wave that settles a `DONE` in one of those yields finishes the chain, and a dispatch after that
+is a turn nothing awaits and nothing routes, on a chain that has already reported done. The guarantee is now
+**"once `finish` begins, no dispatch"**, not "a release before the `interject` call always prevents one": a
+line that arrived while the room was live is honoured or announced, and never silently dropped. Three things
+hold it. `finish` clears `currentChain` before its first await, so a yielded line can see the chain is over.
+`interject` re-checks `currentChain` synchronously, immediately before the dispatch loop, and a line that fails
+the check is announced with the drop notice (one `lineNotDispatched` wording, shared with `dropQueuedInput`).
+And the settled mid-wave batch syncs its replies as context for the agents it did not address, as a wave does —
+without that, a mid-wave agent's reply was the one path in the room whose words nobody else heard.
+
+**Rejected:** waiting on an in-flight `interject` from `runChain`'s `finally` (a `takingIn` counter, tried and
+removed: with the synchronous re-check in place it changed no outcome in any test or probe, so it was a second
+mechanism guarding a window the first one already closed); asserting that a release before the `interject` call
+always prevents a dispatch (not a property the room has — a line legitimately in flight when the wave settles
+has already been accepted, and queueing then announcing is what the room promises for it, which is why the
+older expectation of zero prompts was wrong).
+
+**Test seam.** `test/turn-loop.test.ts`'s harness can delay a supervisor line's append (`appendDelayMs`). A
+real append is I/O and takes time, but the fake settles fast enough that without the delay the window is never
+reachable in a test — so a case that does not delay it passes whichever way the fix is written.
+
+**A mid-wave dispatch that rejects is `null`, not an unhandled rejection.** `runTurn` notifies the chain state
+before its own `try`, so a state-write failure rejects `dispatch` with no notice ever appended. On the wave path
+`Promise.all` propagates that; on the mid-wave path `interject` is called fire-and-forget from `src/index.ts`, so
+propagating it would be an unhandled rejection. The promise handed to the loop is therefore `.catch(() => null)`
+— the same verdict a turn that never reported carries — and the chain halts rather than claiming a report. The
+accepted cost: on that path the room says nothing about the failed write, because the write is what failed.
+`test/turn-loop.test.ts` pins the verdict and the absence of a stray report (a one-shot `onChainState` throw at
+the mid-wave dispatch); the notice is not asserted, because there may be nowhere to write it.
+
 ## D48 — The room can run without a lead, and only the human's `DONE` closes it
 
 **Context.** `lead` was a required field and the human's role was to watch. The lead owned every termination
