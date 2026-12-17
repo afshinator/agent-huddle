@@ -39,8 +39,8 @@ export function paneScript(opts: { stream: string; inbox: string | null }): stri
  * The coordinator's status note is read by the reader itself rather than tailed here, because in raw mode a
  * background tail would draw into the line the human is editing.
  */
-export function inputScript(opts: { roomPane: string; status: string; bun: string; strip: string }): string {
+export function inputScript(opts: { roomPane: string; status: string; ack: string; bun: string; strip: string }): string {
   const clear = `printf '\\033[2J\\033[H'`;
-  const exec = `exec ${shellWord(opts.bun)} ${shellWord(opts.strip)} --room ${shellWord(opts.roomPane)} --status ${shellWord(opts.status)}`;
+  const exec = `exec ${shellWord(opts.bun)} ${shellWord(opts.strip)} --room ${shellWord(opts.roomPane)} --status ${shellWord(opts.status)} --ack ${shellWord(opts.ack)}`;
   return `${clear}\n${exec}\n`;
 }

@@ -141,6 +141,9 @@ async function main(): Promise<void> {
     // #124: the boot probe comes back through this reader like any other line; it is the room checking that
     // typing here can reach it, so it is swallowed rather than submitted.
     if (coordinator.receiptLine(line)) return;
+    // #147: the room has this line, and says so before anything else can drop it. The strip holds the text until
+    // this count moves, because `herdr pane run` answering zero is evidence of a write, not of a read.
+    coordinator.noteHumanLine();
     // #115: a pasted block crosses this reader as one framed line, so it is decoded before the trim that
     // exists for typed lines. A block keeps its leading spaces, its blank lines and its trailing spaces; a
     // typed line is trimmed exactly as it always was, and `DONE` still means DONE either way.

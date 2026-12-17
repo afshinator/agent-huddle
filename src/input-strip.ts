@@ -12,6 +12,7 @@
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { frameMessage, type Action, InputBuffer } from "./input-buffer";
+import { ACK_TIMEOUT_MS, parseAck } from "./input-ack";
 import { INPUT_ROWS } from "./layout";
 
 const CLEAR = "\u001b[2J\u001b[H";
@@ -27,6 +28,12 @@ export interface SendOptions {
 export interface StripOptions {
   roomPane: string;
   status: string | null;
+  /** The room's receipt file: the count of human lines its reader has taken (#147). */
+  ack?: string | null;
+  /** How long an unacknowledged line is given before it is taken back. */
+  ackTimeoutMs?: number;
+  /** The clock the receipt wait reads, so a test does not sleep. */
+  now?: () => number;
   /** The terminal's own height. Defaults to what this process's stdout reports (#125). */
   rows?: number;
   /** How this program hands a finished message to the room pane. Injected so a test can watch it. */
@@ -72,6 +79,10 @@ export function herdrSend(roomPane: string, opts: SendOptions = {}): (line: stri
 export class Strip {
   private readonly input = new InputBuffer();
   private statusText = "";
+  /** Lines handed to the room and not yet acknowledged by its reader (#147). */
+  private pending: { texts: string[]; block: boolean; baseline: number; at: number } | null = null;
+  /** What the strip says above the prompt when a line did not arrive; cleared by the next keystroke. */
+  private notice = "";
   /** The terminal's height. `INPUT_ROWS` is only the answer when the terminal cannot give one. */
   private height: number;
 
@@ -88,6 +99,8 @@ export class Strip {
 
   /** One read of bytes. Returns true when the strip should end. */
   feed(chunk: string): boolean {
+    // The note about the last line goes on the first keystroke after it, like the room's own note.
+    this.notice = "";
     for (const action of this.input.feed(chunk)) {
       if (this.apply(action)) return true;
     }
@@ -104,9 +117,23 @@ export class Strip {
           this.render();
           return false;
         }
+        // Read the receipt before the write, not after: the room can take the line and count it while herdr is
+        // still returning, and a baseline read after the send would swallow that acknowledgement — the strip would
+        // then take back a line the room already had.
+        const baseline = this.ackNow();
+        const at = this.clock();
         this.deliver(frameMessage(text));
         // Nothing is painted for a send that worked: the room's transcript shows the line, which is how every chat
         // client confirms a message. Only a send that failed is said out loud (#126).
+        // A send that herdr accepted is not a line the room read (#147): the text is held until the room's own
+        // count moves, so a line written into a pane nobody reads comes back instead of vanishing. A second line
+        // sent while the first is unacknowledged joins the same batch, so a fast typist loses neither.
+        if (this.opts.ack !== null && this.opts.ack !== undefined && baseline !== null) {
+          this.pending =
+            this.pending === null
+              ? { texts: [text], block: action.block, baseline, at }
+              : { ...this.pending, texts: [...this.pending.texts, text], block: this.pending.block || action.block };
+        }
         this.statusText = "";
         this.render();
         return false;
@@ -124,7 +151,57 @@ export class Strip {
 
   /** Read the status note and repaint if it changed; the poll is the pane's paint, not a fact about the room. */
   statusNow(): void {
+    this.checkAck();
     this.status();
+  }
+
+  /** The count of human lines the room has read, or null when it cannot say (#147). */
+  private ackNow(): number | null {
+    if (this.opts.ack === null || this.opts.ack === undefined) return null;
+    try {
+      const text = readFileSync(this.opts.ack, "utf8");
+      // A missing file or an empty one is not a failed line: it is a room that keeps no receipt, or a read that
+      // landed inside the room's own write. Claiming the room dropped the line on that evidence would take back a
+      // line it may well have taken, which is worse than the silence.
+      if (text.trim() === "") return null;
+      return parseAck(text);
+    } catch {
+      return null;
+    }
+  }
+
+  private clock(): number {
+    return (this.opts.now ?? (() => performance.now()))();
+  }
+
+  /**
+   * Take an unacknowledged line back out of the room's hands.
+   *
+   * The text goes back into the box rather than being lost, because a room that stopped reading its stdin cannot be
+   * told apart from one that never saw the write: the human's line is the only copy, and the next attempt is theirs
+   * to make once something is said (#147).
+   */
+  private checkAck(): void {
+    const pending = this.pending;
+    if (pending === null) return;
+    // The receipt is a count, so it says how many of this batch the room took, not merely that something arrived.
+    const counted = this.ackNow();
+    if (counted === null) return;
+    const taken = counted - pending.baseline;
+    if (taken >= pending.texts.length) {
+      this.pending = null;
+      return;
+    }
+    const waited = this.clock() - pending.at;
+    if (waited < (this.opts.ackTimeoutMs ?? ACK_TIMEOUT_MS)) return;
+    // Only the lines the room did not count come back: the ones it did take are already in the transcript, and a
+    // restored copy of those would be the human sending them twice.
+    const lost = pending.texts.slice(Math.max(0, taken));
+    this.pending = null;
+    this.input.buffer = lost.join("\n");
+    this.input.block = pending.block;
+    this.notice = `the room did not take that line (pane ${this.opts.roomPane}) — it is back in the box`;
+    this.render();
   }
 
   private deliver(line: string): void {
@@ -149,8 +226,9 @@ export class Strip {
   render(): void {
     const fromRoom = this.status();
     // The room's own note is the only thing that goes above the prompt: it says what became of the last line when
-    // something went wrong. A send that worked says nothing here — the transcript already has it.
-    const status = fromRoom;
+    // something went wrong. A send that worked says nothing here — the transcript already has it. The strip's own
+    // notice is what the room cannot say about itself: that it never took the line (#147).
+    const status = this.notice !== "" ? this.notice : fromRoom;
     const rows = this.height;
     // Nothing permanent is painted but the prompt and what is being typed. A pane two rows tall spends half its
     // height on anything else, and a hint nobody can dismiss is text the human has already read: the keys are
@@ -194,7 +272,11 @@ export function main(argv: readonly string[]): number {
     process.stderr.write("input strip: --room <pane id> is required\n");
     return 1;
   }
-  const strip = new Strip({ roomPane, status: value(argv, "--status") || null });
+  const strip = new Strip({
+    roomPane,
+    status: value(argv, "--status") || null,
+    ack: value(argv, "--ack") || null,
+  });
 
   process.stdin.setRawMode?.(true);
   process.stdin.resume();

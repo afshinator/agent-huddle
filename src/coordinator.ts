@@ -11,6 +11,7 @@ import { startRoom } from "./startup";
 import type { PiAgentClient, SessionStats } from "./seams/pi-agent-client";
 import { AgentStream } from "./agent-stream";
 import { herdrSend } from "./input-strip";
+import { formatAck } from "./input-ack";
 import { PaneInbox } from "./pane-inbox";
 import { inputScript, paneScript } from "./pane-command";
 import type { HerdrPaneManager } from "./seams/herdr-pane-manager";
@@ -189,6 +190,9 @@ export class Coordinator {
   private readonly probeTimeoutMs: number;
   /** Where the coordinator records what happened to a typed line, for the input pane to tail. */
   private inputStatusPath: string | null = null;
+  /** Where the room writes the count of human lines its reader has taken (#147). */
+  private inputAckPath: string | null = null;
+  private inputAckCount = 0;
   /**
    * The strip program the pane was opened for, as the room generated it (#138).
    *
@@ -489,6 +493,22 @@ export class Coordinator {
     if (this.receipt === null || line !== this.receipt.nonce) return false;
     this.receipt.hit();
     return true;
+  }
+
+  /**
+   * Record that a human line reached this reader (#147).
+   *
+   * This count is the only evidence a strip can get that its write landed. `herdr pane run` answers for the write
+   * and not for the read, so a line handed to a pane this room no longer reads looks exactly like a delivered one;
+   * the reader is the one place that knows the difference, and the strip holds the line until this moves.
+   */
+  noteHumanLine(): void {
+    const path = this.inputAckPath;
+    if (path === null) return;
+    this.inputAckCount += 1;
+    void writeFile(path, formatAck(this.inputAckCount), "utf8").catch((error: unknown) => {
+      this.telemetry.log("warn", "input ack write failed", { error: errorMessage(error) });
+    });
   }
 
   /**
@@ -1157,11 +1177,16 @@ export class Coordinator {
     const roomPane = process.env.HERDR_PANE_ID;
     if (roomPane === undefined || roomPane === "") return;
     const statusPath = join(this.config.config.room_dir, "input-status");
+    const ackPath = join(this.config.config.room_dir, "input-ack");
     const scriptPath = join(this.config.config.room_dir, "input.sh");
     // One value for the file that is exec'd and the string the watch looks for (#138).
     const stripPath = join(import.meta.dir, "input-strip.ts");
     try {
       await writeFile(statusPath, "", "utf8");
+      // The receipt starts at zero and only this room writes it (#147): a strip reads it to learn whether the line
+      // it just handed over was taken, which herdr's exit status cannot say.
+      await writeFile(ackPath, formatAck(0), "utf8");
+      this.inputAckCount = 0;
       // The strip runs this repo's reader, so the script that a pane runs is two lines: clear, then exec it
       // in that terminal (#115). `process.execPath` is the interpreter already running the room.
       await writeFile(
@@ -1169,6 +1194,7 @@ export class Coordinator {
         inputScript({
           roomPane,
           status: statusPath,
+          ack: ackPath,
           bun: process.execPath,
           strip: stripPath,
         }),
@@ -1183,6 +1209,7 @@ export class Coordinator {
         command: ["bash", scriptPath],
       });
       this.inputStatusPath = statusPath;
+      this.inputAckPath = ackPath;
       this.inputStripPath = stripPath;
       // The pane the room's stdin lives in, kept for the boot probe (#124).
       this.roomPaneId = roomPane;

@@ -41,6 +41,7 @@ describe("paneCommand", () => {
     const script = inputScript({
       roomPane: "w1:p1",
       status: "/r/input-status",
+      ack: "/r/input-ack",
       bun: "/bin/bun",
       strip: "/repo/src/input-strip.ts",
     });
@@ -51,6 +52,8 @@ describe("paneCommand", () => {
     expect(script).toContain("exec '/bin/bun' '/repo/src/input-strip.ts'");
     expect(script).toContain("--room 'w1:p1'");
     expect(script).toContain("--status '/r/input-status'");
+    // The receipt the strip holds a sent line against (#147).
+    expect(script).toContain("--ack '/r/input-ack'");
     // No line reader here any more, and no clock: a block's boundary is the read, not a wait.
     expect(script).not.toContain("read -r -e");
     expect(script).not.toMatch(/sleep|--timeout|wait-output/);

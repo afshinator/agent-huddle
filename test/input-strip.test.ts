@@ -1,9 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { rmSync, writeFileSync } from "node:fs";
+import { rmSync, writeFileSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { unframeMessage } from "../src/input-buffer";
+import { ACK_TIMEOUT_MS, formatAck } from "../src/input-ack";
 import { Strip, herdrSend } from "../src/input-strip";
 
 /**
@@ -304,5 +305,186 @@ describe("a send that worked says nothing in the pane, because the transcript al
     expect(painted).not.toContain("sent");
     s.feed("x");
     expect(painted.endsWith("> x")).toBe(true);
+  });
+});
+
+/**
+ * #147: herdr's exit status is evidence of a write, not of a read.
+ *
+ * A line that reached the pane but not the room looked exactly like a delivered one, and the box had already been
+ * cleared: the human's text was the only copy and it was gone. The room now counts the lines its reader takes, and
+ * the strip holds a sent line against that count until it moves.
+ */
+describe("a line the room never takes comes back into the box (#147)", () => {
+  function rig(
+    startCount: number,
+    onSend?: () => void,
+  ): {
+    s: Strip;
+    sent: string[];
+    painted: () => string;
+    advance: (ms: number) => void;
+    ack: (count: number) => void;
+    blank: () => void;
+  } {
+    const dir = mkdtempSync(join(tmpdir(), "ah-strip-ack-"));
+    const ackFile = join(dir, "input-ack");
+    writeFileSync(ackFile, formatAck(startCount));
+    const sent: string[] = [];
+    let painted = "";
+    let now = 0;
+    const s = new Strip({
+      roomPane: "w1:p1",
+      status: null,
+      ack: ackFile,
+      rows: 12,
+      now: () => now,
+      send: (line) => {
+        sent.push(line);
+        onSend?.();
+      },
+      out: (text) => void (painted = text),
+    });
+    return {
+      s,
+      sent,
+      painted: () => painted,
+      advance: (ms) => void (now += ms),
+      ack: (count) => writeFileSync(ackFile, formatAck(count)),
+      blank: () => writeFileSync(ackFile, ""),
+    };
+  }
+
+  test("a line herdr accepted but the room never read is put back and said out loud", () => {
+    const { s, sent, painted, advance } = rig(0);
+    for (const ch of "hello") s.feed(ch);
+    s.feed("\r");
+    expect(sent).toEqual(["hello"]);
+
+    advance(ACK_TIMEOUT_MS - 1);
+    s.statusNow();
+    expect(painted()).not.toContain("did not take that line");
+
+    advance(1);
+    s.statusNow();
+    expect(painted()).toContain("did not take that line");
+    expect(painted()).toContain("pane w1:p1");
+    // The human's line is back where they can see it, not gone.
+    expect(painted()).toContain("> hello");
+  });
+
+  test("a line the room counted stays sent and says nothing", () => {
+    const { s, painted, advance, ack } = rig(0);
+    s.feed("hello\r");
+    ack(1);
+    advance(ACK_TIMEOUT_MS * 2);
+    s.statusNow();
+    expect(painted()).not.toContain("did not take that line");
+    expect(painted().endsWith("> ")).toBe(true);
+  });
+
+  test("a pasted block comes back as the block it was", () => {
+    const { s, painted, advance } = rig(0);
+    s.feed("first\n    indented\nlast");
+    s.feed("\r");
+    advance(ACK_TIMEOUT_MS);
+    s.statusNow();
+    expect(painted()).toContain("did not take that line");
+    expect(painted()).toContain("indented");
+    expect(painted()).toContain("last");
+  });
+
+  test("the note about the lost line goes on the next keystroke", () => {
+    const { s, painted, advance } = rig(0);
+    s.feed("hello\r");
+    advance(ACK_TIMEOUT_MS);
+    s.statusNow();
+    expect(painted()).toContain("did not take that line");
+    s.feed("x");
+    expect(painted()).not.toContain("did not take that line");
+  });
+
+  test("a line the room counts while the send is still returning is not taken back", () => {
+    // The room can read the line and write its receipt before herdr's call returns. A baseline read after the
+    // write would swallow that receipt and take back a line the room already has.
+    let counted = false;
+    const { s, painted, advance, ack } = rig(0, () => {
+      if (counted) return;
+      counted = true;
+      ack(1);
+    });
+    s.feed("hello\r");
+    advance(ACK_TIMEOUT_MS * 2);
+    s.statusNow();
+    expect(painted()).not.toContain("did not take that line");
+  });
+
+  test("a room that keeps no receipt is not accused of dropping the line", () => {
+    // No `input-ack` file at all: the strip cannot tell a delivered line from a lost one, and a false accusation
+    // would put a line the room already has back in the box, where it would be sent twice.
+    const dir = mkdtempSync(join(tmpdir(), "ah-strip-noack-"));
+    let painted = "";
+    let now = 0;
+    const s = new Strip({
+      roomPane: "w1:p1",
+      status: null,
+      ack: join(dir, "input-ack"),
+      now: () => now,
+      send: () => {},
+      out: (text) => void (painted = text),
+    });
+    s.feed("hello\r");
+    now += ACK_TIMEOUT_MS * 2;
+    s.statusNow();
+    expect(painted).not.toContain("did not take that line");
+  });
+
+  test("a receipt read inside the room's own write is not a dropped line", () => {
+    // `writeFile` truncates before it writes, so a poll can read the file empty. That is not evidence the room
+    // refused the line, and acting on it would hand back a line the room already has.
+    const { s, painted, advance, ack, blank } = rig(0);
+    s.feed("hello\r");
+    ack(1);
+    blank();
+    advance(ACK_TIMEOUT_MS * 2);
+    s.statusNow();
+    expect(painted()).not.toContain("did not take that line");
+    // Once the room's write is readable again the line is seen as taken, not as lost.
+    ack(1);
+    s.statusNow();
+    expect(painted()).not.toContain("did not take that line");
+    expect(painted().endsWith("> ")).toBe(true);
+  });
+
+  test("a room that has already counted lines still has to count this one", () => {
+    // A room mid-conversation has a receipt well above zero. Reading the count as "anything above zero means taken"
+    // would call every later line delivered, which is the silent loss this issue is about.
+    const { s, painted, advance, ack } = rig(5);
+    s.feed("hello\r");
+    advance(ACK_TIMEOUT_MS);
+    s.statusNow();
+    expect(painted()).toContain("did not take that line");
+    expect(painted()).toContain("> hello");
+
+    const second = rig(5);
+    second.s.feed("hello\r");
+    second.ack(6);
+    second.advance(ACK_TIMEOUT_MS);
+    second.s.statusNow();
+    expect(second.painted()).not.toContain("did not take that line");
+  });
+
+  test("only the lines the room did not count come back, so a delivered line is not sent twice", () => {
+    const { s, painted, advance, ack, sent } = rig(0);
+    s.feed("first\r");
+    s.feed("second\r");
+    expect(sent).toEqual(["first", "second"]);
+    // The room took the first and not the second.
+    ack(1);
+    advance(ACK_TIMEOUT_MS);
+    s.statusNow();
+    expect(painted()).toContain("did not take that line");
+    expect(painted()).toContain("> second");
+    expect(painted()).not.toContain("first");
   });
 });

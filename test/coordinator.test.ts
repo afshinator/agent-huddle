@@ -5,6 +5,7 @@ import { execFile } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Coordinator, FAILURE_LEVEL, roomStatusOf, type FailureOp } from "../src/coordinator";
+import { parseAck } from "../src/input-ack";
 import { colorOf, STAMP_RGB, stripAnsi, TURN_DONE_LINE } from "../src/colors";import { RoomStore } from "../src/store";import { turnTimings } from "../src/timings";
 import { RecordingTelemetry } from "./recording-telemetry";
 import { FakePiAgentClient } from "../src/seams/pi-agent-client";
@@ -2220,6 +2221,13 @@ describe("the input strip (#108)", () => {
         expect(script).toContain("exec ");
         expect(script).toContain("input-strip.ts");
         expect(script).toContain("--room 'w1:p1'");
+        // #147: the strip is given the receipt the room keeps, so a line it hands over is held until the room
+        // counts it — and comes back into the box if it never does.
+        expect(script).toContain(`--ack '${join(dir, "input-ack")}'`);
+        expect(parseAck(await readFile(join(dir, "input-ack"), "utf8"))).toBe(0);
+        coordinator.noteHumanLine();
+        await Bun.sleep(20);
+        expect(parseAck(await readFile(join(dir, "input-ack"), "utf8"))).toBe(1);
 
         await coordinator.shutdown();
         expect(panes.calls.filter((call) => call.op === "close").map((call) => call.paneId)).toContain("input");
