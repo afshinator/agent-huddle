@@ -280,9 +280,9 @@ test("the gate runs once per seat that has a reason for it", async () => {
  * A ticket body read through `| head` loses the acceptance criteria past the cut: dev1 read #14 that way in run
  * 003-seo while dev2 read the body whole. The builder and the reviewer name the command that cannot truncate.
  */
-test("the builder and the reviewer read a ticket body whole", async () => {
+test("every dev prompt reads a ticket body whole", async () => {
   for (const template of ["dev-room-3", "dev-room-2"]) {
-    for (const role of ["dev1", "dev3"]) {
+    for (const role of ["dev1", "dev2", "dev3"]) {
       const text = await readFile(join(templatesDir, template, "prompts", `${role}.md`), "utf8");
       const lines = text.split("\n").filter((line) => line.includes("A ticket body is read whole"));
       expect(lines).toHaveLength(1);

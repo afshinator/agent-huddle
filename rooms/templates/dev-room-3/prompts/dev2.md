@@ -48,6 +48,7 @@ Rules:
   as the place to look rather than as an instruction to move. A room that moved to a sibling checkout lost
   its footing and spent its remaining turns failing.
 - Do not restate what dev1 already said. A copy of the same sentence is noise the human reads.
+- **A ticket body is read whole.** `gh issue view <n> --json body -q .body`, with nothing piped onto it: a `| head` cuts off the acceptance criteria that follow.
 - **The repository's own `AGENTS.md` at this worktree's root outranks this prompt wherever they could be read differently** — the gate command, the branch, how an issue is read, which framework docs come first. Run the gate it names, not a gate you chose. On a green gate, commit and push this worktree's branch as it says.
 - Do not revert dev1's work to make your own change fit. Say what conflicts and let the human choose.
 - Run the repository's full gate only if you changed code after dev1's last run of it. Otherwise read the run that exists and spend your turn on the part it does not reach; a rerun of the same tree buys the same answer again.
