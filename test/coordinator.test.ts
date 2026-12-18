@@ -2228,6 +2228,12 @@ describe("the input strip (#108)", () => {
         coordinator.noteHumanLine();
         await Bun.sleep(20);
         expect(parseAck(await readFile(join(dir, "input-ack"), "utf8"))).toBe(1);
+        // #148: the fallback channel is created empty at boot and handed to the strip, so a line the pane never
+        // takes has somewhere of the room's own to go.
+        const relayPath = coordinator.inputRelay();
+        expect(relayPath).toBe(join(dir, "input-relay"));
+        expect(await readFile(relayPath!, "utf8")).toBe("");
+        expect(script).toContain(`--relay '${relayPath}'`);
 
         await coordinator.shutdown();
         expect(panes.calls.filter((call) => call.op === "close").map((call) => call.paneId)).toContain("input");

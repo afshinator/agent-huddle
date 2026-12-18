@@ -193,6 +193,8 @@ export class Coordinator {
   /** Where the room writes the count of human lines its reader has taken (#147). */
   private inputAckPath: string | null = null;
   private inputAckCount = 0;
+  /** The file the strip falls back to when a line it wrote to the pane is never counted (#148). */
+  private inputRelayPath: string | null = null;
   /**
    * The strip program the pane was opened for, as the room generated it (#138).
    *
@@ -493,6 +495,11 @@ export class Coordinator {
     if (this.receipt === null || line !== this.receipt.nonce) return false;
     this.receipt.hit();
     return true;
+  }
+
+  /** Where the strip may append a line the pane never took, or null when the room has no strip (#148). */
+  inputRelay(): string | null {
+    return this.inputRelayPath;
   }
 
   /**
@@ -1178,6 +1185,7 @@ export class Coordinator {
     if (roomPane === undefined || roomPane === "") return;
     const statusPath = join(this.config.config.room_dir, "input-status");
     const ackPath = join(this.config.config.room_dir, "input-ack");
+    const relayPath = join(this.config.config.room_dir, "input-relay");
     const scriptPath = join(this.config.config.room_dir, "input.sh");
     // One value for the file that is exec'd and the string the watch looks for (#138).
     const stripPath = join(import.meta.dir, "input-strip.ts");
@@ -1187,6 +1195,9 @@ export class Coordinator {
       // it just handed over was taken, which herdr's exit status cannot say.
       await writeFile(ackPath, formatAck(0), "utf8");
       this.inputAckCount = 0;
+      // The fallback channel (#148): a line the strip cannot get counted through the pane is appended here, and
+      // this room reads it as a human line. The pane's write path is herdr's; this one is ours.
+      await writeFile(relayPath, "", "utf8");
       // The strip runs this repo's reader, so the script that a pane runs is two lines: clear, then exec it
       // in that terminal (#115). `process.execPath` is the interpreter already running the room.
       await writeFile(
@@ -1195,6 +1206,7 @@ export class Coordinator {
           roomPane,
           status: statusPath,
           ack: ackPath,
+          relay: relayPath,
           bun: process.execPath,
           strip: stripPath,
         }),
@@ -1210,6 +1222,7 @@ export class Coordinator {
       });
       this.inputStatusPath = statusPath;
       this.inputAckPath = ackPath;
+      this.inputRelayPath = relayPath;
       this.inputStripPath = stripPath;
       // The pane the room's stdin lives in, kept for the boot probe (#124).
       this.roomPaneId = roomPane;

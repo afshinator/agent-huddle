@@ -10,7 +10,7 @@
  * echoing, and whether the bytes arrive in the chunks this relies on. `docs/runs/` holds that probe.
  */
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { appendFileSync, readFileSync } from "node:fs";
 import { frameMessage, type Action, InputBuffer } from "./input-buffer";
 import { ACK_TIMEOUT_MS, parseAck } from "./input-ack";
 import { INPUT_ROWS } from "./layout";
@@ -30,6 +30,8 @@ export interface StripOptions {
   status: string | null;
   /** The room's receipt file: the count of human lines its reader has taken (#147). */
   ack?: string | null;
+  /** The file the room reads instead when the pane's write path is dead (#148). */
+  relay?: string | null;
   /** How long an unacknowledged line is given before it is taken back. */
   ackTimeoutMs?: number;
   /** The clock the receipt wait reads, so a test does not sleep. */
@@ -83,6 +85,8 @@ export class Strip {
   private pending: { texts: string[]; block: boolean; baseline: number; at: number } | null = null;
   /** What the strip says above the prompt when a line did not arrive; cleared by the next keystroke. */
   private notice = "";
+  /** Whether this batch has already been tried on the relay, so the fallback happens once (#148). */
+  private relayed = false;
   /** The terminal's height. `INPUT_ROWS` is only the answer when the terminal cannot give one. */
   private height: number;
 
@@ -190,14 +194,28 @@ export class Strip {
     const taken = counted - pending.baseline;
     if (taken >= pending.texts.length) {
       this.pending = null;
+      this.relayed = false;
       return;
     }
     const waited = this.clock() - pending.at;
     if (waited < (this.opts.ackTimeoutMs ?? ACK_TIMEOUT_MS)) return;
+    // The pane's write path answered and the room never counted the line, so the line goes down the one channel
+    // that does not depend on herdr: a file the room reads. One attempt per batch, then the text comes back.
+    const lost = pending.texts.slice(Math.max(0, taken));
+    if (!this.relayed && this.opts.relay !== null && this.opts.relay !== undefined && lost.length > 0) {
+      try {
+        appendFileSync(this.opts.relay, lost.map((text) => `${frameMessage(text)}\n`).join(""), "utf8");
+        this.relayed = true;
+        pending.at = this.clock();
+        return;
+      } catch {
+        // A relay that cannot be written is no worse than no relay: the text comes back below.
+      }
+    }
     // Only the lines the room did not count come back: the ones it did take are already in the transcript, and a
     // restored copy of those would be the human sending them twice.
-    const lost = pending.texts.slice(Math.max(0, taken));
     this.pending = null;
+    this.relayed = false;
     this.input.buffer = lost.join("\n");
     this.input.block = pending.block;
     this.notice = `the room did not take that line (pane ${this.opts.roomPane}) — it is back in the box`;
@@ -276,6 +294,7 @@ export function main(argv: readonly string[]): number {
     roomPane,
     status: value(argv, "--status") || null,
     ack: value(argv, "--ack") || null,
+    relay: value(argv, "--relay") || null,
   });
 
   process.stdin.setRawMode?.(true);

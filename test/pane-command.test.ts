@@ -42,6 +42,7 @@ describe("paneCommand", () => {
       roomPane: "w1:p1",
       status: "/r/input-status",
       ack: "/r/input-ack",
+      relay: "/r/input-relay",
       bun: "/bin/bun",
       strip: "/repo/src/input-strip.ts",
     });
@@ -54,6 +55,8 @@ describe("paneCommand", () => {
     expect(script).toContain("--status '/r/input-status'");
     // The receipt the strip holds a sent line against (#147).
     expect(script).toContain("--ack '/r/input-ack'");
+    // The fallback the strip appends to when the pane never took the line (#148).
+    expect(script).toContain("--relay '/r/input-relay'");
     // No line reader here any more, and no clock: a block's boundary is the read, not a wait.
     expect(script).not.toContain("read -r -e");
     expect(script).not.toMatch(/sleep|--timeout|wait-output/);

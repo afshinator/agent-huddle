@@ -42,4 +42,14 @@ describe("the receipt the room writes and the strip reads (#147)", () => {
     expect(ack).toBeGreaterThan(probe);
     expect(damage).toBeGreaterThan(ack);
   });
+
+  test("the relay and the keyboard feed one handler, so a relayed line is a typed line (#148)", () => {
+    // Two ways in, one way through: `DONE`, interjection, the damage check and the queue must not depend on which
+    // channel a line arrived by.
+    const source = readFileSync(join(import.meta.dir, "..", "src", "index.ts"), "utf8");
+    expect(source).toContain("const handleHumanLine = (line: string): void => {");
+    expect(source).toContain("rl.on(\"line\", handleHumanLine);");
+    expect(source).toContain("new PaneInbox({ onLine: (_id, line) => handleHumanLine(line) })");
+    expect(source).toContain("coordinator.inputRelay()");
+  });
 });

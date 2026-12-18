@@ -1,9 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { rmSync, writeFileSync, mkdtempSync } from "node:fs";
+import { rmSync, writeFileSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { unframeMessage } from "../src/input-buffer";
+import { frameMessage, unframeMessage } from "../src/input-buffer";
 import { ACK_TIMEOUT_MS, formatAck } from "../src/input-ack";
 import { Strip, herdrSend } from "../src/input-strip";
 
@@ -319,6 +319,7 @@ describe("a line the room never takes comes back into the box (#147)", () => {
   function rig(
     startCount: number,
     onSend?: () => void,
+    opts: { relay?: boolean } = {},
   ): {
     s: Strip;
     sent: string[];
@@ -326,9 +327,12 @@ describe("a line the room never takes comes back into the box (#147)", () => {
     advance: (ms: number) => void;
     ack: (count: number) => void;
     blank: () => void;
+    relay: () => string;
   } {
     const dir = mkdtempSync(join(tmpdir(), "ah-strip-ack-"));
     const ackFile = join(dir, "input-ack");
+    const relayFile = join(dir, "input-relay");
+    writeFileSync(relayFile, "");
     writeFileSync(ackFile, formatAck(startCount));
     const sent: string[] = [];
     let painted = "";
@@ -337,6 +341,7 @@ describe("a line the room never takes comes back into the box (#147)", () => {
       roomPane: "w1:p1",
       status: null,
       ack: ackFile,
+      relay: opts.relay === true ? relayFile : null,
       rows: 12,
       now: () => now,
       send: (line) => {
@@ -352,6 +357,7 @@ describe("a line the room never takes comes back into the box (#147)", () => {
       advance: (ms) => void (now += ms),
       ack: (count) => writeFileSync(ackFile, formatAck(count)),
       blank: () => writeFileSync(ackFile, ""),
+      relay: () => readFileSync(relayFile, "utf8"),
     };
   }
 
@@ -486,5 +492,49 @@ describe("a line the room never takes comes back into the box (#147)", () => {
     expect(painted()).toContain("did not take that line");
     expect(painted()).toContain("> second");
     expect(painted()).not.toContain("first");
+  });
+
+  test("a line the pane never took goes down the relay before it is given up on", () => {
+    // #148: the pane's write path is herdr's. A file in the run directory is ours, so the line is tried there first.
+    const { s, painted, advance, relay } = rig(0, undefined, { relay: true });
+    s.feed("hello\r");
+    advance(ACK_TIMEOUT_MS);
+    s.statusNow();
+    // Framed, so the room decodes it exactly as it decodes a pasted block, and newline-terminated so it is a line.
+    expect(relay()).toBe(`${frameMessage("hello")}\n`);
+    // Not given up on yet, and nothing said: the room has a second window to count it.
+    expect(painted()).not.toContain("did not take that line");
+    // And the window is a full one: a poll straight after the relay must not take the line back, or the fallback
+    // would never have time to be read.
+    s.statusNow();
+    expect(painted()).not.toContain("did not take that line");
+    expect(relay()).toBe(`${frameMessage("hello")}\n`);
+  });
+
+  test("a relayed line the room counts is not taken back, and is not relayed twice", () => {
+    const { s, painted, advance, ack, relay } = rig(0, undefined, { relay: true });
+    s.feed("hello\r");
+    advance(ACK_TIMEOUT_MS);
+    s.statusNow();
+    ack(1);
+    s.statusNow();
+    expect(painted()).not.toContain("did not take that line");
+    expect(painted().endsWith("> ")).toBe(true);
+    expect(relay()).toBe(`${frameMessage("hello")}\n`);
+  });
+
+  test("only the uncounted lines are relayed, and a relay that is never read comes back", () => {
+    const { s, painted, advance, ack, relay } = rig(0, undefined, { relay: true });
+    s.feed("first\r");
+    s.feed("second\r");
+    ack(1);
+    advance(ACK_TIMEOUT_MS);
+    s.statusNow();
+    expect(relay()).toBe(`${frameMessage("second")}\n`);
+    // The relay is written but the room never counts it either: the text comes back, said out loud.
+    advance(ACK_TIMEOUT_MS);
+    s.statusNow();
+    expect(painted()).toContain("did not take that line");
+    expect(painted()).toContain("> second");
   });
 });

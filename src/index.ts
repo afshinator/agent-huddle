@@ -10,6 +10,7 @@ import { RealPiAgentClient } from "./real/pi-agent-client-real";
 import { HerdrPaneManagerReal } from "./real/herdr-pane-manager-real";
 import { silenceEcho } from "./terminal";
 import { Coordinator } from "./coordinator";
+import { PaneInbox } from "./pane-inbox";
 import { createShutdown } from "./shutdown";
 import { LaunchGuardError } from "./launch-guard";
 import { createDebug, debugEnabled } from "./debug";
@@ -137,7 +138,12 @@ async function main(): Promise<void> {
   const failed = (e: unknown): void => {
     process.stderr.write(`${e instanceof Error ? e.message : String(e)}\n`);
   };
-  rl.on("line", (line) => {
+  /**
+   * One human line, from wherever it arrived: this room's own stdin, or the relay file the strip falls back to
+   * when the pane's write path is dead (#148). Both go through here so a relayed line keeps the semantics of a
+   * typed one — `DONE`, interjection, the damage check, the queue.
+   */
+  const handleHumanLine = (line: string): void => {
     // #124: the boot probe comes back through this reader like any other line; it is the room checking that
     // typing here can reach it, so it is swallowed rather than submitted.
     if (coordinator.receiptLine(line)) return;
@@ -173,13 +179,24 @@ async function main(): Promise<void> {
     // Everything else keeps the old contract: it starts a chain when the room is idle, and waits behind
     // a running one when it is not.
     queued = queued.then(() => coordinator.submit(text)).catch(failed);
-  });
+  };
+  rl.on("line", handleHumanLine);
+  // #148: the room also reads the relay, so a line the strip could not get through the pane still arrives. It is
+  // polled by the same watcher that reads the agent panes, and every line it yields goes through the handler above.
+  const relayPath = coordinator.inputRelay();
+  const relay = relayPath === null ? null : new PaneInbox({ onLine: (_id, line) => handleHumanLine(line) });
+  if (relay !== null && relayPath !== null) {
+    await relay.track("relay", relayPath);
+    relay.start();
+  }
   // #124: the reader is listening, so ask the room to hear itself once. A hop that cannot deliver is said
   // here, at boot, instead of being discovered later by an empty transcript.
   void coordinator.proveInput().catch(failed);
   await new Promise<void>((resolve) => {
     rl.on("close", () => resolve());
   });
+  // The relay's poll is a timer of its own: a room that stopped listening would otherwise stay up on it.
+  relay?.stop();
   // A reader that closed before the human typed anything is the silent-exit case: say it here, above the spend
   // block, so a room that vanished has a reason in its own output (ab7bc45).
   if (closePromise === null && !typed) {
