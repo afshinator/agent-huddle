@@ -26,6 +26,7 @@ import {
   type WorktreeAction,
 } from "./launch";
 import { defaultRequested, nextRunName } from "./run-slug";
+import { errorMessage } from "./errors";
 
 // ---------------------------------------------------------------- the launch
 
@@ -231,8 +232,15 @@ const ROOM_RUN = join(import.meta.dir, "room-run.ts");
 const INDEX = join(import.meta.dir, "index.ts");
 
 const defaultExec: Exec = (cmd, args, cwd) => {
-  const p = Bun.spawnSync({ cmd: [cmd, ...args], cwd, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
-  return { status: p.exitCode ?? 1, stdout: p.stdout.toString(), stderr: p.stderr.toString() };
+  try {
+    const p = Bun.spawnSync({ cmd: [cmd, ...args], cwd, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+    return { status: p.exitCode ?? 1, stdout: p.stdout.toString(), stderr: p.stderr.toString() };
+  } catch (error: unknown) {
+    // A spawn whose `cwd` is gone throws before the binary is looked for, and names the child rather than the
+    // directory — `ENOENT … posix_spawn 'git'` for a worktree that was removed (#146). A failed result keeps every
+    // caller's own error path in charge: the launcher prints a row instead of a stack trace.
+    return { status: 127, stdout: "", stderr: errorMessage(error) };
+  }
 };
 
 export const defaultDeps = (): LaunchDeps => ({
@@ -250,13 +258,20 @@ export const defaultDeps = (): LaunchDeps => ({
 });
 
 /** The launcher's line when a room moved its worktree's HEAD while it ran (#121). */
-function reportMoved(worktree: string, base: string, deps: LaunchDeps): void {
+export function reportMoved(worktree: string, base: string, deps: LaunchDeps): void {
   if (base === "") return;
   const git = (args: string[]): string => {
     const result = deps.exec("git", ["-C", worktree, ...args], worktree);
     return result.status === 0 ? result.stdout.trim() : "";
   };
   const head = git(["rev-parse", "HEAD"]);
+  // Nothing to compare. The human removes the worktree while the room is still exiting — a supported sequence, since
+  // the room's own instructions tell them to merge the branch and remove it — so a directory that is gone is a row
+  // rather than a crash or silence (#146). A worktree that exists and answers nothing stays quiet, as it did.
+  if (head === "") {
+    if (!existsSync(worktree)) deps.write(`launch: could not check the worktree — ${worktree} is gone`);
+    return;
+  }
   const branch = git(["rev-parse", "--abbrev-ref", "HEAD"]);
   const counted = git(["rev-list", "--count", `${base}..${head}`]);
   const parsed = Number.parseInt(counted, 10);

@@ -28,9 +28,11 @@ import {
   type WarmIo,
 } from "../src/launch";
 import {
+  defaultDeps,
   parseLaunchFlags,
   performLaunch,
   planLaunch,
+  reportMoved,
   type Launch,
   type LaunchDeps,
   type LaunchFacts,
@@ -1222,6 +1224,7 @@ describe("the launch as a value (#78)", () => {
       const config = join(dir, "run.resolved.yaml");
       await writeFile(config, "name: room\n");
       const l = launch({ runFile: join(dir, "run.yaml") });
+      // The launcher stats a worktree it cannot read (#146); this fake answers git, so the report runs as before.
 
       const quiet = fakeDeps({
         worktree: "create",
@@ -1429,6 +1432,51 @@ describe("the launch as a value (#78)", () => {
       expect(performLaunch({ ...held, flags: { ...held.flags, reuseLive: true } }, allowed.deps)).toBe(0);
       expect(allowed.boots()).toBe(1);
       expect(allowed.calls.length).toBeGreaterThan(0);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("a worktree that is gone when the launcher looks (#146)", () => {
+  test("a spawn whose working directory is missing is a failed call, not a throw", () => {
+    // Measured: `Bun.spawnSync` with a missing `cwd` throws `ENOENT … posix_spawn 'git'` before it ever looks for
+    // git — a message that sends the reader after a PATH problem that does not exist.
+    const missing = join(tmpdir(), "ah-worktree-that-is-not-there");
+    const result = defaultDeps().exec("git", ["-C", missing, "rev-parse", "HEAD"], missing);
+    expect(result.status).not.toBe(0);
+    expect(result.stdout).toBe("");
+  });
+
+  test("the report is one row naming the path, and it does not claim the worktree held still", () => {
+    const gone = join(tmpdir(), "ah-worktree-that-is-not-there");
+    const writes: string[] = [];
+    const deps = { ...defaultDeps(), write: (line: string) => void writes.push(line) } as LaunchDeps;
+    expect(() => reportMoved(gone, "15e21b6", deps)).not.toThrow();
+    expect(writes).toHaveLength(1);
+    expect(writes[0]).toContain("could not check the worktree");
+    expect(writes[0]).toContain(gone);
+    // Not the "did not move" reading: the check did not run, so the line says so.
+    expect(writes[0]).not.toContain("past 15e21b6");
+  });
+
+  test("a worktree that is there and answers still reports a move, exactly as before", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "ah-moved-gone-"));
+    const worktree = join(dir, "worktree");
+    try {
+      await mkdir(worktree);
+      const git = (args: string[]): string =>
+        spawnSync("git", ["-C", worktree, ...args], { encoding: "utf8" }).stdout ?? "";
+      git(["init", "-q", "-b", "main"]);
+      git(["-c", "user.name=t", "-c", "user.email=t@e.com", "commit", "-q", "--allow-empty", "-m", "base"]);
+      const base = git(["rev-parse", "HEAD"]).trim();
+      git(["-c", "user.name=t", "-c", "user.email=t@e.com", "commit", "-q", "--allow-empty", "-m", "room"]);
+
+      const writes: string[] = [];
+      const deps = { ...defaultDeps(), write: (line: string) => void writes.push(line) } as LaunchDeps;
+      reportMoved(worktree, base, deps);
+      expect(writes).toHaveLength(1);
+      expect(writes[0]).toContain("past");
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
