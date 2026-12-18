@@ -43,7 +43,8 @@ cd ~/Documents/dev/agent-huddle
 ```
 
 `--check` reports and creates nothing: the repo, `_run/` being ignored, the base commit and whether the
-checkout is clean, whether `run/<slug>` is free, and whether `gh` is authenticated. Fix anything marked
+checkout is clean, whether `run/<slug>` is free — that row appears only when the launch will create the
+branch, so a `--detach` check omits it — and whether `gh` is authenticated. Fix anything marked
 `FAIL`; `warn` lines are yours to accept.
 
 Then the same command without `--check`. It fetches the ticket, writes the ask, creates the

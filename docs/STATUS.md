@@ -230,7 +230,7 @@ started.
 | The warm-up's copy, install and two skip branches and its refusal, each with the row it prints, driven through a fake filesystem and clock; the lockfile names come from `lockfileFor` over the worktree's listing, so the list has one owner | `test/launch.test.ts`, #90, D40 |
 | A launch into a run directory whose room has not finished is refused before the ask is written, naming the directory and the agents that did not exit; a finished room's directory passes, and `--reuse-live` is the way past a killed one | `test/launch.test.ts`, #80, D41 |
 | A `--repo` path that cannot be a working directory — absent, or not a directory — is refused before the first child is spawned, with one `launch: FAIL git working tree — <path>: <reason>` row and no stack trace, because a spawn whose `cwd` is missing fails as `ENOENT: posix_spawn` and names the wrong thing | `test/launch.test.ts`, #132 |
-| A launch that passes its preconditions prints one line — `template=… run=… worktree=… branch=… deps=clone|install` — and nothing else before the room: the check step's `ok` rows, git's `Preparing worktree`/`HEAD is now at`, the worktree row and the warm timing are relayed only when their step failed, while a `warn` row survives a successful step because it is the one that changes what the human should do; `--check` still prints every row | `test/launch.test.ts`, #130 |
+| A launch that passes its preconditions prints one line — `template=… run=… worktree=… branch=… deps=clone|install` — and nothing else before the room: the check step's `ok` rows, git's `Preparing worktree`/`HEAD is now at`, the worktree row and the warm timing are relayed only when their step failed, while a `warn` row survives a successful step because it is the one that changes what the human should do; `--check` prints every row except the `run/<slug> is free` row of a `--detach` launch, which creates no branch to collide with | `test/launch.test.ts`, #130, #153 |
 | The launcher reads the worktree's HEAD before the room boots and after it exits, and prints one `launch: the worktree moved — …` line naming the branch and a `rev-list --count` figure when the two differ, so a room that commits is visible without the launcher blocking, refusing or changing the room's status | `test/launch.test.ts`, #121 |
 | A room with no lead loads and keeps its roster; one with no agents, or with a `task:`, is refused; a malformed lead is still a load error rather than a dropped field | `test/config.test.ts`, #98, D48 |
 | In a leadless room the contract names the human where the prose said the lead, no prompt carries a bar the room never set, and `ack_scope: off` states no acknowledgement rule at all | `test/prompts.test.ts`, #98, D48 |
@@ -260,7 +260,8 @@ started.
   configuration. Unproven above that: `@all`, more agents than any template ships, a lead that refuses to emit
   `DONE`, a chain that reaches `max_hops`, and a reviewer that pushes work back to another specialist.
 - **The template/run launcher is verified to the boot, and once past it.** `rooms/launch.sh` writes the
-  collateral, creates the worktree, resolves the config and boots; the `ticket-prep` room booted through it
+  collateral, creates the worktree on `run/<slug>`, resolves the config and boots; `--detach` is the throwaway
+  worktree instead (#153). The `ticket-prep` room booted through it
   on smoke tickets (#71, #72–#75), read the ticket, published one corrected row or refused, and stopped.
 - **The prep chain has run live end to end once.** `#70`'s path — refusal, prep room, re-asked launch,
   template re-picked from the repaired body — ran on the #75 smoke ticket: runs `004-ticket-75-prep`

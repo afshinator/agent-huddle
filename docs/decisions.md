@@ -1834,7 +1834,9 @@ safety of the common case was traded for the tidiness of the rare one.
 **Decision.** No flag means the branch. `--detach` asks for the old shape, and the prep room passes it explicitly
 because its output is a ticket body, not a commit. `--branch` stays in the parser as a no-op so every RUNBOOK line,
 README example and script already written keeps working, and the re-ask carries `--detach` forward so a repaired
-ticket does not silently change where the fix lands (#153).
+ticket does not silently change where the fix lands (#153). The `--check` step is told `--detach` too, and drops its
+`run/<slug> is free` row there: a detached launch never creates or consults that branch, so the row answered a
+question nobody asked.
 
 **Rejected.** Leaving the default and documenting `--branch` louder: the failure is silent and unrecoverable, and the
 sentence that prevents it is one a reader skimming the flags never sees. Rejected: refusing a launch that omits the
