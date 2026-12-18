@@ -84,11 +84,11 @@ the ticket. The worktree is reused and the resolved config is re-prepared from y
    the room takes the screen.
 2. A banner, the brief, and a layout line; one pane per agent the template lists — derive them with
    `rg -n "^  - id:" rooms/templates/<name>/template.yaml` — each titled with the mark `src/colors.ts` gives it.
-2. The lead's triage line: `bug, ready-for-agent, P2` — or a warning that the ticket was never triaged.
-3. Gate 1: dev1 reports `true/false/cannot check` per claim; the reviewer does its own pass.
-4. Gate 2: dev1 commits on `run/<slug>`; the reviewer runs the project's checks and rules `go` or
+3. The lead's triage line: `bug, ready-for-agent, P2` — or a warning that the ticket was never triaged.
+4. Gate 1: dev1 reports `true/false/cannot check` per claim; the reviewer does its own pass.
+5. Gate 2: dev1 commits on `run/<slug>`; the reviewer runs the project's checks and rules `go` or
    `pushback`.
-5. `DONE`, then the `── spend ──` block.
+6. `DONE`, then the `── spend ──` block.
 
 Nothing needs typing: the lead is dispatched with the startup task. Typing in a pane sends that agent a
 message; typing in the chat sends it to the lead.

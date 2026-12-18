@@ -61,7 +61,8 @@ acceptance-criteria section into `definition_of_done:`, and refuses a ticket tha
 
 `--dry-run` stops before booting, `--no-warm` skips the dependency warm-up, `--any-state` overrides the
 `ready-for-agent` refusal, `--ignore-blockers` overrides the dependency refusal. The worktree is warmed by cloning the launching checkout's `node_modules` when
-the lockfile matches (measured 8.1 s for 763 MB against 42.7 s for `npm ci`) and installing when it does
+the lockfile matches (the same-volume clone against `npm ci` is measured in `src/launch.ts`, which carries the
+revision and the command) and installing when it does
 not. Every decision the launcher makes is tested in `src/launch.ts`; the operating procedure is
 [docs/RUNBOOK.md](docs/RUNBOOK.md).
 
@@ -186,7 +187,7 @@ agents:
     tools: [read, bash, edit, write, grep]
 ```
 
-`system_prompt` and `system_prompt_file` are mutually exclusive, and a prompt path resolves against the file that wrote it. Handles must be quoted in YAML because `@` is reserved in an unquoted YAML scalar. Two three-agent templates ship, both launched by `rooms/launch.sh --template <name>`: [`rooms/templates/docs-audit/template.yaml`](rooms/templates/docs-audit/template.yaml) for an inventory room, and [`rooms/templates/ticket-resolver1/template.yaml`](rooms/templates/ticket-resolver1/template.yaml) for a room that verifies a ticket, fixes it, and has the fix reviewed.
+`system_prompt` and `system_prompt_file` are mutually exclusive, and a prompt path resolves against the file that wrote it. Handles must be quoted in YAML because `@` is reserved in an unquoted YAML scalar. Every template in [`rooms/templates/`](rooms/templates) is launched the same way, `rooms/launch.sh --template <name>`: [`docs-audit`](rooms/templates/docs-audit/template.yaml) for an inventory room, [`ticket-resolver1`](rooms/templates/ticket-resolver1/template.yaml) for a room that verifies a ticket, fixes it, and has the fix reviewed.
 
 ## Routing and completion
 
@@ -209,4 +210,4 @@ Two rules earn their own documents: decisions whose reasons are not visible in t
 
 [`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs `bun install --frozen-lockfile`, `bun run typecheck` and `bun test` on every pushed branch, `main` included. CI sets `PI_TEST_INTEGRATION=0`, so the live `pi`/`herdr` tests skip there; run them locally against a real environment.
 
-The post-implementation review and environment retrospective are in [`docs/retro/2026-11-20.md`](docs/retro/2026-11-20.md); the root-cause analysis of why v1 produced 27 findings, and the process changes that came out of it, are in [`docs/rca/2026-11-20-v1-defects.md`](docs/rca/2026-11-20-v1-defects.md).
+The post-implementation review and environment retrospective are in [`docs/retro/2026-11-20.md`](docs/retro/2026-11-20.md); the root-cause analysis of v1's defects, and the process changes that came out of it, are in [`docs/rca/2026-11-20-v1-defects.md`](docs/rca/2026-11-20-v1-defects.md).
