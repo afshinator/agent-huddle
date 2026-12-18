@@ -46,8 +46,8 @@ cd ~/Documents/dev/agent-huddle
 checkout is clean, whether `run/<slug>` is free, and whether `gh` is authenticated. Fix anything marked
 `FAIL`; `warn` lines are yours to accept.
 
-Then the same command with `--branch` (drop `--check`). It fetches the ticket, writes the ask, creates the
-worktree, warms the dependencies, and boots. `--dry-run` does everything except boot.
+Then the same command without `--check`. It fetches the ticket, writes the ask, creates the
+worktree on `run/<slug>`, warms the dependencies, and boots. `--dry-run` does everything except boot.
 
 The ask needs no editing. `--issue` writes the ticket's **whole body verbatim** into `task:` — its
 constraints, its dependencies, its out-of-scope list — and its acceptance-criteria section into
@@ -66,12 +66,12 @@ read the ticket's own Dependencies section.
 
 ```sh
 # 1. write the ask and prepare everything, without booting
-./rooms/launch.sh --template ticket-resolver1 --repo <repo> --issue 54 --slug ticket-54 --branch --dry-run
+./rooms/launch.sh --template ticket-resolver1 --repo <repo> --issue 54 --slug ticket-54 --dry-run
 
 # 2. edit <repo>/_run/00N-ticket-54/run.yaml
 
 # 3. boot with that ask: an existing run.yaml is kept, never regenerated
-./rooms/launch.sh --template ticket-resolver1 --repo <repo> --issue 54 --slug ticket-54 --branch
+./rooms/launch.sh --template ticket-resolver1 --repo <repo> --issue 54 --slug ticket-54
 ```
 
 Step 3 prints `reusing the ask at …`. Delete that file and re-run step 1 if you want it regenerated from

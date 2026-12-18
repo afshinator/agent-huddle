@@ -1822,3 +1822,25 @@ rather than linking, for D52's own reason: a copy is policy nobody updates.
 about how to answer. That is the intent — a room is a pi session — but a user-level rule that is wrong for an
 unattended room steers every room until it is edited. The link is resolved at spawn: a room keeps the instructions
 it booted with, and an edit reaches the next room, not the running one.
+
+## D65 — A launch puts the run on `run/<slug>`, and a throwaway worktree is asked for in one word (#153)
+
+**Context.** `addWorktree` built `git worktree add --detach` unless the human wrote `--branch`, so the default was a
+worktree whose commits no branch names. A dev room's prompts tell it to commit and push its branch; a room launched
+without the flag did that on a detached HEAD, where the commits survive only until `worktree remove` or `gc` and the
+sha is written down nowhere. The flag existed for the probes `ticket-prep` and the docs-audit runs want, so the
+safety of the common case was traded for the tidiness of the rare one.
+
+**Decision.** No flag means the branch. `--detach` asks for the old shape, and the prep room passes it explicitly
+because its output is a ticket body, not a commit. `--branch` stays in the parser as a no-op so every RUNBOOK line,
+README example and script already written keeps working, and the re-ask carries `--detach` forward so a repaired
+ticket does not silently change where the fix lands (#153).
+
+**Rejected.** Leaving the default and documenting `--branch` louder: the failure is silent and unrecoverable, and the
+sentence that prevents it is one a reader skimming the flags never sees. Rejected: refusing a launch that omits the
+flag, since a launch that cannot be done without a flag is a launch that will be done with the wrong one. Rejected:
+renaming outright and erroring on `--branch`, which breaks the RUNBOOK lines and any script in the middle of a ticket.
+
+**Cost.** A launch that wanted a detached worktree now leaves a branch behind until `git branch -D`, and so does a
+`ticket-prep` invocation that forgets `--detach`. That trade is one-sided on purpose: a stray branch is a name a
+human can delete, and a stray detached commit is work nobody can find.

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Launch a room template against a repo.
 #
-#   ./rooms/launch.sh --template <name> --repo <path> --slug <slug> [--branch] [--run <run.yaml>]
-#   ./rooms/launch.sh --template ticket-resolver1 --repo <path> --issue 54 --slug ticket-54 --branch
+#   ./rooms/launch.sh --template <name> --repo <path> --slug <slug> [--detach] [--run <run.yaml>]
+#   ./rooms/launch.sh --template ticket-resolver1 --repo <path> --issue 54 --slug ticket-54
 #
 #   --issue <n>   fetch the ticket and write the ask from it: the whole body verbatim, the bar from
 #                 its acceptance criteria. Refuses unless it is ready-for-agent (--any-state) and
@@ -14,8 +14,8 @@
 # What it creates, in this order:
 #   1. <repo>/_run/<slug>/          run collateral: run.yaml (the ask), run.resolved.yaml,
 #                                    prompts/, notes.md — gitignored, survives the worktree
-#   2. <repo>/../<repo-name>-<slug> a linked worktree, on branch run/<slug> with --branch,
-#                                    detached otherwise: this is where the room's output goes
+#   2. <repo>/../<repo-name>-<slug> a linked worktree, on branch run/<slug>. `--detach` instead
+#                                    gives a detached worktree, for a probe whose output is thrown away
 #   3. the room itself, whose agents write in that worktree
 #
 # The sequence lives in src/launch-plan.ts, where a test holds it: which steps run, in what order, what a

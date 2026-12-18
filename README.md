@@ -43,7 +43,7 @@ _run/<NNN>-<slug>/                     # gitignored: the ask, the resolved confi
 Start a room from its template, pointing at the repo whose code the agents will touch:
 
 ```bash
-./rooms/launch.sh --template docs-audit --repo ~/dev/some-repo --slug 2026-11-20-audit --branch
+./rooms/launch.sh --template docs-audit --repo ~/dev/some-repo --slug 2026-11-20-audit
 ```
 
 For a ticket room, name the ticket instead of writing the ask by hand. The launcher fetches it, writes its
@@ -56,7 +56,7 @@ acceptance-criteria section into `definition_of_done:`, and refuses a ticket tha
 ./rooms/launch.sh --template ticket-resolver1 --repo ~/dev/some-repo --issue 54 --slug ticket-54 --check
 
 # write the ask, create the worktree, warm the dependencies, boot
-./rooms/launch.sh --template ticket-resolver1 --repo ~/dev/some-repo --issue 54 --slug ticket-54 --branch
+./rooms/launch.sh --template ticket-resolver1 --repo ~/dev/some-repo --issue 54 --slug ticket-54
 ```
 
 `--dry-run` stops before booting, `--no-warm` skips the dependency warm-up, `--any-state` overrides the
@@ -71,9 +71,9 @@ it.
 
 Without `--issue` it writes a skeleton `_run/<NNN>-<slug>/run.yaml` and stops so you can fill it in; with
 `--issue` the ask is generated and there is nothing to fill in. Either way it then prepares
-`run.resolved.yaml` plus a snapshot of the prompts, creates a worktree at `../<repo>-<slug>` (branch
-`run/<slug>` with `--branch`, detached without, when the run produces nothing to check in), warms its
-dependencies, and boots the room there. Add `--dry-run` to prepare everything without booting.
+`run.resolved.yaml` plus a snapshot of the prompts, creates a worktree at `../<repo>-<slug>` on branch
+`run/<slug>`, warms its dependencies, and boots the room there. Add `--detach` to put a probe on a
+detached worktree instead, when its output is thrown away. Add `--dry-run` to prepare everything without booting.
 
 A run file carries only what is specific to it:
 

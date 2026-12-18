@@ -71,7 +71,7 @@ export interface LaunchFacts {
   claimsStatus: number;
   /** This launch created the worktree, so `run/<slug>` is its own to delete. */
   created: boolean;
-  /** `--branch`: the run has a branch instead of a detached worktree. */
+  /** `--branch`, now the default: the worktree is on `run/<slug>` unless `--detach` asks for a throwaway one. */
   branch: boolean;
   prepRan: boolean;
   templateRequested: boolean;
@@ -166,21 +166,22 @@ export function planLaunch(launch: Launch, facts: LaunchFacts | null): Step[] {
     ...chain,
     {
       // Its own run name: the resolver's `ticket-<n>` directory was just removed, and handing prep that
-      // name would put both phases in one directory (a run name that exists is reused).
+      // name would put both phases in one directory (a run name that exists is reused). `--detach` is what
+      // the prep room is for: it repairs a ticket, and a branch of its own would be work nobody merges (#153).
       kind: "prep",
       args: [
-        "--repo", repo, "--issue", issue, "--template", chosen, "--no-claims", "--prep-ran",
+        "--repo", repo, "--issue", issue, "--template", chosen, "--no-claims", "--prep-ran", "--detach",
         "--slug", `ticket-${issue}-prep`, ...carried(launch.flags),
       ],
     },
     {
       // Ask the original question again: the ticket body changed, so the template is picked from the new
-      // one. `--branch` is the human's answer to "where does the fix land", so it survives the re-ask.
+      // one. Where the fix lands is the human's answer, so it survives the re-ask, in both directions.
       kind: "reAsk",
       args: [
         "--repo", repo, "--issue", issue, ...carried(launch.flags),
         ...(launch.flags.warm ? [] : ["--no-warm"]),
-        ...(launch.flags.branch ? ["--branch"] : []),
+        ...(launch.flags.branch ? [] : ["--detach"]),
         "--prep-ran",
       ],
     },
@@ -593,7 +594,7 @@ export function parseLaunchFlags(argv: string[]): LaunchFlags {
     requested: null,
     template: null,
     runFile: null,
-    branch: false,
+    branch: true,
     dryRun: false,
     checkOnly: false,
     warm: true,
@@ -618,6 +619,9 @@ export function parseLaunchFlags(argv: string[]): LaunchFlags {
       case "--any-state": flags.anyState = true; break;
       case "--ignore-blockers": flags.ignoreBlockers = true; break;
       case "--no-claims": flags.noClaims = true; break;
+      case "--detach": flags.branch = false; break;
+      // Kept and a no-op: every RUNBOOK line, README example and script already writes it, and the branch is now
+      // what happens without a flag.
       case "--branch": flags.branch = true; break;
       case "--dry-run": flags.dryRun = true; break;
       case "--check": flags.checkOnly = true; break;
@@ -633,7 +637,7 @@ export function parseLaunchFlags(argv: string[]): LaunchFlags {
 }
 
 const USAGE = `launch: --repo <path> [--issue <n> | --run <run.yaml>] [--template <name>] [--slug <slug>]
-                [--branch] [--check] [--dry-run] [--no-warm] [--any-state] [--ignore-blockers]
+                [--detach] [--check] [--dry-run] [--no-warm] [--any-state] [--ignore-blockers]
                 [--no-claims] [--prep-ran] [--reuse-live]`;
 
 /** `--help`: the usage block plus the templates the repo ships, the way the shell's `usage` did. */

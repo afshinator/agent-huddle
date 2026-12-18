@@ -1368,7 +1368,9 @@ describe("the launch as a value (#78)", () => {
       requested: prep.requested,
       prepRan: prep.prepRan,
       noClaims: prep.noClaims,
-    }).toEqual({ template: "ticket-prep", requested: "ticket-75-prep", prepRan: true, noClaims: true });
+      // The prep room repairs a ticket: a branch of its own would be work nobody merges.
+      branch: prep.branch,
+    }).toEqual({ template: "ticket-prep", requested: "ticket-75-prep", prepRan: true, noClaims: true, branch: false });
 
     const reAsk = parseLaunchFlags(argsOf("reAsk"));
     expect({
@@ -1378,6 +1380,37 @@ describe("the launch as a value (#78)", () => {
       warm: reAsk.warm,
       prepRan: reAsk.prepRan,
     }).toEqual({ template: null, requested: null, branch: true, warm: false, prepRan: true });
+  });
+
+  /**
+   * #153: the default used to be a detached worktree, so a room that committed without `--branch` left commits no
+   * branch named. No flag now means the branch; a throwaway probe asks for the old shape in one word.
+   */
+  test("no flag puts the run on its branch, and --detach is how a probe asks for the old shape", () => {
+    expect(parseLaunchFlags(["--repo", "/r"]).branch).toBe(true);
+    expect(parseLaunchFlags(["--repo", "/r", "--detach"]).branch).toBe(false);
+    // `--branch` is what every script and RUNBOOK line already writes: it cannot become an error, only a no-op.
+    expect(parseLaunchFlags(["--repo", "/r", "--branch"]).branch).toBe(true);
+  });
+
+  test("a detached launch carries --detach into the re-ask, and a branch launch says nothing", () => {
+    const argsOf = (over: Partial<LaunchFlags>): string[] => {
+      const step = planLaunch(launch(over), facts()).find((s) => s.kind === "reAsk");
+      if (step === undefined || step.kind !== "reAsk") throw new Error("no reAsk step");
+      return step.args;
+    };
+    expect(argsOf({ branch: false })).toContain("--detach");
+    expect(argsOf({ branch: true })).not.toContain("--detach");
+  });
+
+  test("the usage block offers --detach and no longer asks for --branch", () => {
+    const out = spawnSync(
+      Bun.which("bun") ?? "bun",
+      [join(import.meta.dir, "..", "src", "launch-plan.ts"), "--help"],
+      { encoding: "utf8", env: { ...process.env, HERDR_ENV: "0" } },
+    );
+    expect(out.stderr).toContain("[--detach]");
+    expect(out.stderr).not.toContain("[--branch]");
   });
 
   test("the flags are the ones the shell used to parse", () => {
