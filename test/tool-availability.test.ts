@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { chmod, mkdir, mkdtemp, readlink, rm, stat, writeFile } from "node:fs/promises";
+import { existsSync, readlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -289,4 +290,72 @@ describe("a spawned agent's room links the tools", () => {
       await rm(operatorDir, { recursive: true, force: true });
     }
   }, 20_000);
+
+  test("the operator's user instructions are linked into the room's config dir (#150)", async () => {
+    const operatorDir = await mkdtemp(join(tmpdir(), "ah-operator-ctx-"));
+    const roomDir = await mkdtemp(join(tmpdir(), "ah-ctx-room-"));
+    const stub = join(roomDir, "fake-pi");
+    try {
+      // pi's loader reads `<agent dir>/AGENTS.md` as user instructions applied across working directories, and
+      // prefers an `AGENTS.override.md` beside it. A room scopes that directory, so the file has to be here.
+      await writeFile(join(operatorDir, "AGENTS.md"), "operator rules: never use cat\n", "utf8");
+      await writeFile(stub, "#!/bin/sh\nexec cat\n", "utf8");
+      await chmod(stub, 0o755);
+      const client = new RealPiAgentClient({ roomDir, operatorAgentDir: operatorDir, piBin: stub, stderr: { write: () => {} } });
+      try {
+        await client.spawn(dev1, { cwd: roomDir });
+        const configDir = join(roomDir, "agents", "pi-config");
+        expect(await readlink(join(configDir, "AGENTS.md"))).toBe(join(operatorDir, "AGENTS.md"));
+        // The room's own settings stay the room's: nothing else from the operator's config is inherited.
+        expect(existsSync(join(configDir, "settings.json"))).toBe(true);
+        expect(() => readlinkSync(join(configDir, "settings.json"))).toThrow();
+      } finally {
+        await client.shutdown("dev1").catch(() => undefined);
+      }
+    } finally {
+      await rm(roomDir, { recursive: true, force: true });
+      await rm(operatorDir, { recursive: true, force: true });
+    }
+  }, 20_000);
+
+  test("an override wins when the operator has both, and nothing is linked when they have neither (#150)", async () => {
+    const operatorDir = await mkdtemp(join(tmpdir(), "ah-operator-override-"));
+    const roomDir = await mkdtemp(join(tmpdir(), "ah-override-room-"));
+    const bareOperator = await mkdtemp(join(tmpdir(), "ah-operator-bare-"));
+    const bareRoom = await mkdtemp(join(tmpdir(), "ah-bare-room-"));
+    const stub = join(roomDir, "fake-pi");
+    const stubBare = join(bareRoom, "fake-pi");
+    try {
+      await writeFile(join(operatorDir, "AGENTS.md"), "base\n", "utf8");
+      await writeFile(join(operatorDir, "AGENTS.override.md"), "override\n", "utf8");
+      for (const s of [stub, stubBare]) {
+        await writeFile(s, "#!/bin/sh\nexec cat\n", "utf8");
+        await chmod(s, 0o755);
+      }
+
+      const withBoth = new RealPiAgentClient({ roomDir, operatorAgentDir: operatorDir, piBin: stub, stderr: { write: () => {} } });
+      try {
+        await withBoth.spawn(dev1, { cwd: roomDir });
+        const configDir = join(roomDir, "agents", "pi-config");
+        expect(await readlink(join(configDir, "AGENTS.override.md"))).toBe(join(operatorDir, "AGENTS.override.md"));
+        // One file only: first match wins, exactly as pi's loader decides it.
+        expect(existsSync(join(configDir, "AGENTS.md"))).toBe(false);
+      } finally {
+        await withBoth.shutdown("dev1").catch(() => undefined);
+      }
+
+      const none = new RealPiAgentClient({ roomDir: bareRoom, operatorAgentDir: bareOperator, piBin: stubBare, stderr: { write: () => {} } });
+      try {
+        await none.spawn(dev1, { cwd: bareRoom });
+        const configDir = join(bareRoom, "agents", "pi-config");
+        for (const file of ["AGENTS.override.md", "AGENTS.md", "AGENTS.MD", "CLAUDE.md", "CLAUDE.MD"]) {
+          expect(existsSync(join(configDir, file))).toBe(false);
+        }
+      } finally {
+        await none.shutdown("dev1").catch(() => undefined);
+      }
+    } finally {
+      for (const d of [roomDir, operatorDir, bareRoom, bareOperator]) await rm(d, { recursive: true, force: true });
+    }
+  }, 30_000);
 });

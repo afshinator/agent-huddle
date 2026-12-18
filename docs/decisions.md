@@ -1793,3 +1793,32 @@ pane's last row, so a message that arrives while nothing is composing repaints i
 which is invisible but is real bytes on the wire. And a turn whose reply is appended *after* its `settled` event is
 the ordering this decision depends on; a harness that appended later, or a second append path that bypassed
 `printMessage`, would leave the name up until the next write.
+
+## D64 — A room inherits the operator's user-level instructions by link, and nothing else
+
+**Context.** pi loads context files from two places: the agent directory (`AGENTS.override.md`, `AGENTS.md`,
+`AGENTS.MD`, `CLAUDE.md`, `CLAUDE.MD`, first match, "user instructions applied across working directories") and the
+working directory with its parents. A room scopes the first one — D52 puts `PI_CODING_AGENT_DIR` at
+`<room_dir>/agents/pi-config/` — and that directory held credentials, the model catalogue, an empty `settings.json`
+and linked tools, but no context file. So a room's agents ran on the project's `AGENTS.md` alone: measured in the
+live room `006-issues-4`, a distinctive phrase from the user-level file appeared nowhere in the child's session,
+while a phrase from the project file appeared three times. The cost showed in the same room's tool calls: `find`,
+`cat` and `grep -rn` in a workspace whose operator rules forbid all three.
+
+**Decision.** The room's config directory carries the operator's context file as a symlink, resolved by pi's own
+candidate order with first match winning (#150). Nothing else from the operator's config is inherited:
+`settings.json` stays the room's, extensions, packages and skills stay out, and an operator with no such file links
+nothing.
+
+**Rejected.** Restating the tool rules in each template's prompts: that duplicates policy into every template and
+drifts, the same defect class as prompts that teach a mention syntax the router does not honour (#149). Rejected:
+`--append-system-prompt <path>`, which works but puts user policy in the room's own prompt channel, where it is
+indistinguishable from the room's instructions and is no longer a context file. Rejected: dropping
+`PI_CODING_AGENT_DIR` so children read the operator's directory directly — it would inherit the operator's
+extensions, skills and settings along with the instructions, a far larger change than D52 allows. Rejected: copying
+rather than linking, for D52's own reason: a copy is policy nobody updates.
+
+**Cost.** A room now obeys operator-level behavioural rules written for a person at a keyboard, including the ones
+about how to answer. That is the intent — a room is a pi session — but a user-level rule that is wrong for an
+unattended room steers every room until it is edited. The link is resolved at spawn: a room keeps the instructions
+it booted with, and an edit reaches the next room, not the running one.

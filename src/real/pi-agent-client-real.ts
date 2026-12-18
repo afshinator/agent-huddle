@@ -153,7 +153,9 @@ export class RealPiAgentClient implements PiAgentClient {
    * question-ended prompt still hit `answer-only` and refused a tool. A scoped config directory does
    * remove them. It carries the operator's credentials and model catalogue by symlink — copied secrets
    * rot, and a room should be able to authenticate — and no extensions, packages or skills, so what a run
-   * may do is the room's own decision rather than the host's.
+   * may do is the room's own decision rather than the host's. It also carries the operator's user-level context file:
+   * pi reads those from the agent directory, so a scoped directory without one leaves a room's agents on the
+   * project's instructions alone (#150).
    */
   private roomAgentDir(): string {
     const dir = join(this.opts.roomDir, "agents", "pi-config");
@@ -165,6 +167,17 @@ export class RealPiAgentClient implements PiAgentClient {
       const target = join(dir, file);
       rmSync(target, { force: true });
       symlinkSync(source, target);
+    }
+    // #150: the operator's user-level instructions, in the order pi's own loader reads them
+    // (`dist/core/resource-loader.js`), first match only. A link, not a copy, for D52's reason: a copy is policy
+    // nobody updates. An operator with no such file links nothing, and the room boots exactly as it did.
+    for (const file of ["AGENTS.override.md", "AGENTS.md", "AGENTS.MD", "CLAUDE.md", "CLAUDE.MD"]) {
+      const source = join(this.operatorAgentDir(), file);
+      if (!existsSync(source)) continue;
+      const target = join(dir, file);
+      rmSync(target, { force: true });
+      symlinkSync(source, target);
+      break;
     }
     // #140: pi resolves `rg` and `fd` from `<agent dir>/bin` first, and puts that directory on the shell it
     // hands a `bash` call. Linking the operator's copies there is what makes the first search in a fresh
