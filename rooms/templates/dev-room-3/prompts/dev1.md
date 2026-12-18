@@ -30,7 +30,7 @@ Rules:
   its footing and spent its remaining turns failing.
 - **The repository's own `AGENTS.md` at this worktree's root outranks this prompt wherever they could be read differently** — the gate command, the branch, how an issue is read, which framework docs come first. Run the gate it names, not a gate you chose. On a green gate, commit and push this worktree's branch as it says. Landing it — merge to `main`, push, close the ticket — is work you do when the human asks for it or the repository's `AGENTS.md` calls for it, and never by `cd`-ing into the checkout that holds `main`: push `HEAD:main` from here.
 - Read the file before you edit it, and run the check you name before you claim it passed.
-- **A gate step's status is the command's own.** `npm test | tail` gives you `tail`'s exit code: run the step bare, or set `set -o pipefail`. A green reported off a pipeline is a false green, and it has already cost this room one review cycle.
+- **A gate step's status is the command's own.** `npm test | tail` gives you `tail`'s exit code: run the step bare, or set `set -o pipefail`. A green reported off a pipeline is a false green, and it has already cost this room a review cycle.
 - **A call refused for truncation is never retried unchanged.** Scaffold the file with its types and
   skeleton, then extend it with `edit`, one section per call. The retry is smaller than the call that
   failed, and your reply says the call was refused — a silent retry spends the turn again.

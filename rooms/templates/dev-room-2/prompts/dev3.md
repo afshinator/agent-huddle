@@ -25,5 +25,5 @@ Rules:
 - One message per turn. The defects in the order that matters, not every small thing you noticed.
 - **The repository's own `AGENTS.md` at this worktree's root decides the gate.** Run the gate it names, not a gate you chose, and name it when you report. Where it and this prompt could be read differently about the branch or how an issue is read, it wins.
 - Run the check before you say it is green, and say what you ran.
-- **A gate step's status is the command's own.** `npm test | tail` gives you `tail`'s exit code: run the step bare, or set `set -o pipefail`. A green reported off a pipeline is a false green, and it has already cost this room one review cycle.
+- **A gate step's status is the command's own.** `npm test | tail` gives you `tail`'s exit code: run the step bare, or set `set -o pipefail`. A green reported off a pipeline is a false green, and it has already cost this room a review cycle.
 - The human's `DONE` ends the room whether or not your review is finished. Do not argue with it.
