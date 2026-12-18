@@ -1910,8 +1910,8 @@ paint precedes the prompt, and they now wait for the prompt.
 api.commandcode.ai`). Each retried turn re-emitted its previous text, that text carried a mention which
 dispatched the peer, and the peer's own retry repeated too: chain `241bc239` spent most of its hops on identical
 rounds between dev1 and dev3. The transcript holds the same dev1 text repeatedly, the same dev3 text repeatedly,
-and one dev2 text twice. The chain stopped only at the hop cap, and a prompt rule cannot stop it: the model answers
-the same prompt and generates the same sentence.
+and a dev2 text repeated as well. The chain stopped only at the hop cap, and a prompt rule cannot stop it: the model
+answers the same prompt and generates the same sentence.
 
 **Decision.** `routeReply` in `src/turn-loop.ts` keeps the last reply text per agent per chain. A reply
 that repeats it and would dispatch at least one target is still recorded (the append has already run), gets one
@@ -1919,11 +1919,11 @@ notice (`<handle> repeated its previous reply — its mentions were not dispatch
 becomes empty for that reply. The map is keyed by chain, so a new human line starts clean and the same answer to
 a new ask still dispatches.
 
-**Rejected.** Deduplicating by text across chains: in `002-chat2` dev3 answered "Yes." to two different questions
+**Rejected.** Deduplicating by text across chains: in `002-chat2` dev3 answered "Yes." to different questions
 and both owed a dispatch — only the same chain makes the repeat mechanical. Rejected: dropping the echoed message
 from the record, which would hide what the agent said. Rejected: changing the retry policy — the retry is right,
 the re-dispatch is what has to stop.
 
 **Cost.** An agent that legitimately repeats its exact text with a mention inside the same chain starts nobody;
-it gets the notice and can say it again in other words. The last-reply map is one small entry per agent per chain and
+it gets the notice and can say it again in other words. The last-reply map holds an entry per agent per chain and
 is never cleared: chains are many, agents few, and the process is short-lived.
