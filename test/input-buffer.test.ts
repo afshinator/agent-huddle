@@ -69,6 +69,18 @@ describe("a paste becomes one editable block (#115)", () => {
     expect(input.feed("\r")).toEqual([{ kind: "send", text: "one\ntwothree", block: true }]);
   });
 
+  test("a line typed before a paste is kept, so the address typed first is not thrown away (#145)", () => {
+    // The human's habit: address someone, then paste the thing they are on about. The typed text is the only copy
+    // of that address, so the paste appends to it rather than replacing it.
+    const input = new InputBuffer();
+    input.feed("@dev1 look at this");
+    input.feed("a line of the block\nanother line\n");
+    expect(input.block).toBe(true);
+    expect(input.feed("\r")).toEqual([
+      { kind: "send", text: "@dev1 look at thisa line of the block\nanother line\n", block: true },
+    ]);
+  });
+
   test("Ctrl-C throws the block away and leaves block mode", () => {
     const input = new InputBuffer();
     input.feed("one\ntwo");

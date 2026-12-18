@@ -46,8 +46,9 @@ export class InputBuffer {
     const actions: Action[] = [];
     const pasted = this.isPaste(chunk);
     if (pasted && !this.block) {
+      // What was typed stays: a human addresses someone and then pastes what they are on about, and clearing here
+      // threw that address away with nobody dispatched (#145).
       this.block = true;
-      this.buffer = "";
     }
     for (const ch of chunk) {
       // Inside a paste its newlines are content, not the Enter key: a block arrives whole and waits for the
