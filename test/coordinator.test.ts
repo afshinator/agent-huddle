@@ -2092,14 +2092,14 @@ describe("the input strip (#108)", () => {
 
           // A loaded machine runs this suite in parallel with forty others; the wait is for a state, not a
           // duration. Both composing is one row, with a verb each and no shared verb.
-          await waitUntil(() => pane.join("").includes("@dev1 is typing… · @dev2 is typing…"), 10_000);
+          await waitUntil(() => pane.join("").includes("dev1 thinking… · dev2 thinking…"), 10_000);
           const row = typingRows(pane.join("")).at(-1)!;
-          expect(row).toBe("@dev1 is typing… · @dev2 is typing…");
+          expect(row).toBe("dev1 thinking… · dev2 thinking…");
 
           // Settle one: its reply lands, and the row goes back naming only the other.
           pi.release("dev1", "one done");
           await waitForText(join(dir, "messages.jsonl"), "one done", 10_000);
-          await waitUntil(() => typingRows(pane.join("")).at(-1) === "@dev2 is typing…", 10_000);
+          await waitUntil(() => typingRows(pane.join("")).at(-1) === "dev2 thinking…", 10_000);
           // The exact bytes around that reply: the row is out of its way before it, and back after it. Each
           // segment here is what followed one erase, so a reply that shared its row with the typing line, or
           // a settle that cleared the row before the append, splits differently.
@@ -2107,8 +2107,8 @@ describe("the input strip (#108)", () => {
           const said = segments.findIndex((segment) => segment.includes("one done"));
           expect(said).toBeGreaterThan(0);
           expect(segments[said]!.endsWith("\n")).toBe(true);
-          expect(segments[said]!.startsWith("@dev1 is typing…")).toBe(false);
-          expect(segments[said + 1]).toBe("@dev2 is typing…");
+          expect(segments[said]!.startsWith("dev1 thinking…")).toBe(false);
+          expect(segments[said + 1]).toBe("dev2 thinking…");
 
           pi.release("dev2", "two done");
           await waitForText(join(dir, "messages.jsonl"), "two done", 10_000);
@@ -2119,10 +2119,10 @@ describe("the input strip (#108)", () => {
 
           // Nobody said the row, so nobody's record holds it: not the archive, not the machine record. And the
           // archive holds no control byte the terminal was given — the erase lives on the paint sink alone.
-          expect(await readFile(join(dir, "messages.jsonl"), "utf8")).not.toContain("is typing");
+          expect(await readFile(join(dir, "messages.jsonl"), "utf8")).not.toContain("thinking");
           const transcript = file.join("");
           expect(transcript).toContain("one done");
-          expect(transcript).not.toContain("is typing");
+          expect(transcript).not.toContain("thinking…");
           expect(transcript).not.toContain("\u001b");
           expect(transcript).not.toContain("\r");
         },
@@ -2145,7 +2145,7 @@ describe("the input strip (#108)", () => {
       await waitUntil(() => out.join("").includes("the answer"), 10_000);
       const printed = out.join("");
       expect(printed).toContain("the answer");
-      expect(printed).not.toContain("is typing");
+      expect(printed).not.toContain("thinking…");
       expect(printed).not.toContain("\u001b");
       expect(printed).not.toContain("\r");
     });
@@ -2177,7 +2177,7 @@ describe("the input strip (#108)", () => {
           pi.script("dev2", [{ lastText: "two", hold: true }]);
           await coordinator.boot();
           void coordinator.submit("@dev1 @dev2 go");
-          await waitUntil(() => pane.join("").includes("@dev1 is typing… · @dev2 is typing…"), 10_000);
+          await waitUntil(() => pane.join("").includes("dev1 thinking… · dev2 thinking…"), 10_000);
 
           // The tab narrows mid-turn. Nothing tells the pane manager: only the terminal knows.
           Object.defineProperty(process.stdout, "columns", { value: 30, configurable: true, writable: true });
@@ -2189,7 +2189,7 @@ describe("the input strip (#108)", () => {
           const repainted = typingRows(pane.join()).at(-1)!;
           // Both names, one ellipsis, one row: the width the terminal reports now, not the 200 the tab was
           // laid out at — which would have fitted two phrases and produced no truncation at all.
-          expect(repainted).toBe("@dev1 is typing · @dev2 is t…");
+          expect(repainted).toBe("dev1 thinking · dev2 thinkin…");
           expect(repainted.length).toBeLessThanOrEqual(30);
           pi.release("dev1", "one done");
           pi.release("dev2", "two done");

@@ -5,16 +5,16 @@ const WIDE = 200;
 
 describe("the typing line names who is composing (#133)", () => {
   test("one agent composing is named with the verb a reader expects", () => {
-    expect(typingLine(["@dev1"], WIDE)).toBe("@dev1 is typing…");
+    expect(typingLine(["@dev1"], WIDE)).toBe("dev1 thinking…");
   });
 
   test("several agents composing share one row, each with its own verb", () => {
     // Never `are typing`: a shared verb is what the ticket rules out, and it also hides which of the two
     // names a cut row lost.
     const line = typingLine(["@dev1", "@dev2"], WIDE);
-    expect(line).toBe("@dev1 is typing… · @dev2 is typing…");
-    expect(line).not.toContain("are typing");
-    for (const handle of ["@dev1", "@dev2"]) expect(line).toContain(`${handle} is typing…`);
+    expect(line).toBe("dev1 thinking… · dev2 thinking…");
+    expect(line).not.toContain("are thinking");
+    for (const name of ["dev1", "dev2"]) expect(line).toContain(`${name} thinking…`);
   });
 
   test("nobody composing is an empty row, not a row left claiming work", () => {
@@ -25,21 +25,21 @@ describe("the typing line names who is composing (#133)", () => {
     // The complete row does not fit, so it is cut rather than silently dropping the second composer.
     const line = typingLine(["@dev1", "@dev2"], 30);
     expect(line.length).toBeLessThanOrEqual(30);
-    expect(line).toBe("@dev1 is typing · @dev2 is t…");
+    expect(line).toBe("dev1 thinking · dev2 thinkin…");
     expect(line.split("…")).toHaveLength(2);
   });
 
   test("with three composing, truncation retains the available prefix", () => {
     const line = typingLine(["@dev1", "@dev2", "@dev3"], 40);
     expect(line.length).toBeLessThanOrEqual(40);
-    expect(line).toBe("@dev1 is typing · @dev2 is typing · @…");
+    expect(line).toBe("dev1 thinking · dev2 thinking · dev3 …");
     expect(line.split("…")).toHaveLength(2);
   });
 
   test("a phrase too wide even alone is cut to one row with a single ellipsis", () => {
     const line = typingLine(["@developer-one"], 10);
     expect(line.length).toBeLessThanOrEqual(10);
-    expect(line).toBe("@develope…");
+    expect(line).toBe("developer…");
     // The cut adds no second ellipsis to the phrase's own punctuation.
     expect(line.split("…")).toHaveLength(2);
   });
@@ -50,7 +50,7 @@ describe("the typing line names who is composing (#133)", () => {
  * `src/room-log.ts`) and the terminal the row is painted on. They are read separately, because the whole
  * point of the split is that the archive never sees a control byte.
  */
-function makeBand(opts: { tty?: boolean; columns?: () => number } = {}) {
+function makeBand(opts: { tty?: boolean; columns?: () => number; color?: boolean } = {}) {
   const pane: string[] = [];
   const file: string[] = [];
   const terminal = { write: (s: string) => pane.push(s) };
@@ -64,6 +64,7 @@ function makeBand(opts: { tty?: boolean; columns?: () => number } = {}) {
     sink,
     paint: terminal,
     tty: opts.tty ?? true,
+    color: opts.color ?? false,
     columns: opts.columns ?? (() => WIDE),
     handleOf: (id) => `@${id}`,
   });
@@ -94,7 +95,7 @@ describe("the row is erased before a write and repainted after (#133)", () => {
     });
     expect(wrote).toBe(true);
     // The exact bytes the write added: erase, message, repaint naming who is still composing.
-    expect(pane().slice(mark)).toBe(`${ERASE}@dev1 answer\n${ERASE}@dev2 is typing…`);
+    expect(pane().slice(mark)).toBe(`${ERASE}@dev1 answer\n${ERASE}dev2 thinking…`);
     // The archive is the message and nothing else: no erase, no row, no escape.
     expect(log()).toBe("@dev1 answer\n");
   });
@@ -157,9 +158,9 @@ describe("the row is erased before a write and repainted after (#133)", () => {
     band.composing("dev2");
     band.settled("dev1");
     expect(rows(pane())).toEqual([
-      "@dev1 is typing…",
-      "@dev1 is typing… · @dev2 is typing…",
-      "@dev2 is typing…",
+      "dev1 thinking…",
+      "dev1 thinking… · dev2 thinking…",
+      "dev2 thinking…",
     ]);
   });
 
@@ -191,7 +192,26 @@ describe("output that is not a terminal gets no row and no escapes (#133)", () =
     expect(pane()).toBe(log());
     expect(log()).not.toContain("\u001b");
     expect(log()).not.toContain("\r");
-    expect(log()).not.toContain("is typing");
+    expect(log()).not.toContain("thinking");
+  });
+});
+
+describe("the row is a status, so it is styled like one (#144)", () => {
+  test("with colour on, the row is bold and italic and the escapes are not counted as width", () => {
+    const { band, pane } = makeBand({ color: true, columns: () => 30 });
+    band.composing("dev1");
+    const row = rows(pane()).at(-1) ?? "";
+    expect(row).toContain("\u001b[1m");
+    expect(row).toContain("\u001b[3m");
+    expect(row.endsWith("\u001b[0m")).toBe(true);
+    // The fit ran on the visible text: strip the escapes and the row still fits the columns it was given.
+    expect(row.replace(/\u001b\[[0-9;]*m/g, "").length).toBeLessThanOrEqual(30);
+  });
+
+  test("with colour off, the same row is plain", () => {
+    const { band, pane } = makeBand({ color: false });
+    band.composing("dev1");
+    expect(rows(pane()).at(-1)).toBe("dev1 thinking…");
   });
 });
 
@@ -202,7 +222,7 @@ describe("the row follows the terminal it is painted on (#133)", () => {
     band.composing("dev2");
     for (const row of rows(pane())) expect(row.length).toBeLessThanOrEqual(30);
     // Two phrases do not fit, so the row names the first and no half of the second.
-    expect(rows(pane())).toEqual(["@dev1 is typing…", "@dev1 is typing · @dev2 is t…"]);
+    expect(rows(pane())).toEqual(["dev1 thinking…", "dev1 thinking · dev2 thinkin…"]);
   });
 
   test("a resize mid-turn is respected by the next paint", () => {
@@ -210,10 +230,10 @@ describe("the row follows the terminal it is painted on (#133)", () => {
     const { band, pane } = makeBand({ columns: () => width });
     band.composing("dev1");
     band.composing("dev2");
-    expect(rows(pane()).at(-1)).toBe("@dev1 is typing… · @dev2 is typing…");
+    expect(rows(pane()).at(-1)).toBe("dev1 thinking… · dev2 thinking…");
     width = 30;
     band.settled("dev1");
     // The next paint reads the new width rather than reusing the one the row was first drawn at.
-    expect(rows(pane()).at(-1)).toBe("@dev2 is typing…");
+    expect(rows(pane()).at(-1)).toBe("dev2 thinking…");
   });
 });

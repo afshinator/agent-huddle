@@ -226,6 +226,9 @@ export class Coordinator {
       // and a row or an erase reaching it would be a line nobody said, in a file the room calls its record.
       paint: deps.paneOut ?? sink,
       tty: deps.tty ?? false,
+      // The row is a status, so it is styled like one — but only where colour is on, and after the width fit, so
+      // the escapes never enter the arithmetic (#144).
+      color: deps.color,
       // Read on every paint, and prefer the live terminal width: noticeWidth() deliberately prefers the
       // pane manager's boot-time layout for bounded notices, which would make a resized typing row stale (#133).
       columns: () => deps.typingColumns?.() ?? process.stdout.columns ?? this.noticeWidth(),

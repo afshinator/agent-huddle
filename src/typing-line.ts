@@ -11,16 +11,23 @@
  * the erase before a write and the repaint after it are the whole contract.
  */
 
+import { plainName } from "./colors";
+
 /** Erase the current row and return to its start: the one sequence this module paints. */
 export const ERASE = "\r\u001b[2K";
 
 /**
  * What one composing agent says about itself.
  *
- * A phrase per handle, never a shared verb: `@dev1 and @dev2 are typing…` is the form the ticket rules out,
- * and its plural verb also hides which of the two is which when the line is cut.
+ * A phrase per agent, never a shared verb: `dev1 and dev2 are thinking…` is the form the ticket rules out, and its
+ * plural verb also hides which of the two is which when the line is cut. The word is `thinking`, not `typing`: the
+ * row is painted at dispatch, before the model has produced a token (#144).
  */
-const PHRASE = " is typing…";
+const PHRASE = " thinking…";
+
+/** Bold and italic: the row is a status, not a message somebody said (#144). */
+const STYLE = "\u001b[1m\u001b[3m";
+const RESET = "\u001b[0m";
 
 /** Between two phrases: a separator that cannot be read as part of a handle. */
 const SEPARATOR = " · ";
@@ -31,12 +38,19 @@ const SEPARATOR = " · ";
  * The complete line keeps each phrase's punctuation. If it does not fit, truncate that complete line to the
  * available width and retain one final ellipsis as the truncation marker; removing the phrase punctuation first
  * prevents a narrowed row from carrying both a dropped-text marker and a phrase's own ellipsis.
+ *
+ * The names carry no `@`: this row addresses nobody, and `@` is the mark of an address (#144). Styling is added
+ * after the fit, so the escapes are not counted as width.
  */
-export function typingLine(handles: readonly string[], width: number): string {
-  const phrases = handles.map((handle) => `${handle}${PHRASE}`);
+export function typingLine(handles: readonly string[], width: number, styled = false): string {
+  const phrases = handles.map((handle) => `${plainName(handle)}${PHRASE}`);
   if (phrases.length === 0 || width <= 0) return "";
   const complete = phrases.join(SEPARATOR);
-  if (complete.length <= width) return complete;
+  const plain = complete.length <= width ? complete : truncate(complete, width);
+  return styled ? `${STYLE}${plain}${RESET}` : plain;
+}
+
+function truncate(complete: string, width: number): string {
   const prefix = complete.slice(0, Math.max(0, width - 1)).replaceAll("…", "");
   return `${prefix}…`;
 }
@@ -52,6 +66,8 @@ export interface TypingBandOptions {
   paint?: TypingSink;
   /** Decided by the caller, like `color`: a wrapped sink cannot be asked whether it is a terminal (#67). */
   tty: boolean;
+  /** The colour switch the rest of the room obeys; the row is bold and italic only when it is on (#144). */
+  color?: boolean;
   /** The width the row is fitted to, read on every paint so a resize lands on the next write. */
   columns: () => number;
   handleOf: (agentId: string) => string;
@@ -86,7 +102,7 @@ export interface TypingBand extends TypingSink {
 export function createTypingBand(opts: TypingBandOptions): TypingBand {
   const paint = opts.paint ?? opts.sink;
   const composingIds = new Set<string>();
-  const row = (): string => typingLine([...composingIds].map(opts.handleOf), opts.columns());
+  const row = (): string => typingLine([...composingIds].map(opts.handleOf), opts.columns(), opts.color === true);
   // Not a terminal: no escapes at all, and no row — the words would be scrollback the room never said.
   const repaint = (text: string): void => {
     if (opts.tty) paint.write(ERASE + text);
