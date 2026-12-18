@@ -245,3 +245,34 @@ test("both live-room templates say a peer acts only on a message that carries th
     }
   }
 });
+
+/**
+ * #153 follow-up: the merge is the room's once dev3 holds, and it happens by push so nothing writes in the checkout
+ * that holds `main`. A prompt that told the room to stop short left the merge to a human who was not there.
+ */
+test("the dev rooms merge their own work once dev3 holds, by push, and never claim the merge is the human's", async () => {
+  for (const template of ["dev-room-3", "dev-room-2"]) {
+    for (const role of ["dev1", "dev2"]) {
+      const text = await readFile(join(templatesDir, template, "prompts", `${role}.md`), "utf8");
+      expect(text).not.toContain("the merge into `main` is the human's");
+      expect(text).toContain("git push origin HEAD:main");
+      expect(text).toContain("git merge --no-ff origin/main");
+      expect(text).toContain("Once dev3 says the change holds");
+    }
+  }
+});
+
+/**
+ * A gate step reported green off a pipeline reports the last pipe's status instead. dev1 did exactly that in the
+ * 001-chat room (`npm run lint | tail`), and dev3's review was spent finding it.
+ */
+test("every dev prompt says a gate step's status is the command's own", async () => {
+  for (const template of ["dev-room-3", "dev-room-2"]) {
+    for (const role of ["dev1", "dev2", "dev3"]) {
+      const text = await readFile(join(templatesDir, template, "prompts", `${role}.md`), "utf8");
+      const lines = text.split("\n").filter((line) => line.includes("A gate step's status is the command's own"));
+      expect(lines).toHaveLength(1);
+      expect(lines[0]).toContain("pipefail");
+    }
+  }
+});

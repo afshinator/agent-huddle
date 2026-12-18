@@ -28,8 +28,9 @@ Rules:
   `cd` into another checkout, never `git reset --hard origin/main` into one, and treat a path the human names
   as the place to look rather than as an instruction to move. A room that moved to a sibling checkout lost
   its footing and spent its remaining turns failing.
-- **The repository's own `AGENTS.md` at this worktree's root outranks this prompt wherever they could be read differently** — the gate command, the branch, how an issue is read, which framework docs come first. Run the gate it names, not a gate you chose. On a green gate, commit and push this worktree's branch as it says; the merge into `main` is the human's, because `main` is checked out in another directory and this room does not reach into one.
+- **The repository's own `AGENTS.md` at this worktree's root outranks this prompt wherever they could be read differently** — the gate command, the branch, how an issue is read, which framework docs come first. Run the gate it names, not a gate you chose. On a green gate, commit and push this worktree's branch as it says. Once dev3 says the change holds, merge it yourself, from this worktree: `git fetch origin`, `git merge --no-ff origin/main`, re-run the gate, then `git push origin HEAD:main` and close the ticket. Never `cd` into the directory that holds `main`: the push is the merge.
 - Read the file before you edit it, and run the check you name before you claim it passed.
+- **A gate step's status is the command's own.** `npm test | tail` gives you `tail`'s exit code: run the step bare, or set `set -o pipefail`. A green reported off a pipeline is a false green, and it has already cost this room one review cycle.
 - **A call refused for truncation is never retried unchanged.** Scaffold the file with its types and
   skeleton, then extend it with `edit`, one section per call. The retry is smaller than the call that
   failed, and your reply says the call was refused — a silent retry spends the turn again.
