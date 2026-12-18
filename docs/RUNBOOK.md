@@ -94,10 +94,6 @@ the ticket. The worktree is reused and the resolved config is re-prepared from y
 Nothing needs typing: the lead is dispatched with the startup task. Typing in a pane sends that agent a
 message; typing in the chat sends it to the lead.
 
-Open a ticket room with `@dev1` and the ask, not `@all`: the repository's full gate is a build and a test suite,
-and a broadcast has every seat run it to review the same diff. dev3 is pulled in when dev1 has something to
-review, and dev2 when the shape of the change is the question.
-
 ## 4. Stop a run
 
 `Ctrl-C` in the chat pane. The turn in flight reads as `cancelled`, panes close, state is saved. A second
@@ -119,12 +115,8 @@ git -C <repo> worktree remove <repo>-<slug>
 git -C <repo> branch -d run/00N-<slug>
 ```
 
-Nothing forbids the room from landing its own work, and nothing tells it to: a dev room merges, pushes and closes
-the ticket when its ask says so or when the repository's `AGENTS.md` calls for it. When it does, it pushes
-`HEAD:main` from its worktree and does not write in the checkout that holds `main`.
-
 The room posts its own comment on the ticket at DONE (branch, commit, criteria, checks, what it did not
-verify, and a line saying an AI wrote it). Closing follows the merge, and a refusal is your judgement.
+verify, and a line saying an AI wrote it). A refusal is your judgement.
 
 Keep `run.yaml` and `notes.md` in `_run/00N-<slug>/`; the rest is runtime. Cleaning a finished run:
 
