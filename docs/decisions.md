@@ -1856,23 +1856,23 @@ same run dev1 answered `@dev3`'s pushback with a message that named dev3 bare, t
 human retyped the reminder. A prompt line cannot stop a call already made or a message already written.
 
 **Decision.** A room-owned pi extension, `src/room-guard.ts`, linked into `<room>/agents/pi-config/extensions/` by
-`roomAgentDir()` and auto-discovered by pi (it reads `extensions/` under the agent directory). It registers two
-handlers: `tool_call` blocks a bash call that uses `cat`, `head`, `tail`, `sed -n`, `grep -r`, `find`, `node -e` or
-`npx tsx` and states the replacement the operator's rules name; `agent_before_settle` reads the last assistant
-message of a settled run and, when it names a peer bare and carries no handle, appends one note and requests one
-continuation. A latch cleared by `before_agent_start` bounds that to one nudge per run. The guard reads the roster's
+`roomAgentDir()` and auto-discovered by pi (it reads `extensions/` under the agent directory). It registers
+`tool_call`, which blocks a bash call that uses `cat`, `head`, `tail`, `sed -n`, `grep -r`, `find`, `node -e` or
+`npx tsx` and states the replacement the operator's rules name, and `agent_before_settle`, which reads the last
+assistant message of a settled run and, when it names a peer bare and carries no handle, appends a note and requests
+one continuation. A latch cleared by `before_agent_start` bounds that to one nudge per run. The guard reads the roster's
 `@`-stripped handles and its own id from `AH_ROOM_HANDLES` and `AH_AGENT_ID`, which `agentEnv` sets from the room's
 resolved config.
 
-**Rejected.** Adding the two rules to the prompts: they were already there (`A peer acts only on a message that
+**Rejected.** Adding the rules to the prompts: they were already there (`A peer acts only on a message that
 carries their handle`, and the whole-body ticket line) and the calls happened anyway — a rule the model can pass
 over is not enforcement. Rejected: a room-side nudge in `turn-loop.ts` that steers an agent after a handle-less
 message — it changes what "names nobody" means on the routing path and leaves the tool rule with no guard at all.
 Rejected: loading the operator's extension package — D64 deliberately keeps the operator's extensions out, and a
 room-owned guard is the room's decision.
 
-**Cost.** Each nudge costs one extra provider turn, and it fires on a closing summary that names a peer bare as
-well as on a missed hand-off; the model gets one sentence offering the way to end. The bash classifier reads
+**Cost.** Each nudge costs an extra provider turn, and it fires on a closing summary that names a peer bare as
+well as on a missed hand-off; the note offers the way to end. The bash classifier reads
 command text, so a command in a subshell, an `xargs`, an alias or a heredoc slips past it, and `head`/`tail` on a
 pipe are refused as file slices (the pipe reads as the offending use too). A room whose `run.resolved.yaml` cannot
 be read has an empty roster, and the mention guard then stays quiet rather than naming a phantom peer.
