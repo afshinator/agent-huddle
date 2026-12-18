@@ -115,9 +115,12 @@ async function main(): Promise<void> {
     void shutdown();
   });
 
-  debug("boot start");
-  await coordinator.boot();
-  debug("boot done");
+  // #152: the reader is created before the room boots and attached one line later, with no `await` in between, so
+  // nothing can arrive before the handler exists. `boot()` runs the startup chain to completion, so a reader created
+  // after it does not exist for the room's first minutes: every line typed in the strip during that chain went to a
+  // pane with nobody listening, and the strip held it until it gave up — measured on a prep room, where the human
+  // typed three times and the room took none of them.
+  const rl = createInterface({ input: process.stdin });
   if (noStripBecause !== null) {
     process.stderr.write(`launch: input — ${noStripBecause}\n`);
     process.stderr.write(
@@ -127,7 +130,6 @@ async function main(): Promise<void> {
     telemetry.log("warn", "no input strip", { reason: noStripBecause });
   }
 
-  const rl = createInterface({ input: process.stdin });
   // Event-driven, not `for await`: a line typed while a chain runs has to be delivered *during* that
   // chain (#100), and awaiting each submit holds the next line back until the chain it was typed into
   // has already ended — which is the behaviour the queue notice describes.
@@ -183,6 +185,12 @@ async function main(): Promise<void> {
     queued = queued.then(() => coordinator.submit(text)).catch(failed);
   };
   rl.on("line", handleHumanLine);
+  // #152: the reader is attached before the room boots, because `boot()` runs the startup chain to completion and a
+  // reader created after it does not exist for the room's first minutes. Measured on a prep room: three lines typed
+  // in the strip during that chain, and the room took none of them — the strip held each one and then gave up.
+  debug("boot start");
+  await coordinator.boot();
+  debug("boot done");
   // #148: the room also reads the relay, so a line the strip could not get through the pane still arrives. It is
   // polled by the same watcher that reads the agent panes, and every line it yields goes through the handler above.
   const relayPath = coordinator.inputRelay();

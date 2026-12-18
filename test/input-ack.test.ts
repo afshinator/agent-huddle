@@ -43,6 +43,21 @@ describe("the receipt the room writes and the strip reads (#147)", () => {
     expect(damage).toBeGreaterThan(ack);
   });
 
+  test("the reader is attached before the room boots, and what it read is replayed after (#152)", () => {
+    // Structural, like the ack order above: `boot()` runs the startup chain to completion, so a reader created after
+    // it does not exist for the room's first minutes. Measured on a prep room: three lines typed in the strip during
+    // that chain, and the room took none of them.
+    const source = readFileSync(join(import.meta.dir, "..", "src", "index.ts"), "utf8");
+    const reader = source.indexOf("const rl = createInterface({ input: process.stdin });");
+    const attach = source.indexOf('rl.on("line", handleHumanLine);');
+    const boot = source.indexOf("await coordinator.boot();");
+    expect(reader).toBeGreaterThan(-1);
+    expect(attach).toBeGreaterThan(reader);
+    expect(boot).toBeGreaterThan(attach);
+    // Nothing is awaited between the two: a line cannot arrive before the handler exists.
+    expect(source.slice(reader, attach)).not.toContain("await ");
+  });
+
   test("the relay and the keyboard feed one handler, so a relayed line is a typed line (#148)", () => {
     // Two ways in, one way through: `DONE`, interjection, the damage check and the queue must not depend on which
     // channel a line arrived by.
