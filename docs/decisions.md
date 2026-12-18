@@ -906,7 +906,7 @@ lockfiles, removed a tree, attempted `cp -cR` and fell back to `cp -R`, or ran a
 by spawning `warm`, and nothing spawned it. A lockfile name added to `LOCKFILES` was invisible to the probe,
 because the probe retyped the list.
 
-**Decision:** one exported `warmUp(dirs, io)` takes seven IO operations and a clock, and returns
+**Decision:** one exported `warmUp(dirs, io)` takes six IO operations and a clock, and returns
 `{ code, row }`; `cmdWarm` parses `--repo`/`--worktree`, passes the real implementations, writes the row and
 returns the code. The row is a value so the elapsed seconds come from an injected clock and a fake can assert
 the text exactly. The lockfile is `lockfileFor(io.readdir(worktree))` — `lockfileFor` already filters against

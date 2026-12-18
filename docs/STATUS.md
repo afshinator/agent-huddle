@@ -58,7 +58,7 @@ the room dispatches nothing further, records one notice carrying that number and
 naming the last speaker, and stays open; and a `DONE` typed at the terminal closes a
 room with no lead, after the wave in flight settles, recorded as a message so the transcript says what
 ended it. The ceiling is checked before the hop cap, so when both are due the ceiling reports and no
-concluding turn is bought. `rooms/templates/roundtable/` is the room that uses all four.
+concluding turn is bought. `rooms/templates/roundtable/` is the room that uses every one.
 
 **The human types in a pane of their own.** With panes, the room pane carries the transcript and nothing else, and
 what it shows while an agent works is its own last row naming who is composing — not the strip's note (#133, D63):
@@ -134,7 +134,7 @@ started.
 | Readable prose and one `[tool] …` line per call in real `herdr` panes | #3 |
 | A line typed into an agent's pane during an active chain becomes a public `@that agent` message and dispatches it | #3 |
 | `launch_guard: warn` records the repo root and branch at boot | #3 (record only — see #48) |
-| Three agents (lead, dev, reviewer) across three providers boot, audit and reach `DONE` | `2026-11-21-docs-audit` |
+| Three agents (lead, dev, reviewer) on three models boot, audit and reach `DONE` | `2026-11-21-docs-audit` |
 | Launcher's claims preflight refuses a ticket, removes the worktree and run dir it had just created, then re-asks and boots the prep room | `2026-11-25-prep-and-claims-runs` |
 | Prep room repairs a ticket and the same command boots the resolver room on the repaired body, with no second launch | `2026-11-25-prep-and-claims-runs` |
 | Prep room refuses a ticket whose ask has no observable end state, publishing nothing | `2026-11-25-prep-and-claims-runs` |
