@@ -121,6 +121,12 @@ async function main(): Promise<void> {
   // pane with nobody listening, and the strip held it until it gave up — measured on a prep room, where the human
   // typed three times and the room took none of them.
   const rl = createInterface({ input: process.stdin });
+  // A reader created before the room boots can see its close during the chain — a headless room gets EOF at once —
+  // and a listener attached after that never fires. Remember it here, so the wait below cannot miss it.
+  let stdinClosed = false;
+  rl.once("close", () => {
+    stdinClosed = true;
+  });
   if (noStripBecause !== null) {
     process.stderr.write(`launch: input — ${noStripBecause}\n`);
     process.stderr.write(
@@ -202,9 +208,11 @@ async function main(): Promise<void> {
   // #124: the reader is listening, so ask the room to hear itself once. A hop that cannot deliver is said
   // here, at boot, instead of being discovered later by an empty transcript.
   void coordinator.proveInput().catch(failed);
-  await new Promise<void>((resolve) => {
-    rl.on("close", () => resolve());
-  });
+  if (!stdinClosed) {
+    await new Promise<void>((resolve) => {
+      rl.once("close", () => resolve());
+    });
+  }
   // The relay's poll is a timer of its own: a room that stopped listening would otherwise stay up on it.
   relay?.stop();
   // A reader that closed before the human typed anything is the silent-exit case: say it here, above the spend

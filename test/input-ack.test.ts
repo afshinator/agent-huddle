@@ -58,6 +58,22 @@ describe("the receipt the room writes and the strip reads (#147)", () => {
     expect(source.slice(reader, attach)).not.toContain("await ");
   });
 
+  test("a close the reader saw before boot is not waited for again, so a headless room still exits (#152)", () => {
+    // The reader exists before `boot()`, and a room with `/dev/null` for stdin hits EOF during the chain. A listener
+    // attached after that never fires, so the wait below would outlive the room: measured, such a room had to be
+    // killed, where the same room on the previous order printed 'stdin closed before anything was typed' and exited 0.
+    const source = readFileSync(join(import.meta.dir, "..", "src", "index.ts"), "utf8");
+    const remembered = source.indexOf("let stdinClosed = false;");
+    // The listener itself, not only the flag: a flag nothing sets is the defect wearing the fix's name.
+    const listened = /rl\.once\("close", \(\) => \{\s*stdinClosed = true;/.test(source);
+    const boot = source.indexOf("await coordinator.boot();");
+    const guard = source.indexOf("if (!stdinClosed) {");
+    expect(remembered).toBeGreaterThan(-1);
+    expect(listened).toBe(true);
+    expect(boot).toBeGreaterThan(remembered);
+    expect(guard).toBeGreaterThan(boot);
+  });
+
   test("the relay and the keyboard feed one handler, so a relayed line is a typed line (#148)", () => {
     // Two ways in, one way through: `DONE`, interjection, the damage check and the queue must not depend on which
     // channel a line arrived by.
