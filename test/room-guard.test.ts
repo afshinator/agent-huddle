@@ -1,0 +1,185 @@
+import { describe, expect, test } from "bun:test";
+import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import roomGuard, {
+  barePeerMention,
+  bashViolation,
+  lastAssistantText,
+  mentionNote,
+  roomHandlesFromConfig,
+  type RoomGuardApi,
+} from "../src/room-guard";
+import { RealPiAgentClient } from "../src/real/pi-agent-client-real";
+import { waitUntil } from "./helpers";
+import type { AgentSpec } from "../src/config";
+
+const dev1: AgentSpec = { id: "dev1", handle: "@dev1", role: "dev" };
+
+describe("the tool rule in a bash command", () => {
+  test("file slices with cat, head, tail or sed -n name the read tool", () => {
+    for (const command of [
+      "cat i18n/routing.ts",
+      "head -30 app/page.tsx",
+      "tail -20 node_modules/pkg/README.md",
+      "sed -n '1,60p' node_modules/next/types.d.ts",
+      "git log --oneline | head -5",
+      "cd app && cat layout.tsx",
+    ]) {
+      expect(bashViolation(command)).toContain("`read` tool");
+    }
+  });
+
+  test("grep -r is refused, a plain grep and rg are not", () => {
+    expect(bashViolation("grep -r foo src")).toContain("`rg`");
+    expect(bashViolation("grep -rn foo src")).toContain("`rg`");
+    expect(bashViolation("grep foo file.ts")).toBeNull();
+    expect(bashViolation("rg foo src")).toBeNull();
+  });
+
+  test("find is refused and fd is not", () => {
+    expect(bashViolation("find app -name '*.tsx'")).toContain("`fd`");
+    expect(bashViolation("fd -e tsx app")).toBeNull();
+  });
+
+  test("node -e and npx tsx name the bun spelling", () => {
+    expect(bashViolation("node -e 'console.log(1)'")).toContain("`bun -e`");
+    expect(bashViolation("npx tsx scripts/build.ts")).toContain("`bun <file>`");
+    expect(bashViolation("bun -e 'console.log(1)'")).toBeNull();
+    expect(bashViolation("node scripts/run.js")).toBeNull();
+  });
+
+  test("a write or a heredoc is not a read: cat with a redirect is allowed", () => {
+    expect(bashViolation("cat > out.txt <<'EOF'\nhi\nEOF")).toBeNull();
+    expect(bashViolation("sed -i 's/a/b/' file.ts")).toBeNull();
+  });
+
+  test("a quote hides a separator and a word: echo 'cat file' is one harmless segment", () => {
+    expect(bashViolation("echo 'cat file'")).toBeNull();
+    expect(bashViolation("cd x; echo hi")).toBeNull();
+  });
+});
+
+describe("a bare peer name with no handle", () => {
+  const handles = ["dev1", "dev2", "dev3"];
+
+  test("names the peer a message talks about and carries no handle for", () => {
+    expect(barePeerMention("Stale read — dev3's three points were already fixed", handles, "dev1")).toBe("dev3");
+    expect(barePeerMention("File path settled before dev3's read", handles, "dev1")).toBe("dev3");
+  });
+
+  test("a message that carries a handle, or names only the sender, is left alone", () => {
+    expect(barePeerMention("@dev3 — path settled", handles, "dev1")).toBeNull();
+    expect(barePeerMention("hi @dev2 and dev3", handles, "dev1")).toBeNull();
+    expect(barePeerMention("dev1 fixed it", handles, "dev1")).toBeNull();
+    expect(barePeerMention("Nothing to report", handles, "dev1")).toBeNull();
+  });
+
+  test("a longer word with the name as a prefix does not match", () => {
+    expect(barePeerMention("dev10 and dev2x", handles, "dev1")).toBeNull();
+    expect(barePeerMention("see dev2", handles, "dev1")).toBe("dev2");
+  });
+});
+
+describe("the note and the last message", () => {
+  test("the note carries the handle and offers a way to end", () => {
+    expect(mentionNote("dev3")).toContain("@dev3");
+    expect(mentionNote("dev3")).toContain("nobody");
+  });
+
+  test("the last assistant text is read past tool-call messages", () => {
+    const messages = [
+      { role: "user", content: "go" },
+      { role: "assistant", content: [{ type: "text", text: "I'll read it" }, { type: "toolCall", name: "bash" }] },
+      { role: "toolResult", content: [{ type: "text", text: "ok" }] },
+      { role: "assistant", content: [{ type: "text", text: "dev3's points are done" }] },
+    ];
+    expect(lastAssistantText(messages)).toBe("dev3's points are done");
+    expect(lastAssistantText([])).toBe('');
+  });
+
+  test("the roster is read from the resolved config, lead included", () => {
+    expect(roomHandlesFromConfig({ lead: { id: "lead", handle: "@lead" }, agents: [{ id: "dev1", handle: "@dev1" }, { id: "reviewer", handle: "@reviewer" }] })).toEqual(["lead", "dev1", "reviewer"]);
+    expect(roomHandlesFromConfig(null)).toEqual([]);
+    expect(roomHandlesFromConfig({ agents: "no" })).toEqual([]);
+  });
+});
+
+describe("the extension registers the two guards", () => {
+  function fakePi(): { api: RoomGuardApi; handlers: Record<string, (event: unknown) => unknown> } {
+    const handlers: Record<string, (event: unknown) => unknown> = {};
+    return { api: { on: (event, handler) => { handlers[event] = handler; } }, handlers };
+  }
+
+  test("a bash call that reads a file with cat is blocked with the reason", () => {
+    const { api, handlers } = fakePi();
+    roomGuard(api);
+    const tool = handlers.tool_call!;
+    const blocked = tool({ toolName: "bash", input: { command: "cat f.ts" } });
+    expect(blocked).toMatchObject({ block: true });
+    expect(String((blocked as { reason: string }).reason)).toContain("`read`");
+    expect(tool({ toolName: "bash", input: { command: "ls" } })).toBeUndefined();
+    expect(tool({ toolName: "read", input: { path: "f.ts" } })).toBeUndefined();
+  });
+
+  test("a settle that named a peer bare buys one continuation, and the latch holds", () => {
+    process.env.AH_AGENT_ID = "dev1";
+    process.env.AH_ROOM_HANDLES = "dev1,dev2,dev3";
+    try {
+      const { api, handlers } = fakePi();
+      roomGuard(api);
+      const settle = handlers.agent_before_settle!;
+      const event = {
+        entries: [],
+        context: { contextMessages: [{ role: "assistant", content: [{ type: "text", text: "Stale read — dev3 was right" }] }] },
+      };
+      const result = settle(event) as { entries: unknown[]; continue: boolean };
+      expect(result.continue).toBe(true);
+      expect(result.entries).toHaveLength(1);
+      expect(result.entries[0]).toMatchObject({ type: "custom_message", customType: "room-mention-reminder" });
+      // One nudge per run: a second settle without a new run does nothing.
+      expect(settle(event)).toBeUndefined();
+      // A new run re-arms the guard.
+      handlers.before_agent_start!({});
+      expect(settle(event)).toBeDefined();
+    } finally {
+      delete process.env.AH_AGENT_ID;
+      delete process.env.AH_ROOM_HANDLES;
+    }
+  });
+});
+
+describe("the room's pi-config carries the guard and its roster", () => {
+  test("spawn links the extension and hands the child the agent and the roster", async () => {
+    const roomDir = await mkdtemp(join(tmpdir(), "ah-guard-room-"));
+    const operatorDir = join(roomDir, "operator");
+    await mkdir(operatorDir, { recursive: true });
+    await writeFile(
+      join(roomDir, "run.resolved.yaml"),
+      'name: test\nlead:\n  id: lead\n  handle: "@lead"\nagents:\n  - id: dev1\n    handle: "@dev1"\n',
+      "utf8",
+    );
+    const dump = join(roomDir, "child-env.txt");
+    const stub = join(roomDir, "fake-pi");
+    await writeFile(stub, `#!/bin/sh\nenv > '${dump}'\nexec cat\n`, "utf8");
+    await chmod(stub, 0o755);
+    const client = new RealPiAgentClient({
+      roomDir,
+      piBin: stub,
+      operatorAgentDir: operatorDir,
+      stderr: { write: () => {} },
+    });
+    try {
+      await client.spawn(dev1, { cwd: roomDir });
+      await waitUntil(() => Bun.file(dump).size > 0, 5000);
+      const env = await Bun.file(dump).text();
+      expect(env).toContain("AH_AGENT_ID=dev1");
+      expect(env).toContain("AH_ROOM_HANDLES=lead,dev1");
+      expect(existsSync(join(roomDir, "agents", "pi-config", "extensions", "room-guard.ts"))).toBe(true);
+    } finally {
+      await client.shutdown("dev1").catch(() => undefined);
+      await rm(roomDir, { recursive: true, force: true });
+    }
+  }, 20_000);
+});

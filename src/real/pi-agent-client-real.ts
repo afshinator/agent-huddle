@@ -1,6 +1,7 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { appendFile, mkdir, readFile } from "node:fs/promises";
-import { existsSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { parse as parseYaml } from "yaml";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { AgentSpec } from "../config";
@@ -17,6 +18,7 @@ import { AgentListeners, requireAgentEntry } from "../seams/pi-agent-client";
 import { awaitSettle, childExitedMessage, settledResult, steersInFlight } from "../seams/turn";
 import { agentEnv, providerEnvNames } from "../agent-env";
 import { linkOperatorTools } from "../tool-availability";
+import { roomHandlesFromConfig } from "../room-guard";
 import { errorMessage } from "../errors";
 import { shellWord } from "../shell";
 import type { Debug } from "../debug";
@@ -184,7 +186,27 @@ export class RealPiAgentClient implements PiAgentClient {
     // room a lookup rather than a network race; nothing is downloaded, and a copy the operator lacks is
     // simply absent, which is the state the room explains at first use (`describeToolAbsence`).
     linkOperatorTools({ agentDir: dir, operatorBinDir: join(this.operatorAgentDir(), "bin") });
+    // D66: the room guard. Linked, not copied, for D52's reason: a copied rule is a rule nobody updates.
+    // It is the room's own extension and not the operator's, so D64's rule stays intact: what a room may do
+    // is still the room's decision. pi loads it because `extensions/` under the room's agent directory is
+    // one of its discovery paths.
+    const extensionsDir = join(dir, "extensions");
+    mkdirSync(extensionsDir, { recursive: true });
+    const guard = join(extensionsDir, "room-guard.ts");
+    rmSync(guard, { force: true });
+    symlinkSync(join(import.meta.dir, "..", "room-guard.ts"), guard);
     return dir;
+  }
+
+  /** The roster's `@`-stripped handles, read from the room's resolved config (D66). A room that cannot be
+   * parsed names nobody, and the mention guard then stays quiet rather than inventing a peer. */
+  private roomHandles(): string[] {
+    try {
+      const config = parseYaml(readFileSync(join(this.opts.roomDir, "run.resolved.yaml"), "utf8"));
+      return roomHandlesFromConfig(config);
+    } catch {
+      return [];
+    }
   }
 
   private operatorAgentDir(): string {
@@ -229,7 +251,13 @@ export class RealPiAgentClient implements PiAgentClient {
       // A config of the room's own (#104), and an environment of the room's choosing (#141). The child used
       // to inherit the operator's whole environment, so every key in the human's shell reached every seat,
       // and nothing logged a name the agent was never given. What a child gets is `agentEnv`'s decision.
-      env: agentEnv({ parent: process.env, agentDir, providerEnvNames: await this.providerEnvNames() }),
+      env: agentEnv({
+        parent: process.env,
+        agentDir,
+        providerEnvNames: await this.providerEnvNames(),
+        agentId: agent.id,
+        roomHandles: this.roomHandles(),
+      }),
     });
 
     const info: AgentProcessInfo = { sessionDir, pid: child.pid ?? 0 };

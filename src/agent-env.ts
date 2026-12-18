@@ -20,7 +20,9 @@
  * and `src/launch-plan.ts` — and never by `pi`, so a child that inherited it would be holding a switch
  * over the room's panes: a tool that booted the room from inside an agent would take `1` as licence to
  * open panes that outlive the process. `PI_TEST_INTEGRATION` and `PI_CODING_AGENT_DIR` are the two a
- * child genuinely reads, and `agentEnv` sets both itself.
+ * child genuinely reads, and `agentEnv` sets both itself. `AH_AGENT_ID` and `AH_ROOM_HANDLES` are the
+ * room guard's (D66): the room-owned extension loaded from the room's pi-config needs to know its own
+ * name and the roster it is dispatching among, and neither is readable from anywhere else in its process.
  */
 export const AGENT_ENV_BASELINE = [
   // The shell an agent's `bash` tool runs commands in, and where it finds them.
@@ -77,6 +79,10 @@ export interface AgentEnvInput {
   agentDir: string;
   /** From `providerEnvNames`, so the room's own catalogue decides what a provider may read. */
   providerEnvNames: Iterable<string>;
+  /** The agent this child is: the room guard reads it as `AH_AGENT_ID` so it skips the agent's own name. */
+  agentId?: string;
+  /** The roster's `@`-stripped handles: the guard reads them as `AH_ROOM_HANDLES` to spot a bare peer name. */
+  roomHandles?: readonly string[];
 }
 
 /**
@@ -86,7 +92,7 @@ export interface AgentEnvInput {
  * here, and a name the human does export reaches the child only because it was named. The room's own two
  * values are set last, so a parent that happens to carry either cannot override what the room decided.
  */
-export function agentEnv({ parent, agentDir, providerEnvNames: providerNames }: AgentEnvInput): Record<string, string> {
+export function agentEnv({ parent, agentDir, providerEnvNames: providerNames, agentId, roomHandles }: AgentEnvInput): Record<string, string> {
   const env: Record<string, string> = {};
   for (const name of [...AGENT_ENV_BASELINE, ...providerNames]) {
     const value = parent[name];
@@ -94,5 +100,9 @@ export function agentEnv({ parent, agentDir, providerEnvNames: providerNames }: 
   }
   env.PI_TEST_INTEGRATION = "0";
   env.PI_CODING_AGENT_DIR = agentDir;
+  // The room guard's two values (D66). An absent one stays absent: the guard then does the part its inputs
+  // allow, and a room with no roster writes no note about a name it cannot check.
+  if (agentId !== undefined) env.AH_AGENT_ID = agentId;
+  if (roomHandles !== undefined) env.AH_ROOM_HANDLES = roomHandles.join(",");
   return env;
 }

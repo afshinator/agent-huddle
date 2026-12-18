@@ -251,6 +251,7 @@ started.
 | A multiline tool failure, provider error or agent error reaches the room as one line cut to the transcript's width, the width comes from the pane manager's chat pane before the terminal's columns and a named fallback, the ellipsis appears only when text was lost, and the agent's pane and `log.jsonl` still hold the whole reason | `test/chat-stream.test.ts`, `test/coordinator.test.ts`, #116 |
 | An agent named in the colour table keeps its colour and pane mark wherever its roster slot puts it, the human's tag is bold teal and the room's is bold and uncoloured with both payloads in `src/colors.ts`, and the clock beside a styled line carries its own grey and no bold | `test/colors.test.ts`, `test/coordinator.test.ts`, #114 |
 | An agent's pane carries `working` at the start of a turn and a bold `Turn done.` when the turn settles cleanly, while an aborted turn and one its provider cut twice keep their own line and are never marked done, with the payload in `src/colors.ts` | `test/coordinator.test.ts`, #113 |
+| A room's own guard is linked into its pi-config as an extension: a bash call using `cat`, `head`, `tail`, `sed -n`, `grep -r`, `find`, `node -e` or `npx tsx` is refused with the replacement named, a settled run that named a peer bare and carried no handle is continued once with the nudge, the roster reaches the guard as `AH_ROOM_HANDLES` and `AH_AGENT_ID`, and the latch allows one nudge per run | `test/room-guard.test.ts`, D66 |
 
 ## Not proven
 
