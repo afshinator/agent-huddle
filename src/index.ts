@@ -92,6 +92,8 @@ async function main(): Promise<void> {
     typingColumns: () => process.stdout.columns ?? 80,
     // The coordinator cannot see a terminal through a wrapped stdout, so the caller decides (#67).
     color: colorEnabled(process.env, process.stdout.isTTY === true),
+    // #152: the strip is only ours to open when this room has a terminal to read it from.
+    inputStrip: wantsInputStrip,
     roomLogPath: roomLog.path,
   });
 

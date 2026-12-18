@@ -264,6 +264,31 @@ describe("HerdrPaneManagerReal layout", () => {
     );
   }, 20_000);
 
+  test("with a strip, the tab's bottom rows are carved before any agent pane (#152)", async () => {
+    // Measured in run 007: agents laid out first over the whole tab, the strip carved afterwards out of the
+    // shrunken transcript, and the human's input landed between the transcript and the agents. The carve has to
+    // come first, against the tab's root pane, so the strip owns the last rows.
+    await withStub(
+      async ({ manager, log }) => {
+        await manager.openAgentPane({ id: "a", title: "@a", slot: 1, slots: 2 });
+        const splits = (await log()).filter((c) => c[0] === "pane" && c[1] === "split");
+        const first = splits[0]!;
+        expect(first[2]).toBe("chat");
+        expect(first[first.indexOf("--direction") + 1]).toBe("down");
+        // The strip is the one split that keeps focus (#112), which is what tells it apart from a band carve.
+        expect(first).not.toContain("--no-focus");
+        expect(Number(first[first.indexOf("--ratio") + 1])).toBeCloseTo(
+          (49 - (INPUT_ROWS + STRIP_BORDER_ROWS)) / 49,
+          4,
+        );
+      },
+      "49",
+      undefined,
+      { width: 176, height: 49, inputStrip: true },
+      { split: INPUT_ROWS + STRIP_BORDER_ROWS, viewport: INPUT_ROWS },
+    );
+  }, 20_000);
+
   test("the input strip is the one split that keeps focus (#112)", async () => {
     // The room pane's echo is off by the time the strip exists, so a strip that does not hold focus is a
     // room whose keystrokes land in a pane that prints nothing. Every other split must stay unfocused, or

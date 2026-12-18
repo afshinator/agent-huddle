@@ -220,6 +220,12 @@ export type Exec = (cmd: string, args: string[], cwd: string) => ExecResult;
 
 export interface LaunchDeps {
   exec: Exec;
+  /**
+   * A nested launcher whose room the human has to type into (#152): it inherits this terminal, where `exec` pipes.
+   * Measured: the re-ask spawned with `stdin: "ignore"`, so the room it booted read `/dev/null`, opened no usable
+   * strip, and every line typed into that pane ran in the shell it was launched from.
+   */
+  execLive?: Exec;
   /** The room itself: it inherits stdio, and the launcher exits with its status. */
   boot: (config: string, worktree: string) => number;
   /** Every line this launcher prints, on stderr in production. */
@@ -243,8 +249,18 @@ const defaultExec: Exec = (cmd, args, cwd) => {
   }
 };
 
+const defaultExecLive: Exec = (cmd, args, cwd) => {
+  try {
+    const p = Bun.spawnSync({ cmd: [cmd, ...args], cwd, stdin: "inherit", stdout: "inherit", stderr: "inherit" });
+    return { status: p.exitCode ?? 1, stdout: "", stderr: "" };
+  } catch (error: unknown) {
+    return { status: 127, stdout: "", stderr: errorMessage(error) };
+  }
+};
+
 export const defaultDeps = (): LaunchDeps => ({
   exec: defaultExec,
+  execLive: defaultExecLive,
   boot: (config, worktree) => {
     const env = { ...process.env, HERDR_ENV: process.env.HERDR_ENV ?? "1" };
     if (env.HERDR_ENV === "1" && Bun.which("herdr") === null) {
@@ -451,14 +467,15 @@ export function performLaunch(launch: Launch, deps: LaunchDeps): number {
         return 0;
       }
       case "prep": {
-        const result = deps.exec("bun", [SELF, ...step.args], launch.flags.repo);
+        const result = (deps.execLive ?? deps.exec)("bun", [SELF, ...step.args], launch.flags.repo);
         // A repair room's transcript is its report: nothing there is the launcher auditing itself (#130).
         forwardAll(result);
         return result.status === 0 ? null : result.status;
       }
       case "reAsk": {
-        // The second half of the launch replaces this process in production: its status is ours.
-        const result = deps.exec("bun", [SELF, ...step.args], launch.flags.repo);
+        // The second half of the launch replaces this process in production: its status is ours, and its stdin is
+        // this terminal's, because the room it boots is the one the human types into (#152).
+        const result = (deps.execLive ?? deps.exec)("bun", [SELF, ...step.args], launch.flags.repo);
         forwardAll(result);
         return result.status;
       }

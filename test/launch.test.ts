@@ -1146,6 +1146,34 @@ describe("the launch as a value (#78)", () => {
     }
   });
 
+  test("the prep pass and the re-ask run in this terminal, so the room they boot has one (#152)", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "ah-plan-"));
+    try {
+      await writeFile(join(dir, "run.yaml"), "template: x\n");
+      const config = join(dir, "run.resolved.yaml");
+      await writeFile(config, "name: room\n");
+      const l = launch({ runFile: join(dir, "run.yaml") });
+      const f = fakeDeps({ worktree: "create", claims: 1, config });
+      const live: string[] = [];
+      // The nested launches are the only two steps whose child is a room the human types into. With the piped exec
+      // they got `stdin: "ignore"`: measured in run 007, the room read `/dev/null`, its strip handed every line to
+      // the shell the launcher was typed in, and nothing the human typed reached the room.
+      const inherit = (cmd: string, args: string[]) => {
+        live.push(`${cmd} ${args.join(" ")}`);
+        return { status: 0, stdout: "", stderr: "" };
+      };
+
+      expect(performLaunch(l, { ...f.deps, execLive: inherit })).toBe(0);
+
+      expect(live.some((c) => c.includes("--template ticket-prep"))).toBe(true);
+      expect(live.some((c) => c.includes("--issue 75") && !c.includes("ticket-prep"))).toBe(true);
+      // And the piped exec never carried them, which is what the defect was.
+      expect(f.calls.some((c) => c.includes("--template ticket-prep"))).toBe(false);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
   test("the cleanup removes the branch only when this launch created it", () => {
     expect(planLaunch(launch(), facts({ created: true, branch: true }))[0]).toEqual({
       kind: "cleanup",

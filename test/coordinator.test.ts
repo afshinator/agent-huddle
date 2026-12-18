@@ -94,6 +94,8 @@ async function harness(
     noticeWidth?: number | "derived";
     /** #124: how the boot probe's line is sent, and how long it waits to hear it. */
     relayInput?: (pane: string, text: string) => void;
+    /** #152: whether the launch gave the room a terminal of its own, which a strip needs. */
+    inputStrip?: boolean;
     probeTimeoutMs?: number;
   },
   fn: (h: Harness) => Promise<void>,
@@ -131,6 +133,7 @@ async function harness(
       // The strip watcher runs on a timer; tests drive it fast and supply the echo restore they can see.
       inputWatchMs: 5,
       ...(opts.relayInput ? { relayInput: opts.relayInput } : {}),
+      ...(opts.inputStrip !== undefined ? { inputStrip: opts.inputStrip } : {}),
       ...(opts.probeTimeoutMs !== undefined ? { probeTimeoutMs: opts.probeTimeoutMs } : {}),
       ...(opts.restoreEcho ? { restoreEcho: opts.restoreEcho } : {}),
       // A test room has no terminal: unless the test names a width, the width is infinite — which still
@@ -2237,6 +2240,24 @@ describe("the input strip (#108)", () => {
 
         await coordinator.shutdown();
         expect(panes.calls.filter((call) => call.op === "close").map((call) => call.paneId)).toContain("input");
+      });
+    } finally {
+      if (saved === undefined) delete process.env.HERDR_PANE_ID;
+      else process.env.HERDR_PANE_ID = saved;
+    }
+  });
+
+  test("a room whose stdin is not a terminal opens no strip, and says why (#152)", async () => {
+    const saved = process.env.HERDR_PANE_ID;
+    process.env.HERDR_PANE_ID = "w1:p1";
+    try {
+      // Measured in run 007: the prep re-ask spawned the room with `stdin: "ignore"`, so `wantsInputStrip` was false
+      // and the strip was opened anyway — a pane that took keystrokes and handed them to the shell behind it.
+      await harness({ leadless: true, inputStrip: false }, async ({ coordinator, panes, err }) => {
+        await coordinator.boot();
+        expect(panes.calls.filter((call) => call.op === "input")).toEqual([]);
+        expect(err.join("")).toContain("no terminal on this room's stdin");
+        await coordinator.shutdown();
       });
     } finally {
       if (saved === undefined) delete process.env.HERDR_PANE_ID;

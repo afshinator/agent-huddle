@@ -99,6 +99,8 @@ export interface CoordinatorDeps {
   inboxPollMs?: number;
   agentStream?: AgentStream;
   inboxRead?: (path: string) => Promise<string>;
+  /** #152: whether this room was launched with a terminal of its own, so a strip has somewhere to read from. */
+  inputStrip?: boolean;
   /** Lifecycle trace; `AH_DEBUG=1` in the CLI wires it (#55). Silent by default. */
   debug?: Debug;
   /** Puts the terminal back the way it was. Called when the input strip dies under the room (#109). */
@@ -208,6 +210,8 @@ export class Coordinator {
   private inputWatch: ReturnType<typeof setInterval> | null = null;
   private readonly restoreEcho: (() => void) | null = null;
   private readonly inputWatchMs: number;
+  /** #152: whether the launch gave this room a terminal, so a strip command has a pane to read from. */
+  private readonly wantsInputStrip: boolean;
   /** The width the caller supplied for failure notices (#116), or undefined to derive it from the room. */
   private readonly widthForNotices: number | undefined;
   private readonly debug: Debug;
@@ -236,6 +240,7 @@ export class Coordinator {
     });
     this.restoreEcho = deps.restoreEcho ?? null;
     this.inputWatchMs = deps.inputWatchMs ?? 2000;
+    this.wantsInputStrip = deps.inputStrip ?? true;
     this.widthForNotices = deps.noticeWidth;
     this.relayInput = deps.relayInput ?? ((pane, text) => herdrSend(pane, {})(text));
     this.probeTimeoutMs = deps.probeTimeoutMs ?? 3000;
@@ -1184,6 +1189,14 @@ export class Coordinator {
    */
   private async openInputPane(): Promise<void> {
     if (!this.panes?.openInputPane) return;
+    // #152: a room whose own stdin is not a terminal has nothing to read a strip from, and the pane it opens
+    // would still take keystrokes and hand them to the pane the room was launched in. Measured: a room launched
+    // through the prep pass read `/dev/null`, its strip pointed at the shell's pane, and every line typed into the
+    // strip ran in that shell instead.
+    if (!this.wantsInputStrip) {
+      this.stderr.write("launch: input — no terminal on this room's stdin, so it opens no strip\n");
+      return;
+    }
     const roomPane = process.env.HERDR_PANE_ID;
     if (roomPane === undefined || roomPane === "") return;
     const statusPath = join(this.config.config.room_dir, "input-status");
