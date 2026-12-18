@@ -94,9 +94,9 @@ the ticket. The worktree is reused and the resolved config is re-prepared from y
 Nothing needs typing: the lead is dispatched with the startup task. Typing in a pane sends that agent a
 message; typing in the chat sends it to the lead.
 
-Open a ticket room with `@dev1` and the ask, not `@all`: the repository's full gate is minutes of build and
-test, and a broadcast has every seat run it to review the same diff. dev3 is pulled in when dev1 has
-something to review, and dev2 when the shape of the change is the question.
+Open a ticket room with `@dev1` and the ask, not `@all`: the repository's full gate is a build and a test suite,
+and a broadcast has every seat run it to review the same diff. dev3 is pulled in when dev1 has something to
+review, and dev2 when the shape of the change is the question.
 
 ## 4. Stop a run
 
@@ -147,7 +147,7 @@ say what each turn cost.
 | `launch: warn checkout clean — N uncommitted path(s)` | your checkout has changes | they will not be in the worktree; commit them or accept it |
 | `launch: warn branch run/…` | a branch by that name exists | the worktree decision handles it; a fresh `--slug` avoids it |
 | `launch: refusing — #54 is needs-info` | triage has not cleared the ticket | triage it, or `--any-state` if you know better |
-| `deps=install` in the summary line instead of `deps=clone` | the branch changed the lockfile, or no source `node_modules` | expected; it costs minutes, once |
+| `deps=install` in the summary line instead of `deps=clone` | the branch changed the lockfile, or no source `node_modules` | expected: the install writes what the copy would have |
 | `launch: warm refused — … both present` | two lockfiles | delete the stale one |
 | `· agent <id> context push failed` | the agent's `pi` session is not answering | check `_run/<run>/agents/<id>/stderr.log`; the turn continues without it |
 | `· settle timeout` | the turn ran past `turn_timeout_ms` | what it wrote is kept and the chain continues; raise the template's timeout if it recurs |
