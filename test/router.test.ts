@@ -187,4 +187,25 @@ describe("extractMentions", () => {
       expect(resolveMentions("@dev1 look", leadless()).targets).toEqual(["dev1"]);
     });
   });
+
+  /**
+   * #149: the room's prompts tell an agent to name a peer bare and to write `@dev1` only when calling them. That is a
+   * claim about this module, so it is pinned here: if a later change made a code span or a fence an escape, the
+   * prompts would be teaching a syntax that does not exist.
+   */
+  test("a handle dispatches from prose, a code span, a quote and a fenced block alike, and a bare name never does", () => {
+    const cfg = makeConfig();
+    const dispatches = [
+      "@dev1 look at this",
+      "`@dev1` is the name we use",
+      '"@dev1" was the phrase',
+      "> @dev1 said the check passes",
+      "```\n@dev1\n```",
+    ];
+    for (const text of dispatches) expect(extractMentions(text, cfg)).toEqual(["dev1"]);
+    // The forms the prompts tell an agent to use instead.
+    for (const text of ["dev1 look at this", "dev1 said the check passes", "`dev1` is the name we use"]) {
+      expect(extractMentions(text, cfg)).toEqual([]);
+    }
+  });
 });

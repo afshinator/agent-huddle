@@ -199,3 +199,28 @@ test("the repo room seats one agent per weakness, and the human still leads", as
   expect(byId.get("reviewer")?.provider).toBe("commandcode");
   expect(byId.get("reviewer")?.model).toBe("gpt-5.6-luna");
 });
+
+/**
+ * #149: a handle is an instruction to that agent, so a prompt that refers to a peer as `@dev2` teaches a room to
+ * dispatch when it means to mention. The rule the prompts state is pinned to the router in `test/router.test.ts`.
+ */
+test("the dev-room-3 prompts name a peer bare, and write a handle only in the rule that explains it", async () => {
+  const dir = join(templatesDir, "dev-room-3", "prompts");
+  const rule = "Only an `@handle` calls an agent.";
+  for (const role of ["dev1", "dev2", "dev3"]) {
+    const text = await readFile(join(dir, `${role}.md`), "utf8");
+    // Each prompt carries the rule, so an agent that only reads its own file still knows what calls whom.
+    const ruleLines = text.split("\n").filter((line) => line.includes(rule));
+    expect(ruleLines).toHaveLength(1);
+    expect(ruleLines[0]).toContain("in backticks");
+    expect(ruleLines[0]).toContain("fenced block");
+    expect(ruleLines[0]).toContain("write the name bare");
+
+    // And everywhere else the peer is named bare: a handle outside the rule line would dispatch.
+    const offending = text
+      .split("\n")
+      .filter((line) => !line.includes(rule))
+      .filter((line) => /@dev[0-9]\b/.test(line));
+    expect(offending).toEqual([]);
+  }
+});
