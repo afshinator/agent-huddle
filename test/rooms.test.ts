@@ -247,17 +247,19 @@ test("both live-room templates say a peer acts only on a message that carries th
 });
 
 /**
- * #153 follow-up: the merge is the room's once dev3 holds, and it happens by push so nothing writes in the checkout
- * that holds `main`. A prompt that told the room to stop short left the merge to a human who was not there.
+ * The merge is nobody's duty and nobody's prohibition: it happens when the ask says so, or when the repository's
+ * `AGENTS.md` calls for it. A prompt that forbade it made a finished room wait for a person, and a prompt that
+ * required it invented a gate the human never set.
  */
-test("the dev rooms merge their own work once dev3 holds, by push, and never claim the merge is the human's", async () => {
+test("the dev rooms neither forbid a merge nor invent one, and land it by push when it happens", async () => {
   for (const template of ["dev-room-3", "dev-room-2"]) {
     for (const role of ["dev1", "dev2"]) {
       const text = await readFile(join(templatesDir, template, "prompts", `${role}.md`), "utf8");
       expect(text).not.toContain("the merge into `main` is the human's");
-      expect(text).toContain("git push origin HEAD:main");
-      expect(text).toContain("git merge --no-ff origin/main");
-      expect(text).toContain("Once dev3 says the change holds");
+      expect(text).not.toContain("Once dev3 says the change holds, merge it yourself");
+      expect(text).toContain("when the human asks for it or the repository's `AGENTS.md` calls for it");
+      // The one mechanic that stays: the merge is a push, so nothing writes in the checkout that holds `main`.
+      expect(text).toContain("push `HEAD:main` from here");
     }
   }
 });

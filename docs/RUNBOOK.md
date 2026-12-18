@@ -109,18 +109,18 @@ git -C <repo>-<slug> show HEAD
 # where the time and the money went (per turn, including tokens and cost)
 bun src/timings.ts <repo>/_run/00N-<slug>
 
-# remove the worktree and the branch once the room's merge is on main
+# merge, then remove the worktree and the branch
+git -C <repo> merge --no-ff run/00N-<slug> -m "Merge run/00N-<slug>: <what it did> (closes #54)"
 git -C <repo> worktree remove <repo>-<slug>
 git -C <repo> branch -d run/00N-<slug>
 ```
 
-A dev room merges its own work: dev1 fetches, merges `origin/main` with `--no-ff` inside the worktree, re-runs the
-gate, pushes `HEAD:main`, and closes the ticket once dev3 says the change holds. The push is the merge, so nothing
-ever writes in the checkout that holds `main`. If you would rather merge yourself, the same `--no-ff` merge is
-still yours to run in that checkout.
+Nothing forbids the room from landing its own work, and nothing tells it to: a dev room merges, pushes and closes
+the ticket when its ask says so or when the repository's `AGENTS.md` calls for it. When it does, it pushes
+`HEAD:main` from its worktree and does not write in the checkout that holds `main`.
 
-The room posts its own comment on the ticket and closes it once its merge is on `main` (branch, commit, criteria,
-checks, what it did not verify, and a line saying an AI wrote it). A refusal is your judgement: reopen the ticket.
+The room posts its own comment on the ticket at DONE (branch, commit, criteria, checks, what it did not
+verify, and a line saying an AI wrote it). Closing follows the merge, and a refusal is your judgement.
 
 Keep `run.yaml` and `notes.md` in `_run/00N-<slug>/`; the rest is runtime. Cleaning a finished run:
 
