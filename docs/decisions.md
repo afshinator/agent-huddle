@@ -1796,14 +1796,14 @@ the ordering this decision depends on; a harness that appended later, or a secon
 
 ## D64 — A room inherits the operator's user-level instructions by link, and nothing else
 
-**Context.** pi loads context files from two places: the agent directory (`AGENTS.override.md`, `AGENTS.md`,
-`AGENTS.MD`, `CLAUDE.md`, `CLAUDE.MD`, first match, "user instructions applied across working directories") and the
-working directory with its parents. A room scopes the first one — D52 puts `PI_CODING_AGENT_DIR` at
+**Context.** pi loads context files from the agent directory (`AGENTS.override.md`, `AGENTS.md`,
+`AGENTS.MD`, `CLAUDE.md`, `CLAUDE.MD`, first match, "user instructions applied across working directories") and from
+the working directory with its parents. A room scopes the first one — D52 puts `PI_CODING_AGENT_DIR` at
 `<room_dir>/agents/pi-config/` — and that directory held credentials, the model catalogue, an empty `settings.json`
 and linked tools, but no context file. So a room's agents ran on the project's `AGENTS.md` alone: measured in the
-live room `006-issues-4`, a distinctive phrase from the user-level file appeared nowhere in the child's session,
-while a phrase from the project file appeared three times. The cost showed in the same room's tool calls: `find`,
-`cat` and `grep -rn` in a workspace whose operator rules forbid all three.
+live room `006-issues-4`, a phrase only the user-level file carries was absent from the child's session while a
+phrase from the project file was present. The cost showed in the same room's tool calls — `find`, `cat`, `grep -rn` —
+each of them a rule in the file the child never saw. The commands that re-derive every step are in #150.
 
 **Decision.** The room's config directory carries the operator's context file as a symlink, resolved by pi's own
 candidate order with first match winning (#150). Nothing else from the operator's config is inherited:
