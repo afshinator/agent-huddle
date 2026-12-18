@@ -225,3 +225,23 @@ test("the dev-room-3 prompts name a peer bare, and write a handle only in the ru
     expect(offending).toEqual([]);
   }
 });
+
+/**
+ * A rule that only says what a handle does leaves the other half unsaid: a seat wrote "dev1 should fix it" and believed
+ * it had handed the work over. Both live-conversation templates say which form is a hand-off, and the sentence names
+ * the peers rather than the reader.
+ */
+test("both live-room templates say a peer acts only on a message that carries their handle", async () => {
+  for (const template of ["dev-room-3", "dev-room-2"]) {
+    const dir = join(templatesDir, template, "prompts");
+    for (const role of ["dev1", "dev2", "dev3"]) {
+      const text = await readFile(join(dir, `${role}.md`), "utf8");
+      const lines = text.split("\n").filter((line) => line.includes("A peer acts only on a message that carries their handle"));
+      expect(lines).toHaveLength(1);
+      expect(lines[0]).toContain("hand-off nobody receives");
+      // The sentence has to name the other seats, not the one reading it.
+      for (const peer of ["dev1", "dev2", "dev3"].filter((id) => id !== role)) expect(lines[0]).toContain(peer);
+      expect(lines[0]).not.toContain(`you want ${role}`);
+    }
+  }
+});
