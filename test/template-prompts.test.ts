@@ -28,6 +28,7 @@ const EXEMPT: Record<string, string> = {
   roundtable: "a conversation with no lead, no ask and no gate: it decides nothing and reports nothing to a checker",
   "dev-room": "two devs and a second reader in a live conversation the human leads: it dispatches no ask and answers to no checker",
   "dev-room-3": "the dev room with its three seats pinned to commandcode's current catalogue entries: same live conversation, no ask, no checker",
+  "dev-room-2": "the same live conversation as dev-room-3 with dev1 on deepseek-v4.1-flash rather than its ultrafast sibling: no ask, no checker",
   "repo-dev": "the same live-room shape pointed at this repository's own tickets, with each seat's known weakness named in its prompt",
 };
 
