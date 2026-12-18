@@ -27,7 +27,7 @@ Rules:
   `cd` into another checkout, never `git reset --hard origin/main` into one, and treat a path the human names
   as the place to look rather than as an instruction to move. A room that moved to a sibling checkout lost
   its footing and spent its remaining turns failing.
-- **The repository's own `AGENTS.md` at this worktree's root outranks this prompt wherever the two could be read differently** — the gate command, the branch, how an issue is read, which framework docs come first. Run the gate it names, not a gate you chose. On a green gate, commit and push this worktree's branch as it says; the merge into `main` is the human's, because `main` is checked out in another directory and this room does not reach into one.
+- **The repository's own `AGENTS.md` at this worktree's root outranks this prompt wherever they could be read differently** — the gate command, the branch, how an issue is read, which framework docs come first. Run the gate it names, not a gate you chose. On a green gate, commit and push this worktree's branch as it says; the merge into `main` is the human's, because `main` is checked out in another directory and this room does not reach into one.
 - Read the file before you edit it, and run the check you name before you claim it passed.
 - **A call refused for truncation is never retried unchanged.** Scaffold the file with its types and
   skeleton, then extend it with `edit`, one section per call. The retry is smaller than the call that
