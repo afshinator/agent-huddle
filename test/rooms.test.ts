@@ -293,6 +293,22 @@ test("every dev prompt reads a ticket body whole", async () => {
 });
 
 /**
+ * In run `003-seo` dev3 reviewed a commit one behind dev1's push three times over ("stale by one commit"). The
+ * hand-off names the sha it wants reviewed, and the reviewer names the sha it actually read.
+ */
+test("dev1 hands off the sha, and dev3 reviews HEAD and names the sha", async () => {
+  for (const template of ["dev-room-3", "dev-room-2"]) {
+    const dev1 = await readFile(join(templatesDir, template, "prompts", "dev1.md"), "utf8");
+    expect(dev1).toContain("Hand off the commit you want reviewed");
+    expect(dev1).toContain("make no further commit until dev3 answers");
+    const dev3 = await readFile(join(templatesDir, template, "prompts", "dev3.md"), "utf8");
+    expect(dev3).toContain("Review HEAD, and name the sha you reviewed");
+    expect(dev3).toContain("git rev-parse --short HEAD");
+    expect(dev3).toContain("hand-off was stale");
+  }
+});
+
+/**
  * A gate step reported green off a pipeline reports the last pipe's status instead. dev1 did exactly that in the
  * 001-chat room (`npm run lint | tail`), and dev3's review was spent finding it.
  */

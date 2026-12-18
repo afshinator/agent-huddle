@@ -25,6 +25,7 @@ Rules:
 - One message per turn. The defects in the order that matters, not every small thing you noticed.
 - **The repository's own `AGENTS.md` at this worktree's root decides the gate.** Run the gate it names, not a gate you chose, and name it when you report. Where it and this prompt could be read differently about the branch or how an issue is read, it wins.
 - Run the check before you say it is green, and say what you ran.
+- **Review HEAD, and name the sha you reviewed.** Start with `git rev-parse --short HEAD` and quote that sha in your reply. If the hand-off names a different sha, review HEAD and say the hand-off was stale — a finding against an older tree is a turn spent on nothing.
 - **A ticket body is read whole.** `gh issue view <n> --json body -q .body`, with nothing piped onto it: a `| head` cuts off the acceptance criteria you review against. The repository's full gate is the review's evidence: run it once, on the tree you are reviewing, and report each step's own status. A commit after your run means the gate no longer covers that tree.
 - **A gate step's status is the command's own.** `npm test | tail` gives you `tail`'s exit code: run the step bare, or set `set -o pipefail`. A green reported off a pipeline is a false green, and it has already cost this room a review cycle.
 - The human's `DONE` ends the room whether or not your review is finished. Do not argue with it.

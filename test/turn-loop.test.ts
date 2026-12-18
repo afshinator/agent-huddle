@@ -16,6 +16,7 @@ import type { AgentSpec, LoadedConfig } from "../src/config";
 const lead: AgentSpec = { id: "lead", handle: "@lead", role: "lead" };
 const dev1: AgentSpec = { id: "dev1", handle: "@dev1", role: "dev" };
 const dev2: AgentSpec = { id: "dev2", handle: "@dev2", role: "dev" };
+const dev3: AgentSpec = { id: "dev3", handle: "@dev3", role: "dev" };
 const reviewer: AgentSpec = { id: "reviewer", handle: "@reviewer", role: "review" };
 
 function makeConfig(
@@ -71,6 +72,8 @@ async function harness(
     nudgeCheckMs?: number;
     workNoticeMs?: number;
     stallMs?: number;
+    /** D67: the worktree HEAD the dispatch label carries; absent leaves the bare stamp. */
+    headSha?: () => string | null;
   },
 ): Promise<void> {
   const dir = await mkdtemp(join(tmpdir(), "ah-loop-"));
@@ -100,6 +103,7 @@ async function harness(
       ...(opts?.nudgeCheckMs !== undefined ? { nudgeCheckMs: opts.nudgeCheckMs } : {}),
       ...(opts?.workNoticeMs !== undefined ? { workNoticeMs: opts.workNoticeMs } : {}),
       ...(opts?.stallMs !== undefined ? { stallMs: opts.stallMs } : {}),
+      ...(opts?.headSha !== undefined ? { headSha: opts.headSha } : {}),
     });
 
     for (const a of config.allAgents) await pi.spawn(a, { cwd: dir });
@@ -1331,6 +1335,35 @@ describe("a dispatched message says who said it (#97)", () => {
         expect(sent.message).toMatch(/^lead \(\d\d:\d\d:\d\d\): @dev1 sketch the two options$/);
       },
       { agents: devs, leadless: true },
+    );
+  });
+
+  test("the label carries the tree's HEAD when the room has one, so a reviewer knows which commit it is reading", async () => {
+    await harness(
+      async ({ loop, pi }) => {
+        pi.script("dev1", [{ lastText: "sketching" }]);
+
+        await loop.submit("@dev1 sketch the two options");
+
+        const sent = pi.calls.find((c) => c.op === "prompt")!.payload as { message: string };
+        expect(sent.message).toMatch(/^lead \(\d\d:\d\d:\d\d · HEAD 7abd9a3\): @dev1 sketch the two options$/);
+      },
+      { agents: devs, leadless: true, headSha: () => "7abd9a3" },
+    );
+  });
+
+  test("a peer's message carries the HEAD it was dispatched against", async () => {
+    await harness(
+      async ({ loop, pi }) => {
+        pi.script("dev1", [{ lastText: "@dev3 read the diff" }]);
+        pi.script("dev3", [{ lastText: "looks fine" }]);
+
+        await loop.submit("@dev1 go");
+
+        const toDev3 = pi.calls.filter((c) => c.op === "prompt").map((c) => (c.payload as { message: string }).message);
+        expect(toDev3.some((m) => /^dev1 \(\d\d:\d\d:\d\d · HEAD 7abd9a3\): @dev3 read the diff$/.test(m))).toBe(true);
+      },
+      { agents: [...devs, dev3], leadless: true, headSha: () => "7abd9a3" },
     );
   });
 

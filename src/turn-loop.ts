@@ -134,8 +134,11 @@ interface PendingTurn {
  * formatters would drift the moment one of them was edited, so there is one, and the `@` is stripped
  * here: a mention inside a label would dispatch the agent it only names.
  */
-export function roomLabel(handle: string, stamp: string): string {
-  return `${handle.replace(/^@/, "")} (${stamp}):`;
+export function roomLabel(handle: string, stamp: string, head?: string | null): string {
+  // The tree moves while two seats exchange messages: a review of a commit nobody named is a turn spent on
+  // a tree that no longer exists. Stamping HEAD on every dispatch makes "which commit" part of the message.
+  const where = head !== undefined && head !== null && head !== "" ? ` · HEAD ${head}` : "";
+  return `${handle.replace(/^@/, "")} (${stamp}${where}):`;
 }
 
 /**
@@ -156,8 +159,8 @@ export function mergeReplies(items: PendingTurn[], handleOf: (id: string) => str
  * that is unchanged. `speaker` is the human as `lead`, because that is what they are in the room — the
  * transcript already calls the human `supervisor` and the agents' handles carry their own names.
  */
-export function dispatchLabel(text: string, speaker: { handle: string; at: string }): string {
-  return `${roomLabel(speaker.handle, stampOf(speaker.at))} ${text}`;
+export function dispatchLabel(text: string, speaker: { handle: string; at: string; head?: string | null }): string {
+  return `${roomLabel(speaker.handle, stampOf(speaker.at), speaker.head)} ${text}`;
 }
 
 export interface SubmitResult {
@@ -193,6 +196,8 @@ export interface TurnLoopDeps {
   onChainState?: (state: ChainState | null) => Promise<void> | void;
   /** Called when an agent is dispatched, so the record can mark where its turn begins (#76). */
   onDispatch?: (agentId: string) => void;
+  /** D67: the worktree's HEAD at dispatch, stamped on the label so a stale review is visible as one. */
+  headSha?: () => string | null;
   /** True once the room is stopping, so a dying turn reads as cancelled, not failed. */
   isStopping?: () => boolean;
 }
@@ -241,6 +246,7 @@ export class TurnLoop {
   private readonly handleById: Map<string, string>;
   private readonly onChainState?: (state: ChainState | null) => Promise<void> | void;
   private readonly onDispatch?: (agentId: string) => void;
+  private readonly headShaHook?: () => string | null;
   private readonly isStoppingHook?: () => boolean;
 
   constructor(deps: TurnLoopDeps) {
@@ -259,6 +265,7 @@ export class TurnLoop {
     this.handleById = new Map(deps.config.allAgents.map((a) => [a.id, a.handle]));
     this.onChainState = deps.onChainState;
     this.onDispatch = deps.onDispatch;
+    this.headShaHook = deps.headSha;
     this.isStoppingHook = deps.isStopping;
     // The room's own copy of what has streamed this turn: a turn that times out has already said
     // things on screen, and dropping them ends the chain one step short (#73).
@@ -355,7 +362,9 @@ export class TurnLoop {
     if (running.length > 0) {
       // A room with no lead labels what it says (#97); a room with one keeps the text verbatim.
       const labelled =
-        leadIdOrNull(this.cfg.config) === null ? dispatchLabel(text, { handle: "lead", at: this.now() }) : text;
+        leadIdOrNull(this.cfg.config) === null
+          ? dispatchLabel(text, { handle: "lead", at: this.now(), head: this.headShaHook?.() ?? null })
+          : text;
       for (const agentId of running) {
         try {
           await this.pi.prompt(agentId, { message: labelled, streamingBehavior: "steer" });
@@ -914,6 +923,7 @@ export class TurnLoop {
         ? dispatchLabel(text, {
             handle: speaker.from === "supervisor" ? "lead" : this.handleById.get(speaker.from) ?? speaker.from,
             at: speaker.at,
+            head: this.headShaHook?.() ?? null,
           })
         : text;
     // A turn begins here, before anyone is told it did: every counter a previous turn left goes

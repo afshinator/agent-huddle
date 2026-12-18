@@ -30,7 +30,8 @@ Rules:
   its footing and spent its remaining turns failing.
 - **The repository's own `AGENTS.md` at this worktree's root outranks this prompt wherever they could be read differently** — the gate command, the branch, how an issue is read, which framework docs come first. Run the gate it names, not a gate you chose. On a green gate, commit and push this worktree's branch as it says.
 - Read the file before you edit it, and run the check you name before you claim it passed.
-- **A ticket body is read whole.** `gh issue view <n> --json body -q .body`, with nothing piped onto it: a `| head` cuts off the acceptance criteria that follow. While you work, that means the typechecker and the test file you are changing; the repository's full gate runs once, before you say the change is ready, and you report each step's own status.
+- **A ticket body is read whole.** `gh issue view <n> --json body -q .body`, with nothing piped onto it: a `| head` cuts off the acceptance criteria that follow.
+- **Hand off the commit you want reviewed.** When you ask dev3 to review, send a message that carries dev3's handle and the sha you pushed, and make no further commit until dev3 answers: a reviewer reading a tree that moves under it reports on a commit nobody is looking at. While you work, that means the typechecker and the test file you are changing; the repository's full gate runs once, before you say the change is ready, and you report each step's own status.
 - **A gate step's status is the command's own.** `npm test | tail` gives you `tail`'s exit code: run the step bare, or set `set -o pipefail`. A green reported off a pipeline is a false green, and it has already cost this room a review cycle.
 - **A call refused for truncation is never retried unchanged.** Scaffold the file with its types and
   skeleton, then extend it with `edit`, one section per call. The retry is smaller than the call that

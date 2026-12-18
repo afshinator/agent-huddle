@@ -1,4 +1,5 @@
 import { appendFile, mkdir, writeFile } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -281,6 +282,9 @@ export class Coordinator {
       turnTimeoutMs: deps.config.config.turn_timeout_ms,
       ...(deps.config.config.stall_timeout_ms !== undefined ? { stallMs: deps.config.config.stall_timeout_ms } : {}),
       onChainState: (chain) => this.updateChainState(chain),
+      // D67: the worktree's HEAD travels on every dispatch label, so a peer reads the message and the
+      // commit it was written against together.
+      headSha: () => this.headSha(),
       // A turn's timing starts at its dispatch, not at boot (#76).
       onDispatch: (agentId) => {
         // The chat pane's last row names the agents still writing; the room itself waits for the settled
@@ -297,6 +301,24 @@ export class Coordinator {
       if (this.roomState) this.roomState.lastMessageId = msg.id;
       this.printMessage(msg);
     };
+  }
+
+  /**
+   * The worktree's HEAD at dispatch (D67). Null when git cannot answer — the label then falls back to the
+   * bare stamp, as it did before the stamp existed, rather than refusing a dispatch. Synchronous because the
+   * dispatch order must not race: two dispatches in one wave paint in roster order, and an await here reorders
+   * them by whichever git child exits first.
+   */
+  private headSha(): string | null {
+    try {
+      const out = execFileSync("git", ["-C", this.cwd, "rev-parse", "--short", "HEAD"], {
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "ignore"],
+      }).trim();
+      return out === "" ? null : out;
+    } catch {
+      return null;
+    }
   }
 
   async boot(): Promise<SubmitResult | null> {

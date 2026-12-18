@@ -1,7 +1,8 @@
 import { test, expect, describe } from "bun:test";
 import { readFileSync } from "node:fs";
-import { appendFile, mkdir, mkdtemp, readFile, realpath, rm } from "node:fs/promises";
+import { appendFile, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { execFile } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Coordinator, FAILURE_LEVEL, roomStatusOf, type FailureOp } from "../src/coordinator";
@@ -2099,6 +2100,10 @@ describe("the input strip (#108)", () => {
           const row = typingRows(pane.join("")).at(-1)!;
           expect(row).toBe("dev1 thinking… · dev2 thinking…");
 
+          // The row paints at hand-off, which runs before the prompt lands: wait for the turn itself so the
+          // release below settles a real turn and not nothing.
+          await waitUntil(() => pi.calls.filter((c) => c.op === "prompt").length >= 2, 5000);
+
           // Settle one: its reply lands, and the row goes back naming only the other.
           pi.release("dev1", "one done");
           await waitForText(join(dir, "messages.jsonl"), "one done", 10_000);
@@ -2194,6 +2199,8 @@ describe("the input strip (#108)", () => {
           // laid out at — which would have fitted two phrases and produced no truncation at all.
           expect(repainted).toBe("dev1 thinking · dev2 thinkin…");
           expect(repainted.length).toBeLessThanOrEqual(30);
+          // The row paints before the prompt lands; wait for both turns so the releases below settle real ones.
+          await waitUntil(() => pi.calls.filter((c) => c.op === "prompt").length >= 2, 5000);
           pi.release("dev1", "one done");
           pi.release("dev2", "two done");
           await coordinator.shutdown();
@@ -2744,4 +2751,22 @@ describe("a room whose working directory is gone (#117)", () => {
       });
     });
   }, 20_000);
+});
+
+test("every dispatch carries the worktree's HEAD on its label (D67)", async () => {
+  const repo = await gitRepo();
+  await writeFile(join(repo, "a.txt"), "hi\n", "utf8");
+  spawnSync("git", ["-C", repo, "add", "a.txt"]);
+  spawnSync("git", ["-C", repo, "-c", "user.email=a@b", "-c", "user.name=a", "commit", "-qm", "init"]);
+  const sha = spawnSync("git", ["-C", repo, "rev-parse", "--short", "HEAD"], { encoding: "utf8" }).stdout.trim();
+  try {
+    await harness({ leadless: true, cwd: repo }, async ({ coordinator, pi }) => {
+      pi.script("dev1", [{ lastText: "done" }]);
+      await coordinator.submit("@dev1 go");
+      const sent = pi.calls.find((c) => c.op === "prompt")!.payload as { message: string };
+      expect(sent.message).toMatch(new RegExp(`^lead \\(\\d\\d:\\d\\d:\\d\\d · HEAD ${sha}\\): @dev1 go$`));
+    });
+  } finally {
+    await rm(repo, { recursive: true, force: true });
+  }
 });

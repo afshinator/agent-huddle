@@ -1876,3 +1876,30 @@ well as on a missed hand-off; the note offers the way to end. The bash classifie
 command text, so a command in a subshell, an `xargs`, an alias or a heredoc slips past it, and `head`/`tail` on a
 pipe are refused as file slices (the pipe reads as the offending use too). A room whose `run.resolved.yaml` cannot
 be read has an empty roster, and the mention guard then stays quiet rather than naming a phantom peer.
+
+## D67 — Every dispatched message carries the worktree's HEAD
+
+**Context.** In run `003-seo` dev3 reviewed a commit one behind dev1's push; dev1 answered "stale
+by one commit" three times, and again at 13:46:47. The room dispatches a wave per message — every agent a message
+names gets its turn in the same wave — so on one shared worktree dev1's commit lands while dev3 is still reading
+the files. The dispatch label names the speaker and the time (`roomLabel`), never the tree: nothing on the message
+says which commit it was written against.
+
+**Decision.** The room stamps the worktree's HEAD on every dispatch label — `dev3 (13:46:47 · HEAD <sha>):`.
+`roomLabel` takes an optional head, `dispatchLabel` passes it, and `TurnLoopDeps.headSha` is a synchronous hook
+the coordinator answers with `git -C <cwd> rev-parse --short HEAD`. Synchronous on purpose: an await there reorders
+the paints of one wave by whichever git child exits first, and the typing-row tests caught it (the row painted
+`dev2 … · dev1 …`). Null when git cannot answer, and the label keeps its old shape. The prompts say what the stamp
+means: dev1's hand-off names the sha and makes no commit until dev3 answers; dev3 starts with
+`git rev-parse --short HEAD`, names the sha it read, and calls a hand-off stale when it names another.
+
+**Rejected.** Asynchronous `execFile` for the same git call: it puts an await ahead of each dispatch, and the two
+dispatches of one wave then finish in either order (measured: the typing row painted `dev2 … · dev1 …`). Rejected:
+relying on the prompt alone to name the commit — dev1 already named it; the reader still could not tell which tree
+the message was written against, and dev3 reviewed the older one anyway.
+
+**Cost.** Every dispatch runs one git child; when it fails the label falls back to the bare stamp. The stamp is
+HEAD at dispatch, not at the moment the author wrote the message: a message queued for a later wave carries the
+tree it is dispatched into, which is what the reviewer will read. Two input-strip tests in
+`test/coordinator.test.ts` waited for the painted row before releasing a held turn; that was a race, because the
+paint precedes the prompt, and they now wait for the prompt.
