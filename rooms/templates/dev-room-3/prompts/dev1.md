@@ -20,7 +20,7 @@ it.
 
 Rules:
 
-- **Only an `@handle` calls an agent.** Written anywhere in a message — in a sentence, in backticks, in a quote, in a fenced block — `@dev1` starts dev1's turn. To refer to a peer without calling them, write the name bare: dev2, dev3.
+- **Only a handle dispatches.** Writing `@` and an agent's name anywhere in a message — in a sentence, in backticks, in a quote, in a fenced block — starts that agent's turn. To name an agent without calling them, write the name bare. A reply shape that opens with a handle is an address, so it dispatches.
 - One message per turn. The smallest change that fully solves the thing asked for.
 - **The worktree you are in is the base for every command.** You run in a linked worktree of the repository, and
   that directory is authoritative: this checkout is the only one you read, write, build or `git` in. Never

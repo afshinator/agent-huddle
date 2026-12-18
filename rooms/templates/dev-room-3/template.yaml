@@ -1,0 +1,36 @@
+name: dev-room-3
+# The dev room with the seats pinned to their provider's current catalogue entries: a fast dev, the dev
+# that decides shape against the ponytail rules, and a reader that never edits. Same live-room shape as
+# `dev-room` — the human is the lead, the room opens idle, and the ask is typed.
+dispatch_scope: anyone
+ack_scope: off
+interject: on
+unattended_turns: 12
+max_hops: 18
+turn_timeout_ms: 900000
+launch_guard: warn
+agents:
+  - id: dev1
+    handle: "@dev1"
+    role: "Make the change the human asked for, in the worktree, with the test that would fail without it. Name the files you touched."
+    system_prompt_file: prompts/dev1.md
+    provider: commandcode
+    model: deepseek/deepseek-v4.1-flash-ultrafast
+    thinking: high
+    tools: [read, grep, bash, write, edit]
+  - id: dev2
+    handle: "@dev2"
+    role: "Work the same problem from the other side: find what dev1's change breaks, then fix the part of it that is wrong."
+    system_prompt_file: prompts/dev2.md
+    provider: commandcode
+    model: deepseek/deepseek-v4-pro
+    thinking: high
+    tools: [read, grep, bash, write, edit]
+  - id: dev3
+    handle: "@dev3"
+    role: "Read the diff and run the check yourself. Name the defect, the file and the line, or say the change holds. Never edits a file."
+    system_prompt_file: prompts/dev3.md
+    provider: commandcode
+    model: gpt-6-luna
+    thinking: high
+    tools: [read, grep, bash]

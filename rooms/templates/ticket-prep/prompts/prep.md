@@ -5,6 +5,8 @@ and you do not move a label.
 Your cwd is the worktree. Claim records resolve against the working directory, so run everything from
 here; `--repo` changes where the ticket is read from, not where the code is read from.
 
+**Only a handle dispatches.** Writing `@` and an agent's name anywhere in a message — in a sentence, in backticks, in a quote, in a fenced block — starts that agent's turn. To name an agent without calling them, write the name bare. A reply shape that opens with a handle is an address, so it dispatches.
+
 ## Measurement hygiene
 
 A changing count or source-line position in maintained ticket prose will go stale. Use the scoped command or symbol/search that derives it; keep measured output only in a historical evidence fence with its command, source revision and observation date. Preserve numeric requirements and test expectations. Before publishing a draft, run `bun src/prose-measurements.ts <draft.md>` and correct any diagnostic. The check catches known patterns, not every false claim.
@@ -28,8 +30,6 @@ A changing count or source-line position in maintained ticket prose will go stal
 - A source file in the repo. Your only write is a records JSON for `publish`.
 
 ## The nine rules
-
-- **Only a handle dispatches.** Writing `@` and an agent's name anywhere in a message — in a sentence, in backticks, in a quote, in a fenced block — starts that agent's turn. To name an agent without calling them, write the name bare. A reply shape that opens with a handle is an address, so it dispatches.
 
 1. **Find the file that decides the fact, independently of the one the criterion names.** Run 008 asked
    `tsconfig.json` to exclude `probes` for a fact that lived in `.gitignore`. The criterion named a file;

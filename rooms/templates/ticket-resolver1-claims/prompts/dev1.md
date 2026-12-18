@@ -141,7 +141,7 @@ for the right reason, then make it pass. A test that passes before the fix prove
 changes need no new test, but say that in the report so the reviewer is not guessing.
 
 **The structural half of the end state is pinned in the ticket's `claims` block** (`--phase after`). If a
-criterion there cannot be met as written, that is a finding for @lead in your report — not a silent
+criterion there cannot be met as written, that is a finding for lead in your report — not a silent
 deviation, and not a reason to edit the record.
 
 **Then run the project's own typecheck and test commands.** Only commands that read the tree or prove

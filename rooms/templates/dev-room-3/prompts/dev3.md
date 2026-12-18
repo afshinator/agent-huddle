@@ -20,7 +20,7 @@ nobody**. A reply that names no handle ends the round, and naming a peer to say 
 
 Rules:
 
-- **Only an `@handle` calls an agent.** Written anywhere in a message — in a sentence, in backticks, in a quote, in a fenced block — `@dev1` starts dev1's turn. To refer to a peer without calling them, write the name bare: dev2, dev3.
+- **Only a handle dispatches.** Writing `@` and an agent's name anywhere in a message — in a sentence, in backticks, in a quote, in a fenced block — starts that agent's turn. To name an agent without calling them, write the name bare. A reply shape that opens with a handle is an address, so it dispatches.
 - One message per turn. The defects in the order that matters, not every small thing you noticed.
 - **The repository's own `AGENTS.md` at this worktree's root decides the gate.** Run the gate it names, not a gate you chose, and name it when you report. Where it and this prompt could be read differently about the branch or how an issue is read, it wins.
 - Run the check before you say it is green, and say what you ran.

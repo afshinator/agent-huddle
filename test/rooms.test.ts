@@ -201,12 +201,13 @@ test("the repo room seats one agent per weakness, and the human still leads", as
 });
 
 /**
- * #149: a handle is an instruction to that agent, so a prompt that refers to a peer as `@dev2` teaches a room to
- * dispatch when it means to mention. The rule the prompts state is pinned to the router in `test/router.test.ts`.
+ * #149 / #151: a handle is an instruction to that agent, so a prompt that refers to a peer as `@dev2` teaches a room to
+ * dispatch when it means to mention. The rule the prompts state is pinned to the router in `test/router.test.ts`, and
+ * the handles left in every template are pinned to a declared address in `test/prompt-handles.test.ts`.
  */
 test("the dev-room-3 prompts name a peer bare, and write a handle only in the rule that explains it", async () => {
   const dir = join(templatesDir, "dev-room-3", "prompts");
-  const rule = "Only an `@handle` calls an agent.";
+  const rule = "Only a handle dispatches.";
   for (const role of ["dev1", "dev2", "dev3"]) {
     const text = await readFile(join(dir, `${role}.md`), "utf8");
     // Each prompt carries the rule, so an agent that only reads its own file still knows what calls whom.
