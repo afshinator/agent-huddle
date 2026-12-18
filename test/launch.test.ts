@@ -486,8 +486,8 @@ describe("the template follows the ticket", () => {
 
 describe("which directory a launch may boot in", () => {
   /** The check, run the way `rooms/launch.sh` runs it: its own process, stderr for rows, exit status. */
-  const check = (dir: string) =>
-    spawnSync(Bun.which("bun") ?? "bun", [join(import.meta.dir, "..", "src", "launch.ts"), "check", "--repo", dir], {
+  const check = (dir: string, ...extra: string[]) =>
+    spawnSync(Bun.which("bun") ?? "bun", [join(import.meta.dir, "..", "src", "launch.ts"), "check", "--repo", dir, ...extra], {
       cwd: join(import.meta.dir, ".."),
       encoding: "utf8",
     });
@@ -499,6 +499,30 @@ describe("which directory a launch may boot in", () => {
       [join(import.meta.dir, "..", "src", "launch-plan.ts"), "--repo", dir, "--template", "ticket-resolver1", "--slug", "probe"],
       { cwd: join(import.meta.dir, ".."), encoding: "utf8", env: { ...process.env, HERDR_ENV: "0" } },
     );
+
+  /**
+   * #153 follow-up: the `run/<slug> is free` row is a collision the launcher will not have when the worktree is
+   * detached, so the row is asked only where the branch is the answer.
+   */
+  test("the check asks about run/<slug> only when the launch will create it", async () => {
+    const repo = await mkdtemp(join(tmpdir(), "ah-branchrow-"));
+    spawnSync("git", ["init", "-q"], { cwd: repo });
+    await writeFile(join(repo, "a.txt"), "hi\n");
+    spawnSync("git", ["-C", repo, "add", "a.txt"]);
+    spawnSync("git", ["-C", repo, "-c", "user.email=a@b", "-c", "user.name=a", "commit", "-qm", "init"]);
+    // A stale branch of the same slug: the case the row exists for.
+    spawnSync("git", ["-C", repo, "branch", "run/probe"]);
+    try {
+      const withBranch = check(repo, "--slug", "probe");
+      expect(withBranch.stderr).toContain("branch run/probe");
+      const detached = check(repo, "--slug", "probe", "--detach");
+      expect(detached.stderr).not.toContain("branch run/probe");
+      // The rows that can stop a launch are unaffected by the mode.
+      expect(detached.stderr).toContain("repository root");
+    } finally {
+      await rm(repo, { recursive: true, force: true });
+    }
+  });
 
   test("the launcher refuses a repo inside a checkout's _run/, and creates nothing", async () => {
     const repo = await mkdtemp(join(tmpdir(), "ah-root-"));
@@ -1411,6 +1435,18 @@ describe("the launch as a value (#78)", () => {
     );
     expect(out.stderr).toContain("[--detach]");
     expect(out.stderr).not.toContain("[--branch]");
+  });
+
+  test("the check of a detached launch is told --detach, and a branch launch is not", () => {
+    const checkCall = (over: Partial<LaunchFlags>): string => {
+      const l = launch({ checkOnly: true, ...over });
+      const deps = fakeDeps({ worktree: "reuse", claims: 0, config: l.runDir });
+      performLaunch(l, deps.deps);
+      return deps.calls.find((call) => call.includes("launch.ts check")) ?? "";
+    };
+    // The check prints a `run/<slug> is free` row; a detached launch never asks for that branch.
+    expect(checkCall({ branch: false })).toContain("--detach");
+    expect(checkCall({ branch: true })).not.toContain("--detach");
   });
 
   test("the flags are the ones the shell used to parse", () => {

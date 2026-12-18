@@ -337,6 +337,8 @@ export function performLaunch(launch: Launch, deps: LaunchDeps): number {
         const args = ["check", "--repo", launch.flags.repo, "--slug", launch.slug];
         if (launch.flags.issue !== null) args.push("--issue", launch.flags.issue);
         if (launch.flags.ignoreBlockers) args.push("--ignore-blockers");
+        // The check prints a `run/<slug> is free` row; a detached launch never asks for that branch.
+        if (!launch.flags.branch) args.push("--detach");
         const result = deps.exec("bun", [LAUNCH, ...args], launch.flags.repo);
         // `--check` exists to answer "would this launch work", so its rows are the report; a launch keeps them
         // only where they can change a decision (#130).

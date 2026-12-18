@@ -587,6 +587,9 @@ function cmdCheck(argv: string[]): number {
   const repo = args.get("repo")!;
   const slug = args.get("slug") ?? "";
   const issueMode = args.get("issue") !== undefined;
+  // A detached launch creates no branch, so a stale `run/<slug>` cannot collide with it: the row is asked only
+  // where the answer changes a decision (#153). Not `branch`: the row below shadows that name with the current one.
+  const wantsBranch = args.get("detach") === undefined;
   const rows: Row[] = [];
   const isRepo = trySh("git", ["-C", repo, "rev-parse", "--git-dir"]) !== null;
   rows.push({ ok: isRepo, fatal: true, label: "git working tree", detail: repo });
@@ -624,7 +627,7 @@ function cmdCheck(argv: string[]): number {
       label: "checkout clean",
       detail: dirtyCount === 0 ? "" : `${dirtyCount} uncommitted path(s) will not be in the worktree`,
     });
-    if (slug !== "") {
+    if (slug !== "" && wantsBranch) {
       const free = trySh("git", ["-C", repo, "branch", "--list", `run/${slug}`])?.trim() === "";
       rows.push({ ok: free === true, fatal: false, label: `branch run/${slug}`, detail: free === true ? "" : "exists; the launcher will refuse or reuse its worktree" });
     }
