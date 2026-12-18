@@ -1903,3 +1903,27 @@ HEAD at dispatch, not at the moment the author wrote the message: a message queu
 tree it is dispatched into, which is what the reviewer will read. The input-strip tests in
 `test/coordinator.test.ts` waited for the painted row before releasing a held turn; that was a race, because the
 paint precedes the prompt, and they now wait for the prompt.
+
+## D68 — An agent repeating its own last reply does not dispatch its mentions again
+
+**Context.** In run `003-seo` the provider was down for a spell (`ECONNREFUSED`, then `ENOTFOUND
+api.commandcode.ai`). Each retried turn re-emitted its previous text, that text carried a mention which
+dispatched the peer, and the peer's own retry repeated too: chain `241bc239` spent most of its hops on identical
+rounds between dev1 and dev3. The transcript holds the same dev1 text repeatedly, the same dev3 text repeatedly,
+and one dev2 text twice. The chain stopped only at the hop cap, and a prompt rule cannot stop it: the model answers
+the same prompt and generates the same sentence.
+
+**Decision.** `routeReply` in `src/turn-loop.ts` keeps the last reply text per agent per chain. A reply
+that repeats it and would dispatch at least one target is still recorded (the append has already run), gets one
+notice (`<handle> repeated its previous reply — its mentions were not dispatched`), and routes nobody: `next`
+becomes empty for that reply. The map is keyed by chain, so a new human line starts clean and the same answer to
+a new ask still dispatches.
+
+**Rejected.** Deduplicating by text across chains: in `002-chat2` dev3 answered "Yes." to two different questions
+and both owed a dispatch — only the same chain makes the repeat mechanical. Rejected: dropping the echoed message
+from the record, which would hide what the agent said. Rejected: changing the retry policy — the retry is right,
+the re-dispatch is what has to stop.
+
+**Cost.** An agent that legitimately repeats its exact text with a mention inside the same chain starts nobody;
+it gets the notice and can say it again in other words. The last-reply map is one small entry per agent per chain and
+is never cleared: chains are many, agents few, and the process is short-lived.

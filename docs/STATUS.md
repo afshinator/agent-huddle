@@ -253,6 +253,7 @@ started.
 | An agent's pane carries `working` at the start of a turn and a bold `Turn done.` when the turn settles cleanly, while an aborted turn and one its provider cut twice keep their own line and are never marked done, with the payload in `src/colors.ts` | `test/coordinator.test.ts`, #113 |
 | A room's own guard is linked into its pi-config as an extension: a bash call using `cat`, `head`, `tail`, `sed -n`, `grep -r`, `find`, `node -e` or `npx tsx` is refused with the replacement named, a settled run that named a peer bare and carried no handle is continued once with the nudge, the roster reaches the guard as `AH_ROOM_HANDLES` and `AH_AGENT_ID`, and the latch allows one nudge per run | `test/room-guard.test.ts`, D66 |
 | Every dispatch label carries the worktree's HEAD (`dev3 (13:46:47 · HEAD <sha>):`), the room reads it with `git rev-parse --short HEAD` in the worktree, and a room whose git cannot answer labels with the bare stamp | `test/turn-loop.test.ts`, `test/coordinator.test.ts`, D67 |
+| An agent repeating its own last reply in the same chain has its message recorded but its mentions not dispatched again, with one notice; a different reply still dispatches, and the same text in a new chain dispatches | `test/turn-loop.test.ts`, D68 |
 
 ## Not proven
 

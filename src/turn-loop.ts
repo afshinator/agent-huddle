@@ -247,6 +247,8 @@ export class TurnLoop {
   private readonly onChainState?: (state: ChainState | null) => Promise<void> | void;
   private readonly onDispatch?: (agentId: string) => void;
   private readonly headShaHook?: () => string | null;
+  /** D68: the last reply each agent gave in a chain, for spotting an echo of the same text. */
+  private readonly lastReplies = new Map<string, Map<string, string>>();
   private readonly isStoppingHook?: () => boolean;
 
   constructor(deps: TurnLoopDeps) {
@@ -767,6 +769,20 @@ export class TurnLoop {
       ackRequired: needsAck(this.cfg, "user", resolution.targets, reply, agentId),
       at: this.now(),
     }));
+    // D68: an agent repeating its own last reply byte for byte is an echo, not a new report. During the
+    // provider outage in run `003-seo` the retried turns re-emitted the same text, its mention dispatched the
+    // peer, and the two seats ping-ponged identical messages until the hop cap (4 rounds between dev1 and
+    // dev3). The message stays in the record; its mentions do not dispatch the same target again.
+    const seen = this.lastReplies.get(chain.chainId) ?? new Map<string, string>();
+    this.lastReplies.set(chain.chainId, seen);
+    const echo = next.length > 0 && seen.get(agentId) === reply;
+    seen.set(agentId, reply);
+    let routed = next;
+    if (echo) {
+      const handle = this.cfg.agentById.get(agentId)?.handle ?? agentId;
+      await this.append(chain, "notice", "room", `${handle} repeated its previous reply — its mentions were not dispatched`, chain.hopCount);
+      routed = [];
+    }
     // Why this reply started whom: without it, "the same agent ran twice" is unattributable
     // after the fact — a live run had the reviewer turn twice on one instruction (#73).
     this.telemetry.log("info", "dispatch", {
@@ -774,11 +790,11 @@ export class TurnLoop {
       hop: chain.hopCount,
       from: agentId,
       targets: resolution.targets,
-      queued: nextIds,
+      queued: echo ? [] : nextIds,
       broadcast: resolution.targets.length === this.cfg.allAgents.length,
       selfMention: resolution.targets.includes(agentId),
     });
-    return { next, done, reply };
+    return { next: routed, done, reply };
   }
 
   /**

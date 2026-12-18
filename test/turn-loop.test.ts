@@ -2266,3 +2266,71 @@ describe("a turn the provider cut, and a turn that stops moving (#119)", () => {
     );
   }, 20_000);
 });
+
+describe("an echo of an agent's own last reply does not dispatch again (D68)", () => {
+  const pair = [dev1, dev2];
+
+  test("the same text repeated in one chain is recorded but starts nobody, with one notice", async () => {
+    await harness(
+      async ({ loop, pi, msgs }) => {
+        pi.script("dev1", [
+          { lastText: "@dev2 check the parser" },
+          { lastText: "@dev2 check the parser" },
+        ]);
+        pi.script("dev2", [{ lastText: "@dev1 done" }]);
+
+        const result = await loop.submit("@dev1 start");
+
+        expect(result.status).toBe("completed");
+        const prompted = pi.calls.filter((c) => c.op === "prompt").map((c) => c.agentId);
+        // dev1, dev2, dev1 — the echoed reply starts no second dev2 turn.
+        expect(prompted).toEqual(["dev1", "dev2", "dev1"]);
+        const messages = await msgs();
+        expect(messages.filter((m) => m.kind === "agent" && m.from === "dev1")).toHaveLength(2);
+        expect(messages.some((m) => m.kind === "notice" && m.text.includes("repeated its previous reply"))).toBe(true);
+      },
+      { agents: pair, leadless: true },
+    );
+  });
+
+  test("a different second reply still dispatches, so the guard suppresses only the echo", async () => {
+    await harness(
+      async ({ loop, pi }) => {
+        pi.script("dev1", [
+          { lastText: "@dev2 check the parser" },
+          { lastText: "@dev2 check the lexer" },
+        ]);
+        pi.script("dev2", [{ lastText: "@dev1 done" }, { lastText: "@dev1 done" }]);
+
+        await loop.submit("@dev1 start");
+
+        const prompted = pi.calls.filter((c) => c.op === "prompt").map((c) => c.agentId);
+        expect(prompted).toEqual(["dev1", "dev2", "dev1", "dev2"]);
+      },
+      { agents: pair, leadless: true },
+    );
+  });
+
+  test("the same text in a new chain is a new answer, not an echo", async () => {
+    await harness(
+      async ({ loop, pi }) => {
+        pi.script("dev1", [
+          { lastText: "@dev2 look" },
+          { lastText: "@dev2 look" },
+        ]);
+        pi.script("dev2", [
+          { lastText: "noted" },
+          { lastText: "noted" },
+        ]);
+
+        await loop.submit("@dev1 check readiness");
+        await loop.submit("@dev1 check readiness");
+
+        const prompted = pi.calls.filter((c) => c.op === "prompt").map((c) => c.agentId);
+        // Both chains dispatch dev2; the guard is per chain, so a repeated answer to a new ask still goes out.
+        expect(prompted).toEqual(["dev1", "dev2", "dev1", "dev2"]);
+      },
+      { agents: pair, leadless: true },
+    );
+  });
+});
