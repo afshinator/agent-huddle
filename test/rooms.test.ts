@@ -92,9 +92,9 @@ test("the roundtable says who the lead is and what ends a round, in every prompt
   expect(loaded.config.dispatch_scope).toBe("anyone");
   expect(loaded.config.ack_scope).toBe("off");
   expect(loaded.config.interject).toBe(true);
-  expect(loaded.config.unattended_turns).toBe(6);
-  // The ceiling is the brake, so the hop cap has to be slack or it reports instead.
-  expect(loaded.config.max_hops).toBeGreaterThan(6);
+  expect(loaded.config.unattended_turns).toBe(24);
+  // The ceiling is asked before the hop cap, so equal values still report as the ceiling.
+  expect(loaded.config.max_hops).toBeGreaterThanOrEqual(loaded.config.unattended_turns ?? 0);
 
   for (const role of ["advocate", "critic", "clerk"]) {
     const text = await readFile(join(dir, "prompts", `${role}.md`), "utf8");
@@ -118,7 +118,7 @@ test("the dev room states its authority in every prompt, and keeps the reviewer 
   expect(loaded.config.dispatch_scope).toBe("anyone");
   expect(loaded.config.ack_scope).toBe("off");
   expect(loaded.config.interject).toBe(true);
-  expect(loaded.config.max_hops).toBeGreaterThan(loaded.config.unattended_turns ?? 0);
+  expect(loaded.config.max_hops).toBeGreaterThanOrEqual(loaded.config.unattended_turns ?? 0);
 
   for (const role of ["dev1", "dev2", "dev3"]) {
     const text = await readFile(join(dir, "prompts", `${role}.md`), "utf8");
@@ -151,7 +151,7 @@ test("the repo room seats one agent per weakness, and the human still leads", as
   expect(loaded.config.task).toBeUndefined();
   expect(loaded.config.dispatch_scope).toBe("anyone");
   expect(loaded.config.interject).toBe(true);
-  expect(loaded.config.max_hops).toBeGreaterThan(loaded.config.unattended_turns ?? 0);
+  expect(loaded.config.max_hops).toBeGreaterThanOrEqual(loaded.config.unattended_turns ?? 0);
 
   for (const role of ["dev1", "dev2", "reviewer"]) {
     const text = await readFile(join(dir, "prompts", `${role}.md`), "utf8");

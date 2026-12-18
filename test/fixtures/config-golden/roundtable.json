@@ -3,13 +3,13 @@
   "room": {
     "name": "roundtable",
     "room_dir": "rooms/roundtable",
-    "max_hops": 12,
+    "max_hops": 24,
     "turn_timeout_ms": 600000,
     "launch_guard": "warn",
     "ack_scope": "off",
     "dispatch_scope": "anyone",
     "interject": true,
-    "unattended_turns": 6,
+    "unattended_turns": 24,
     "agents": [
       {
         "id": "advocate",

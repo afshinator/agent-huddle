@@ -3,7 +3,7 @@
   "room": {
     "name": "docs-audit",
     "room_dir": "rooms/docs-audit",
-    "max_hops": 6,
+    "max_hops": 24,
     "turn_timeout_ms": 600000,
     "launch_guard": "refuse",
     "ack_scope": "lead",

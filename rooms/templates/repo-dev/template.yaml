@@ -12,10 +12,10 @@ dispatch_scope: anyone
 ack_scope: off
 # A line typed while the room is working joins the wave already running (#100).
 interject: on
-# Six turns since the human last spoke: a change, a challenge and a review fit, and a fourth turn does not
-# (#101). The hop cap is slack, so the ceiling reports first.
-unattended_turns: 6
-max_hops: 12
+# Twenty-four turns since the human last spoke: a change, a challenge and a review fit with room to spare
+# (#101). The ceiling is asked before the hop cap, so equal values still report as the ceiling.
+unattended_turns: 24
+max_hops: 24
 # This repo's gate is `bun run check`: a typecheck plus the suite. It takes minutes, so the timeout is a
 # floor rather than a ceiling.
 turn_timeout_ms: 900000

@@ -12,11 +12,11 @@ ack_scope: off
 # waits for silence, which in a two-agent argument can be a long time and is never the moment they had
 # the thought.
 interject: on
-# Six turns since the human last spoke: three exchanges a side, which is long enough for a disagreement
-# to form and short enough that the room stops while the human is still reading (#101). The cap is the
-# slack, not the brake — twelve hops never fire here, because the ceiling reports first.
-unattended_turns: 6
-max_hops: 12
+# Twenty-four turns since the human last spoke: long enough for a disagreement to form and short enough that
+# the room stops while the human is still reading (#101). The ceiling is asked before the hop cap, so equal
+# values still report as the ceiling.
+unattended_turns: 24
+max_hops: 24
 # A turn is argument, not reading: minutes.
 turn_timeout_ms: 600000
 # A room the human types into belongs in a linked worktree, which this guard leaves alone.

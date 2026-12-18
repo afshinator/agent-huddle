@@ -3,7 +3,7 @@
   "room": {
     "name": "ticket-resolver1",
     "room_dir": "rooms/ticket-resolver1",
-    "max_hops": 20,
+    "max_hops": 24,
     "turn_timeout_ms": 1800000,
     "launch_guard": "refuse",
     "ack_scope": "lead",
