@@ -94,6 +94,10 @@ the ticket. The worktree is reused and the resolved config is re-prepared from y
 Nothing needs typing: the lead is dispatched with the startup task. Typing in a pane sends that agent a
 message; typing in the chat sends it to the lead.
 
+Open a ticket room with `@dev1` and the ask, not `@all`: the repository's full gate is minutes of build and
+test, and a broadcast has every seat run it to review the same diff. dev3 is pulled in when dev1 has
+something to review, and dev2 when the shape of the change is the question.
+
 ## 4. Stop a run
 
 `Ctrl-C` in the chat pane. The turn in flight reads as `cancelled`, panes close, state is saved. A second

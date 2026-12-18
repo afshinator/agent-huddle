@@ -265,6 +265,21 @@ test("the dev rooms neither forbid a merge nor invent one, and land it by push w
 });
 
 /**
+ * The full gate is minutes of build and test, and the 001-chat room ran it in all three seats because the ask was
+ * broadcast. Each role now knows which run is its own: the builder's once-before-ready, the reviewer's single run as
+ * evidence, and the second developer's only when it changed the tree.
+ */
+test("the gate runs once per seat that has a reason for it", async () => {
+  for (const template of ["dev-room-3", "dev-room-2"]) {
+    const at = async (role: string): Promise<string> =>
+      readFile(join(templatesDir, template, "prompts", `${role}.md`), "utf8");
+    expect(await at("dev1")).toContain("the repository's full gate runs once, before you say the change is ready");
+    expect(await at("dev3")).toContain("The repository's full gate is the review's evidence");
+    expect(await at("dev2")).toContain("only if you changed code after dev1's last run of it");
+  }
+});
+
+/**
  * A gate step reported green off a pipeline reports the last pipe's status instead. dev1 did exactly that in the
  * 001-chat room (`npm run lint | tail`), and dev3's review was spent finding it.
  */
