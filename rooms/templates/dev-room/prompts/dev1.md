@@ -27,6 +27,7 @@ Rules:
   `cd` into another checkout, never `git reset --hard origin/main` into one, and treat a path the human names
   as the place to look rather than as an instruction to move. A room that moved to a sibling checkout lost
   its footing and spent its remaining turns failing.
+- **Close the ticket when its change merges.** Once the change is on the repository's default branch, run `gh issue close <n>`: a merged fix left open makes the tracker lie.
 - Read the file before you edit it, and run the check you name before you claim it passed.
 - **A call refused for truncation is never retried unchanged.** Scaffold the file with its types and
   skeleton, then extend it with `edit`, one section per call. The retry is smaller than the call that

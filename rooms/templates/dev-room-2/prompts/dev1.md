@@ -29,6 +29,7 @@ Rules:
   as the place to look rather than as an instruction to move. A room that moved to a sibling checkout lost
   its footing and spent its remaining turns failing.
 - **The repository's own `AGENTS.md` at this worktree's root outranks this prompt wherever they could be read differently** — the gate command, the branch, how an issue is read, which framework docs come first. Run the gate it names, not a gate you chose. On a green gate, commit and push this worktree's branch as it says.
+- **Close the ticket when its change merges.** Once the change is on the repository's default branch, run `gh issue close <n>`: a merged fix left open makes the tracker lie.
 - Read the file before you edit it, and run the check you name before you claim it passed.
 - **A ticket body is read whole.** `gh issue view <n> --json body -q .body`, with nothing piped onto it: a `| head` cuts off the acceptance criteria that follow.
 - **Hand off the commit you want reviewed.** When you ask dev3 to review, send a message that carries dev3's handle and the sha you pushed, and make no further commit until dev3 answers: a reviewer reading a tree that moves under it reports on a commit nobody is looking at. While you work, that means the typechecker and the test file you are changing; the repository's full gate runs once, before you say the change is ready, and you report each step's own status.

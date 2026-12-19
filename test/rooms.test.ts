@@ -247,16 +247,17 @@ test("both live-room templates say a peer acts only on a message that carries th
 });
 
 /**
- * Commit, merge, push, delete the branch and close the ticket are ordinary git and `gh` actions. The prompt says
- * nothing about them: a rule here is a rule the human has to fight, and one of them made a finished room wait.
+ * Commit, merge, push and delete the branch are ordinary git actions: the prompt says nothing about them,
+ * because a rule here is a rule the human has to fight. Closing the ticket whose change merged is
+ * the user's chosen rule, so every dev prompt states it.
  */
-test("the dev prompts stay out of the landing work", async () => {
-  for (const template of ["dev-room-3", "dev-room-2"]) {
+test("the dev prompts stay out of the landing work and close a merged ticket", async () => {
+  for (const template of ["dev-room-3", "dev-room-2", "dev-room"]) {
     for (const role of ["dev1", "dev2"]) {
       const text = await readFile(join(templatesDir, template, "prompts", `${role}.md`), "utf8");
       expect(text).not.toContain("the merge into `main` is the human's");
       expect(text).not.toContain("Landing it");
-      expect(text).not.toContain("close the ticket");
+      expect(text).toContain("Close the ticket when its change merges");
     }
   }
 });
