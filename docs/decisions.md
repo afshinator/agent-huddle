@@ -1873,9 +1873,16 @@ room-owned guard is the room's decision.
 
 **Cost.** Each nudge costs an extra provider turn, and it fires on a closing summary that names a peer bare as
 well as on a missed hand-off; the note offers the way to end. The bash classifier reads
-command text, so a command in a subshell, an `xargs`, an alias or a heredoc slips past it, and `head`/`tail` on a
+command text, so a command in a bare subshell `(...)`, an `xargs` or an alias slips past it, and `head`/`tail` on a
 pipe are refused as file slices (the pipe reads as the offending use too). A room whose `run.resolved.yaml` cannot
 be read has an empty roster, and the mention guard then stays quiet rather than naming a phantom peer.
+
+**Amendment (#155).** The bash classifier now inspects command substitutions (`$(...)`) and backtick bodies,
+recursing through the same rules. Extraction runs on the raw command before `segments()` so a separator inside a
+substitution does not cut it; it honours quotes, backslash parity (an odd run before `$(` or `` ` `` escapes it),
+and shell comments (an unquoted `#` starting a word hides substitutions through the newline). A quoted heredoc
+body is skipped; an unquoted heredoc body is scanned for expansions, and `<<-` matches its terminator with
+leading tabs stripped. The existing segment rules are unchanged.
 
 ## D67 — Every dispatched message carries the worktree's HEAD
 

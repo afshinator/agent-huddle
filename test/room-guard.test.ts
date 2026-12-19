@@ -59,6 +59,68 @@ describe("the tool rule in a bash command", () => {
     expect(bashViolation("echo 'cat file'")).toBeNull();
     expect(bashViolation("cd x; echo hi")).toBeNull();
   });
+
+  test("a forbidden read inside command substitution or backticks is refused (#155)", () => {
+    for (const [command, reason] of [
+      ["cat_out=$(cat .next/robots.txt)", "`read` tool"],
+      ["x=$(head -1 f)", "`read` tool"],
+      ['echo "$(tail f)"', "`read` tool"],
+      ["echo $(cat f | sort)", "`read` tool"],
+      ["x=`cat f | sort`", "`read` tool"],
+      ["x=`cat f`", "`read` tool"],
+      ['echo "`tail f`"', "`read` tool"],
+      ["x=$(grep -r foo src)", "`rg`"],
+      ["x=$(find . -name '*.ts')", "`fd`"],
+      ["echo $(echo $(cat f))", "`read` tool"],
+      ['echo hi <<< "$(cat f)"', "`read` tool"],
+    ]) {
+      expect(bashViolation(command)).toContain(reason);
+    }
+  });
+
+  test("a harmless substitution, a quoted one and an escaped one stay allowed (#155)", () => {
+    for (const command of [
+      'echo "$(date)"',
+      "x=$(git rev-parse HEAD)",
+      "echo '$(cat f)'",
+      'echo "\\$(cat f)"',
+      "echo `date`",
+    ]) {
+      expect(bashViolation(command)).toBeNull();
+    }
+    expect(bashViolation('echo "\\\\$(cat f)"')).toContain("`read` tool");
+  });
+
+  test("a quoted heredoc body is data, an unquoted body expands (#155)", () => {
+    for (const command of [
+      "cat <<'EOF'\n$(cat f)\nEOF",
+      'cat <<"EOF"\n$(cat f)\nEOF',
+      "cat <<\\EOF\n$(cat f)\nEOF",
+      "cat <<EOF\n\\$(cat f)\nEOF",
+    ]) {
+      expect(bashViolation(command)).toBeNull();
+    }
+    for (const command of [
+      "cat <<EOF\n$(cat f)\nEOF",
+      "cat <<EOF\n'$(cat f)'\nEOF",
+      "cat <<EOF\n\\\\$(cat f)\nEOF",
+    ]) {
+      expect(bashViolation(command)).toContain("`read` tool");
+    }
+  });
+
+  test("a <<- heredoc matches its terminator with leading tabs stripped (#155)", () => {
+    expect(bashViolation("cat <<-EOF\n\tdata\n\tEOF\necho '$(cat f)'")).toBeNull();
+    expect(bashViolation("cat <<-'EOF'\n\t$(cat f)\n\tEOF")).toBeNull();
+    expect(bashViolation("cat <<-EOF\n\t\\$(cat f)\n\tEOF")).toBeNull();
+    expect(bashViolation("cat <<-EOF\n\t$(cat f)\n\tEOF")).toContain("`read` tool");
+  });
+
+  test("a comment hides a substitution until the newline (#155)", () => {
+    expect(bashViolation("echo ok # $(cat f)")).toBeNull();
+    expect(bashViolation("echo ok # $(cat f)\ncat f")).toContain("`read` tool");
+    expect(bashViolation("echo foo#$(cat f)")).toContain("`read` tool");
+  });
 });
 
 describe("a bare peer name with no handle", () => {

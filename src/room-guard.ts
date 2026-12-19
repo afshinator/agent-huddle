@@ -11,8 +11,10 @@
  * linked there at spawn), so it applies in every room and never in the operator's own session. The rules read
  * two variables the room sets: `AH_AGENT_ID` and `AH_ROOM_HANDLES`.
  *
- * shortcut: bash is classified by its command text, so a command hidden in a subshell, `xargs`, an alias or a
- * heredoc is not seen; `cat`/`head`/`tail` reading from a pipe rather than a file are refused too, because the
+ * shortcut: bash is classified by its command text, so a command hidden in a bare subshell `(...)`, an `xargs`
+ * or an alias is not seen. Command substitutions and backtick bodies are inspected; a quoted heredoc body is
+ * skipped, an unquoted heredoc body is scanned for expansions, and a shell comment is skipped through the
+ * newline (#155). `cat`/`head`/`tail` reading from a pipe rather than a file are refused too, because the
  * rule names the tools and not the source. Upgrade by a sandbox or an AST-level shell parser if that matters.
  */
 
@@ -95,12 +97,303 @@ function head(segment: string): { bin: string; args: string[] } | null {
   return { bin: binaryOf(tokens[i]!), args: tokens.slice(i + 1) };
 }
 
+/** A heredoc introducer queued until the newline that ends its command line. */
+interface Heredoc {
+  delimiter: string;
+  quoted: boolean;
+  stripTabs: boolean;
+}
+
+/** The index of the `)` closing the `$(` whose `(` is at `open`, or -1. */
+function closingParen(text: string, open: number): number {
+  let depth = 0;
+  let quote: "'" | '"' | null = null;
+  let i = open;
+  while (i < text.length) {
+    const ch = text[i]!;
+    if (quote === "'") {
+      if (ch === "'") quote = null;
+      i += 1;
+      continue;
+    }
+    if (ch === "\\") {
+      i += 2;
+      continue;
+    }
+    if (quote === '"') {
+      if (ch === '"') {
+        quote = null;
+        i += 1;
+        continue;
+      }
+      if (ch === "$" && text[i + 1] === "(") {
+        const nested = closingParen(text, i + 1);
+        if (nested === -1) return -1;
+        i = nested + 1;
+        continue;
+      }
+      if (ch === "`") {
+        const nested = closingBacktick(text, i + 1);
+        if (nested === -1) return -1;
+        i = nested + 1;
+        continue;
+      }
+      i += 1;
+      continue;
+    }
+    if (ch === "'") {
+      quote = "'";
+      i += 1;
+      continue;
+    }
+    if (ch === '"') {
+      quote = '"';
+      i += 1;
+      continue;
+    }
+    if (ch === "`") {
+      const nested = closingBacktick(text, i + 1);
+      if (nested === -1) return -1;
+      i = nested + 1;
+      continue;
+    }
+    if (ch === "$" && text[i + 1] === "(") {
+      const nested = closingParen(text, i + 1);
+      if (nested === -1) return -1;
+      i = nested + 1;
+      continue;
+    }
+    if (ch === "(") {
+      depth += 1;
+      i += 1;
+      continue;
+    }
+    if (ch === ")") {
+      depth -= 1;
+      if (depth === 0) return i;
+      i += 1;
+      continue;
+    }
+    i += 1;
+  }
+  return -1;
+}
+
+/** The index of the unescaped backtick closing a backtick body, or -1. */
+function closingBacktick(text: string, start: number): number {
+  let i = start;
+  while (i < text.length) {
+    const ch = text[i]!;
+    if (ch === "\\") {
+      i += 2;
+      continue;
+    }
+    if (ch === "`") return i;
+    i += 1;
+  }
+  return -1;
+}
+
+/** A `#` that starts a shell word begins a comment. */
+function startsWord(text: string, index: number): boolean {
+  if (index === 0) return true;
+  return /[\s;&|()]/.test(text[index - 1]!);
+}
+
+/** A `<<`/`<<-` introducer and its delimiter word, or null when `<<` is not one. */
+function readHeredocIntro(text: string, i: number): { heredoc: Heredoc; next: number } | null {
+  let j = i + 2;
+  let stripTabs = false;
+  if (text[j] === "-") {
+    stripTabs = true;
+    j += 1;
+  }
+  while (text[j] === " " || text[j] === "\t") j += 1;
+  let delimiter = "";
+  let quoted = false;
+  while (j < text.length) {
+    const ch = text[j]!;
+    if (/\s/.test(ch) || /[;&|()<>]/.test(ch)) break;
+    if (ch === "'") {
+      quoted = true;
+      const end = text.indexOf("'", j + 1);
+      if (end === -1) return null;
+      delimiter += text.slice(j + 1, end);
+      j = end + 1;
+      continue;
+    }
+    if (ch === '"') {
+      quoted = true;
+      let k = j + 1;
+      let part = "";
+      while (k < text.length && text[k] !== '"') {
+        if (text[k] === "\\" && "\\$`\"\n".includes(text[k + 1] ?? "")) {
+          part += text[k + 1];
+          k += 2;
+          continue;
+        }
+        part += text[k];
+        k += 1;
+      }
+      if (k >= text.length) return null;
+      delimiter += part;
+      j = k + 1;
+      continue;
+    }
+    if (ch === "\\") {
+      quoted = true;
+      if (j + 1 >= text.length) return null;
+      delimiter += text[j + 1];
+      j += 2;
+      continue;
+    }
+    delimiter += ch;
+    j += 1;
+  }
+  if (delimiter === "") return null;
+  return { heredoc: { delimiter, quoted, stripTabs }, next: j };
+}
+
+/** Consume queued heredoc bodies starting at `start`, scanning unquoted ones; returns the index after them. */
+function consumeHeredocs(text: string, start: number, pending: Heredoc[], out: string[]): number {
+  let pos = start;
+  for (const heredoc of pending) {
+    let bodyEnd = text.length;
+    let next = text.length;
+    let cursor = pos;
+    while (cursor < text.length) {
+      const lineEnd = text.indexOf("\n", cursor);
+      const end = lineEnd === -1 ? text.length : lineEnd;
+      let line = text.slice(cursor, end);
+      if (heredoc.stripTabs) line = line.replace(/^\t+/, "");
+      if (line === heredoc.delimiter) {
+        bodyEnd = cursor;
+        next = lineEnd === -1 ? text.length : lineEnd + 1;
+        break;
+      }
+      cursor = lineEnd === -1 ? text.length : lineEnd + 1;
+    }
+    const body = text.slice(pos, bodyEnd);
+    if (!heredoc.quoted) scan(body, true, out);
+    pos = next;
+  }
+  return pos;
+}
+
+/**
+ * Collect the bodies of command substitutions in `text`: `$(...)` and backtick forms, honouring quotes,
+ * backslash parity, comments and heredoc boundaries (#155).
+ */
+function scan(text: string, heredoc: boolean, out: string[]): void {
+  let quote: "'" | '"' | null = null;
+  const pending: Heredoc[] = [];
+  let i = 0;
+  while (i < text.length) {
+    const ch = text[i]!;
+
+    if (quote === "'") {
+      if (ch === "'") quote = null;
+      i += 1;
+      continue;
+    }
+    if (ch === "\\") {
+      // One backslash escapes the next character; pairing left to right makes an odd run escape
+      // the `$` or backtick and an even run leave it active.
+      i += 2;
+      continue;
+    }
+
+    if (!heredoc) {
+      if (quote === '"') {
+        if (ch === '"') {
+          quote = null;
+          i += 1;
+          continue;
+        }
+      } else {
+        if (ch === "'") {
+          quote = "'";
+          i += 1;
+          continue;
+        }
+        if (ch === '"') {
+          quote = '"';
+          i += 1;
+          continue;
+        }
+      }
+    }
+
+    if (!heredoc && quote === null && ch === "#" && startsWord(text, i)) {
+      const nl = text.indexOf("\n", i);
+      i = nl === -1 ? text.length : nl;
+      continue;
+    }
+
+    if (!heredoc && quote === null && ch === "<" && text[i + 1] === "<") {
+      if (text[i + 2] === "<") {
+        i += 3;
+        continue;
+      }
+      const intro = readHeredocIntro(text, i);
+      if (intro !== null) {
+        pending.push(intro.heredoc);
+        i = intro.next;
+        continue;
+      }
+    }
+
+    if (!heredoc && quote === null && ch === "\n" && pending.length > 0) {
+      i = consumeHeredocs(text, i + 1, pending, out);
+      pending.length = 0;
+      continue;
+    }
+
+    if (ch === "$" && text[i + 1] === "(") {
+      const close = closingParen(text, i + 1);
+      if (close !== -1) {
+        out.push(text.slice(i + 2, close));
+        i = close + 1;
+        continue;
+      }
+      i += 2;
+      continue;
+    }
+
+    if (ch === "`") {
+      const close = closingBacktick(text, i + 1);
+      if (close !== -1) {
+        out.push(text.slice(i + 1, close));
+        i = close + 1;
+        continue;
+      }
+      i += 1;
+      continue;
+    }
+
+    i += 1;
+  }
+  if (!heredoc && pending.length > 0) consumeHeredocs(text, i, pending, out);
+}
+
+/** The bodies of the command substitutions a bash command executes. */
+function substitutions(command: string): string[] {
+  const out: string[] = [];
+  scan(command, false, out);
+  return out;
+}
+
 /**
  * The one rule a bash command breaks, or `null` when it breaks none.
  *
- * Pure and per segment: `cd x && cat f` is split, so the `cat` segment is judged on its own.
+ * Pure and per segment: `cd x && cat f` is split, so the `cat` segment is judged on its own. Command
+ * substitutions and backticks in the command are judged first, by the same rules (#155).
  */
 export function bashViolation(command: string): string | null {
+  for (const body of substitutions(command)) {
+    const inner = bashViolation(body);
+    if (inner !== null) return inner;
+  }
   for (const raw of segments(command)) {
     const segment = raw.trim();
     if (segment === "") continue;
