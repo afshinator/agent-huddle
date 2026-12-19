@@ -511,6 +511,34 @@ const THIRD_PERSON_WORDS = new Set([
   "also",
 ]);
 
+/** Words that open status prose after a peer name (articles, determiners, pronouns), not a request (#157). */
+const NON_ADDRESS_WORDS = new Set([
+  "the",
+  "a",
+  "an",
+  "this",
+  "that",
+  "these",
+  "those",
+  "it",
+  "its",
+  "there",
+  "here",
+  "something",
+  "nothing",
+  "everything",
+  "all",
+  "some",
+  "any",
+  "no",
+  "my",
+  "our",
+  "your",
+  "their",
+  "we",
+  "they",
+]);
+
 /** A handoff phrase at a clause boundary (optionally after a request opener) before a bare peer. */
 const HANDOFF_PREFIX = new RegExp(
   `(?:^|[\\n.!?;]\\s*)(?:@[A-Za-z0-9_-]+\\s*,?\\s*)*(?:(?:please|then|can you|could you|would you)\\s+)?` +
@@ -534,7 +562,7 @@ function handoffMention(text: string, peer: string): boolean {
     const punct = /^[\s]*[,:—\-]/.test(after);
     const lineStart = /(?:^|[\n.!?;]\s*)$/.test(before);
     const handoffPhrase = HANDOFF_PREFIX.test(before);
-    const thirdPerson = THIRD_PERSON_WORDS.has(nextWord) || /(?:ed|ing)$/.test(nextWord);
+    const thirdPerson = THIRD_PERSON_WORDS.has(nextWord) || NON_ADDRESS_WORDS.has(nextWord) || /(?:ed|ing)$/.test(nextWord);
     // Explicit request cues override a modal/copula follower; punctuation alone does not (#157).
     if (explicitRequest || handoffPhrase) return true;
     if (thirdPerson) continue;
