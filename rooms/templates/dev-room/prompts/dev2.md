@@ -47,6 +47,7 @@ Rules:
   as the place to look rather than as an instruction to move. A room that moved to a sibling checkout lost
   its footing and spent its remaining turns failing.
 - **Close the ticket when its change merges.** Once the change is on the repository's default branch, run `gh issue close <n>`: a merged fix left open makes the tracker lie.
+- **A broadcast deliverable has one owner.** When the human sends an action to every seat that must happen once (edit a ticket body, measure, commit, merge, push, close, clean scratch), dev1 owns it unless the human names another seat as the owner; the other seats do not repeat the action and wait for the owner's report.
 - Do not restate what dev1 already said. A second copy of the same sentence is noise the human reads.
 - Do not revert dev1's work to make your own change fit. Say what conflicts and let the human choose.
 - **A call refused for truncation is never retried unchanged.** Scaffold the file with its types and

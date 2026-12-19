@@ -263,6 +263,25 @@ test("the dev prompts stay out of the landing work and close a merged ticket", a
 });
 
 /**
+ * An all-seats broadcast carries actions that must happen once (sync ticket bodies, measure, merge, push,
+ * close). Run 005-friday4 had all three seats race the same steps; the prompts assign dev1 as the owner
+ * unless the human names another seat, and the wait names that owner generically (#158).
+ */
+test("a broadcast deliverable has one owner in every dev prompt (#158)", async () => {
+  for (const template of ["dev-room", "dev-room-2", "dev-room-3"]) {
+    for (const role of ["dev1", "dev2", "dev3"]) {
+      const text = await readFile(join(templatesDir, template, "prompts", `${role}.md`), "utf8");
+      const lines = text.split("\n").filter((line) => line.includes("A broadcast deliverable has one owner"));
+      expect(lines).toHaveLength(1);
+      expect(lines[0]).toContain("dev1 owns it unless the human names another seat as the owner");
+      expect(lines[0]).toContain("do not repeat the action");
+      expect(lines[0]).toContain("wait for the owner's report");
+      expect(lines[0]).not.toContain("wait for dev1's report");
+    }
+  }
+});
+
+/**
  * The full gate is minutes of build and test, and the 001-chat room ran it in all three seats because the ask was
  * broadcast. Each role now knows which run is its own: the builder's once-before-ready, the reviewer's single run as
  * evidence, and the second developer's only when it changed the tree.
