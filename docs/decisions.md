@@ -1882,7 +1882,8 @@ recursing through the same rules. Extraction runs on the raw command before `seg
 substitution does not cut it; it honours quotes, backslash parity (an odd run before `$(` or `` ` `` escapes it),
 and shell comments (an unquoted `#` starting a word hides substitutions through the newline). A quoted heredoc
 body is skipped; an unquoted heredoc body is scanned for expansions, and `<<-` matches its terminator with
-leading tabs stripped. The existing segment rules are unchanged.
+leading tabs stripped. Inside arithmetic expansion `$((...))` the `<<` is a shift, not a heredoc introducer, and
+substitutions there are still inspected. The existing segment rules are unchanged.
 
 ## D67 — Every dispatched message carries the worktree's HEAD
 

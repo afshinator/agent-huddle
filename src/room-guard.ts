@@ -284,7 +284,7 @@ function consumeHeredocs(text: string, start: number, pending: Heredoc[], out: s
  * Collect the bodies of command substitutions in `text`: `$(...)` and backtick forms, honouring quotes,
  * backslash parity, comments and heredoc boundaries (#155).
  */
-function scan(text: string, heredoc: boolean, out: string[]): void {
+function scan(text: string, heredoc: boolean, out: string[], arithmetic = false): void {
   let quote: "'" | '"' | null = null;
   const pending: Heredoc[] = [];
   let i = 0;
@@ -324,13 +324,13 @@ function scan(text: string, heredoc: boolean, out: string[]): void {
       }
     }
 
-    if (!heredoc && quote === null && ch === "#" && startsWord(text, i)) {
+    if (!heredoc && !arithmetic && quote === null && ch === "#" && startsWord(text, i)) {
       const nl = text.indexOf("\n", i);
       i = nl === -1 ? text.length : nl;
       continue;
     }
 
-    if (!heredoc && quote === null && ch === "<" && text[i + 1] === "<") {
+    if (!heredoc && !arithmetic && quote === null && ch === "<" && text[i + 1] === "<") {
       if (text[i + 2] === "<") {
         i += 3;
         continue;
@@ -343,9 +343,22 @@ function scan(text: string, heredoc: boolean, out: string[]): void {
       }
     }
 
-    if (!heredoc && quote === null && ch === "\n" && pending.length > 0) {
+    if (!heredoc && !arithmetic && quote === null && ch === "\n" && pending.length > 0) {
       i = consumeHeredocs(text, i + 1, pending, out);
       pending.length = 0;
+      continue;
+    }
+
+    if (ch === "$" && text[i + 1] === "(" && text[i + 2] === "(") {
+      // Arithmetic expansion: `<<` there is a bit shift, not a heredoc introducer, and its
+      // contents still contain executed command substitutions (#155).
+      const close = closingParen(text, i + 1);
+      if (close !== -1) {
+        scan(text.slice(i + 3, close - 1), false, out, true);
+        i = close + 1;
+        continue;
+      }
+      i += 2;
       continue;
     }
 

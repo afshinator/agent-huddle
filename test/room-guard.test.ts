@@ -116,6 +116,13 @@ describe("the tool rule in a bash command", () => {
     expect(bashViolation("cat <<-EOF\n\t$(cat f)\n\tEOF")).toContain("`read` tool");
   });
 
+  test("arithmetic expansion's << is a shift, not a heredoc (#155)", () => {
+    expect(bashViolation("echo $((1 << $(cat f)))")).toContain("`read` tool");
+    expect(bashViolation("echo $((1 << 2))")).toBeNull();
+    expect(bashViolation("echo $((1 << $(printf 2)))")).toBeNull();
+    expect(bashViolation("echo $(( (1 + 2) * $(head -1 f) ))")).toContain("`read` tool");
+  });
+
   test("a comment hides a substitution until the newline (#155)", () => {
     expect(bashViolation("echo ok # $(cat f)")).toBeNull();
     expect(bashViolation("echo ok # $(cat f)\ncat f")).toContain("`read` tool");
