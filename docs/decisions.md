@@ -1861,8 +1861,8 @@ human retyped the reminder. A prompt line cannot stop a call already made or a m
 `npx tsx` and states the replacement the operator's rules name, and `agent_before_settle`, which reads the last
 assistant message of a settled run and, when it names a peer bare and carries no handle, appends a note and requests
 one continuation. A latch cleared by `before_agent_start` bounds that to one nudge per run. The guard reads the roster's
-`@`-stripped handles and its own id from `AH_ROOM_HANDLES` and `AH_AGENT_ID`, which `agentEnv` sets from the room's
-resolved config.
+`@`-stripped handles, its own id and its own `@`-stripped handle from `AH_ROOM_HANDLES`, `AH_AGENT_ID` and
+`AH_AGENT_HANDLE`, which `agentEnv` sets from the room's resolved config.
 
 **Rejected.** Adding the rules to the prompts: they were already there (`A peer acts only on a message that
 carries their handle`, and the whole-body ticket line) and the calls happened anyway — a rule the model can pass
@@ -1885,6 +1885,12 @@ body is skipped; an unquoted heredoc body is scanned for expansions, and `<<-` m
 leading tabs stripped. Inside arithmetic expansion `$((...))` and an arithmetic command `((...))` the `<<` is a
 shift, not a heredoc introducer, and substitutions there are still inspected. The existing segment rules are
 unchanged.
+
+**Amendment (#156).** The mention guard treats a router-visible peer handle or broadcast token as addressed, and a
+message carrying only the author's own handle as addressed nobody, continuing the run once with a note naming that
+handle (`selfOnlyMention` / `selfMentionNote`). The guard's self is the agent's `@`-stripped handle from
+`AH_AGENT_HANDLE` (falling back to `AH_AGENT_ID` when absent), because a valid config may give an agent an id that
+differs from its handle; `agentEnv`/spawn passes the handle separately.
 
 ## D67 — Every dispatched message carries the worktree's HEAD
 

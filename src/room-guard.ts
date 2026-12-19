@@ -8,8 +8,9 @@
  * ends a run naming a peer bare.
  *
  * Loaded as an extension from the room's own pi-config (`<room>/agents/pi-config/extensions/room-guard.ts`,
- * linked there at spawn), so it applies in every room and never in the operator's own session. The rules read
- * two variables the room sets: `AH_AGENT_ID` and `AH_ROOM_HANDLES`.
+ * linked there at spawn), so it applies in every room and never in the operator's own session. The room sets
+ * `AH_ROOM_HANDLES` (the roster's stripped handles) and `AH_AGENT_HANDLE` (the seat's own stripped handle,
+ * falling back to `AH_AGENT_ID` when it is absent).
  *
  * shortcut: bash is classified by its command text, so a command hidden in a bare subshell `(...)`, an `xargs`
  * or an alias is not seen. Command substitutions and backtick bodies are inspected; a quoted heredoc body is
@@ -467,21 +468,53 @@ export function lastAssistantText(messages: readonly unknown[]): string {
   return "";
 }
 
+/** Escape a `@`-stripped handle for a regular expression. */
+function escapeHandle(handle: string): string {
+  return handle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/** The reserved tokens the router expands to the whole roster. */
+const BROADCAST_HANDLES = ["all", "everyone"];
+
+/** True when `text` carries `@handle` as a router-visible token: not `@handle2` and not `@handle/pkg`. */
+function mentionsHandle(text: string, handle: string): boolean {
+  if (handle === "") return false;
+  return new RegExp(`(?<![A-Za-z0-9_.-])@${escapeHandle(handle)}(?![A-Za-z0-9_-])(?!\\/)`).test(text);
+}
+
+/** True when `text` addresses somebody other than self: a peer's handle or a broadcast handle. */
+function mentionsSomeoneElse(text: string, handles: readonly string[], self: string | null): boolean {
+  if (BROADCAST_HANDLES.some((name) => mentionsHandle(text, name))) return true;
+  return handles.some((handle) => handle !== "" && handle !== self && mentionsHandle(text, handle));
+}
+
 /**
  * The peer a message names bare, when the message carries no handle at all; otherwise `null`.
  *
  * A bare name is a reference, and the room dispatches only on handles: a reply that names dev3 bare reaches
- * nobody. The agent's own name is skipped, and a handle anywhere in the message means it is already addressed.
+ * nobody. The agent's own name is skipped, and a peer handle or a broadcast handle anywhere in the message
+ * means somebody is already addressed (#156).
  */
 export function barePeerMention(text: string, handles: readonly string[], self: string | null): string | null {
   if (text === "" || handles.length === 0) return null;
-  if (handles.some((h) => h !== "" && text.includes(`@${h}`))) return null;
+  if (mentionsSomeoneElse(text, handles, self)) return null;
   for (const handle of handles) {
     if (handle === "" || handle === self) continue;
-    const escaped = handle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const escaped = escapeHandle(handle);
     if (new RegExp(`(^|[^A-Za-z0-9_@-])${escaped}($|[^A-Za-z0-9_-])`).test(text)) return handle;
   }
   return null;
+}
+
+/**
+ * The author's own handle when a message carries it and no peer or broadcast handle, so the room
+ * dispatched nobody (#156); otherwise `null`.
+ */
+export function selfOnlyMention(text: string, handles: readonly string[], self: string | null): string | null {
+  if (text === "" || self === null || self === "" || handles.length === 0) return null;
+  if (!handles.includes(self) || !mentionsHandle(text, self)) return null;
+  if (mentionsSomeoneElse(text, handles, self)) return null;
+  return self;
 }
 
 /** The note one continuation carries, addressed to the agent, phrasing one act per sentence. */
@@ -489,6 +522,14 @@ export function mentionNote(peer: string): string {
   return (
     `The room dispatches only on a handle, and your last message named ${peer} bare: nobody received it. ` +
     `If ${peer} should act, send one line that carries @${peer}. If nobody should act, say so and stop.`
+  );
+}
+
+/** The note when the agent's message carried only its own handle and dispatched nobody (#156). */
+export function selfMentionNote(handle: string): string {
+  return (
+    `The room dispatched nobody: your message carries only your own handle @${handle}. ` +
+    `To ask a peer, write their handle.`
   );
 }
 
@@ -533,7 +574,8 @@ export default function roomGuard(pi: RoomGuardApi): void {
     .split(",")
     .map((name) => name.trim())
     .filter((name) => name !== "");
-  const self = process.env.AH_AGENT_ID ?? null;
+  const rawSelf = process.env.AH_AGENT_HANDLE ?? process.env.AH_AGENT_ID ?? null;
+  const self = rawSelf === null ? null : rawSelf.replace(/^@/, "");
   /** One nudge per run: a second reply naming a peer bare is the agent choosing the room's own rule. */
   let nudged = false;
 
@@ -552,13 +594,20 @@ export default function roomGuard(pi: RoomGuardApi): void {
     if (nudged) return undefined;
     const boundary = event as BoundaryEvent;
     const messages = Array.isArray(boundary.context?.contextMessages) ? boundary.context.contextMessages : [];
-    const peer = barePeerMention(lastAssistantText(messages), handles, self);
-    if (peer === null) return undefined;
+    const text = lastAssistantText(messages);
+    const peer = barePeerMention(text, handles, self);
+    const content = peer !== null ? mentionNote(peer) : selfOnlyMention(text, handles, self);
+    if (content === null) return undefined;
     nudged = true;
     return {
       entries: [
         ...(Array.isArray(boundary.entries) ? boundary.entries : []),
-        { type: "custom_message", customType: "room-mention-reminder", content: mentionNote(peer), display: false },
+        {
+          type: "custom_message",
+          customType: "room-mention-reminder",
+          content: peer !== null ? content : selfMentionNote(content),
+          display: false,
+        },
       ],
       continue: true,
     };

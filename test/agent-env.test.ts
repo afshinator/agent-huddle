@@ -50,6 +50,20 @@ describe("agent environment allowlist", () => {
     expect(env.PI_CODING_AGENT_DIR).toBe("/room/agents/pi-config");
   });
 
+  test("the guard gets the agent's own id and handle separately (#156)", () => {
+    const env = agentEnv({
+      parent: { AH_AGENT_HANDLE: "parent-value" },
+      agentDir: "/room/agents/pi-config",
+      providerEnvNames: [],
+      agentId: "agent-2",
+      agentHandle: "dev2",
+      roomHandles: ["lead", "dev2"],
+    });
+    expect(env.AH_AGENT_ID).toBe("agent-2");
+    expect(env.AH_AGENT_HANDLE).toBe("dev2");
+    expect(env.AH_ROOM_HANDLES).toBe("lead,dev2");
+  });
+
   test("a provider key named by the environment is copied; a literal one asks for nothing", () => {
     // pi reads a provider's key from a per-provider variable before the stored auth, so narrowing must
     // carry the name the room's own catalogue refers to — and must not copy the variable a literal key

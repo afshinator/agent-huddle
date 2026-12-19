@@ -6,8 +6,10 @@ import { join } from "node:path";
 import roomGuard, {
   barePeerMention,
   bashViolation,
-  lastAssistantText,
   mentionNote,
+  lastAssistantText,
+  selfMentionNote,
+  selfOnlyMention,
   roomHandlesFromConfig,
   type RoomGuardApi,
 } from "../src/room-guard";
@@ -15,7 +17,7 @@ import { RealPiAgentClient } from "../src/real/pi-agent-client-real";
 import { waitUntil } from "./helpers";
 import type { AgentSpec } from "../src/config";
 
-const dev1: AgentSpec = { id: "dev1", handle: "@dev1", role: "dev" };
+const mismatch: AgentSpec = { id: "agent-2", handle: "@dev2", role: "dev" };
 
 describe("the tool rule in a bash command", () => {
   test("file slices with cat, head, tail or sed -n name the read tool", () => {
@@ -151,12 +153,31 @@ describe("a bare peer name with no handle", () => {
     expect(barePeerMention("dev10 and dev2x", handles, "dev1")).toBeNull();
     expect(barePeerMention("see dev2", handles, "dev1")).toBe("dev2");
   });
+
+  test("a message whose only handle is the author's own is addressed to nobody (#156)", () => {
+    expect(barePeerMention("@dev2 next ticket is #16", handles, "dev2")).toBeNull();
+    expect(selfOnlyMention("@dev2 next ticket is #16", handles, "dev2")).toBe("dev2");
+    expect(barePeerMention("@dev2 … @dev1", handles, "dev2")).toBeNull();
+    expect(selfOnlyMention("@dev2 … @dev1", handles, "dev2")).toBeNull();
+    expect(barePeerMention("@dev2 ask dev3", handles, "dev2")).toBe("dev3");
+    expect(selfOnlyMention("@dev20 next", handles, "dev2")).toBeNull();
+    expect(selfOnlyMention("@dev2/pkg note", handles, "dev2")).toBeNull();
+    expect(selfOnlyMention("@all @dev2 note", handles, "dev2")).toBeNull();
+    expect(selfOnlyMention("@everyone @dev2 note", handles, "dev2")).toBeNull();
+  });
 });
 
 describe("the note and the last message", () => {
   test("the note carries the handle and offers a way to end", () => {
     expect(mentionNote("dev3")).toContain("@dev3");
     expect(mentionNote("dev3")).toContain("nobody");
+  });
+
+  test("the self-only note names the own handle and says nobody was dispatched (#156)", () => {
+    const note = selfMentionNote("dev2");
+    expect(note).toContain("dispatched nobody");
+    expect(note).toContain("only your own handle @dev2");
+    expect(note).toContain("write their handle");
   });
 
   test("the last assistant text is read past tool-call messages", () => {
@@ -219,6 +240,44 @@ describe("the extension registers the two guards", () => {
       delete process.env.AH_ROOM_HANDLES;
     }
   });
+
+  test("a settle carrying only its own handle is nudged even when id differs from handle (#156)", () => {
+    process.env.AH_AGENT_ID = "agent-2";
+    process.env.AH_AGENT_HANDLE = "dev2";
+    process.env.AH_ROOM_HANDLES = "dev1,dev2,dev3";
+    try {
+      const { api, handlers } = fakePi();
+      roomGuard(api);
+      const settle = handlers.agent_before_settle!;
+      const event = {
+        entries: [],
+        context: { contextMessages: [{ role: "assistant", content: [{ type: "text", text: "@dev2 next ticket is #16" }] }] },
+      };
+      const result = settle(event) as { entries: Array<{ content: string }>; continue: boolean };
+      expect(result.continue).toBe(true);
+      expect(result.entries).toHaveLength(1);
+      expect(result.entries[0]).toMatchObject({ type: "custom_message", customType: "room-mention-reminder" });
+      expect(result.entries[0].content).toContain("carries only your own handle @dev2");
+      // A peer handle present means somebody was addressed: no self reminder.
+      handlers.before_agent_start!({});
+      const peer = {
+        entries: [],
+        context: { contextMessages: [{ role: "assistant", content: [{ type: "text", text: "@dev1 @dev2 next ticket" }] }] },
+      };
+      expect(settle(peer)).toBeUndefined();
+      // The author's own handle named bare is not reported as a peer when id != handle.
+      handlers.before_agent_start!({});
+      const ownBare = {
+        entries: [],
+        context: { contextMessages: [{ role: "assistant", content: [{ type: "text", text: "dev2 is done" }] }] },
+      };
+      expect(settle(ownBare)).toBeUndefined();
+    } finally {
+      delete process.env.AH_AGENT_ID;
+      delete process.env.AH_AGENT_HANDLE;
+      delete process.env.AH_ROOM_HANDLES;
+    }
+  });
 });
 
 describe("the room's pi-config carries the guard and its roster", () => {
@@ -228,7 +287,7 @@ describe("the room's pi-config carries the guard and its roster", () => {
     await mkdir(operatorDir, { recursive: true });
     await writeFile(
       join(roomDir, "run.resolved.yaml"),
-      'name: test\nlead:\n  id: lead\n  handle: "@lead"\nagents:\n  - id: dev1\n    handle: "@dev1"\n',
+      'name: test\nlead:\n  id: lead\n  handle: "@lead"\nagents:\n  - id: agent-2\n    handle: "@dev2"\n',
       "utf8",
     );
     const dump = join(roomDir, "child-env.txt");
@@ -242,14 +301,15 @@ describe("the room's pi-config carries the guard and its roster", () => {
       stderr: { write: () => {} },
     });
     try {
-      await client.spawn(dev1, { cwd: roomDir });
+      await client.spawn(mismatch, { cwd: roomDir });
       await waitUntil(() => Bun.file(dump).size > 0, 5000);
       const env = await Bun.file(dump).text();
-      expect(env).toContain("AH_AGENT_ID=dev1");
-      expect(env).toContain("AH_ROOM_HANDLES=lead,dev1");
+      expect(env).toContain("AH_AGENT_ID=agent-2");
+      expect(env).toContain("AH_AGENT_HANDLE=dev2");
+      expect(env).toContain("AH_ROOM_HANDLES=lead,dev2");
       expect(existsSync(join(roomDir, "agents", "pi-config", "extensions", "room-guard.ts"))).toBe(true);
     } finally {
-      await client.shutdown("dev1").catch(() => undefined);
+      await client.shutdown("agent-2").catch(() => undefined);
       await rm(roomDir, { recursive: true, force: true });
     }
   }, 20_000);

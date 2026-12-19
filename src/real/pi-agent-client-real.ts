@@ -256,6 +256,7 @@ export class RealPiAgentClient implements PiAgentClient {
         agentDir,
         providerEnvNames: await this.providerEnvNames(),
         agentId: agent.id,
+        agentHandle: agent.handle.replace(/^@/, ""),
         roomHandles: this.roomHandles(),
       }),
     });
