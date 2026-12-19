@@ -488,20 +488,75 @@ function mentionsSomeoneElse(text: string, handles: readonly string[], self: str
   return handles.some((handle) => handle !== "" && handle !== self && mentionsHandle(text, handle));
 }
 
+/** Third-person markers after a bare peer name: a status reference, not an address (#157). */
+const THIRD_PERSON_WORDS = new Set([
+  "is",
+  "are",
+  "was",
+  "were",
+  "has",
+  "have",
+  "had",
+  "does",
+  "did",
+  "will",
+  "would",
+  "can",
+  "could",
+  "should",
+  "may",
+  "might",
+  "already",
+  "still",
+  "also",
+]);
+
+/** A handoff phrase at a clause boundary (optionally after a request opener) before a bare peer. */
+const HANDOFF_PREFIX = new RegExp(
+  `(?:^|[\\n.!?;]\\s*)(?:@[A-Za-z0-9_-]+\\s*,?\\s*)*(?:(?:please|then|can you|could you|would you)\\s+)?` +
+    `(?:(?:ask|ping|tell|see|notify|assign|send)\\b|loop in\\b|hand off to\\b|over to\\b)\\s*$`,
+  "i",
+);
+
+/** True when `text` directly addresses `peer` (or cues a hand-off to it) rather than naming it in third person. */
+function handoffMention(text: string, peer: string): boolean {
+  if (peer === "") return false;
+  const re = new RegExp(`(^|[^A-Za-z0-9_@-])${escapeHandle(peer)}($|[^A-Za-z0-9_-])`, "g");
+  for (const match of text.matchAll(re)) {
+    const start = (match.index ?? 0) + (match[1]?.length ?? 0);
+    const before = text.slice(0, start);
+    const after = text.slice(start + peer.length);
+    // A possessive or contraction names the peer in the third person: dev3's three points.
+    if (/^['’]/.test(after)) continue;
+    const nextWord = (after.replace(/^[\s,:—\-]+/, "").match(/^([A-Za-z]+)/)?.[1] ?? "").toLowerCase();
+    const explicitRequest =
+      /^[\s,:—\-]*please\b/i.test(after) || /^[\s,:—\-]*(?:can|could|would)\s+you\b/i.test(after);
+    const punct = /^[\s]*[,:—\-]/.test(after);
+    const lineStart = /(?:^|[\n.!?;]\s*)$/.test(before);
+    const handoffPhrase = HANDOFF_PREFIX.test(before);
+    const thirdPerson = THIRD_PERSON_WORDS.has(nextWord) || /(?:ed|ing)$/.test(nextWord);
+    // Explicit request cues override a modal/copula follower; punctuation alone does not (#157).
+    if (explicitRequest || handoffPhrase) return true;
+    if (thirdPerson) continue;
+    if (punct || lineStart) return true;
+  }
+  return false;
+}
+
 /**
- * The peer a message names bare, when the message carries no handle at all; otherwise `null`.
+ * The peer a message directly addresses bare, when the message carries no peer handle; otherwise `null`.
  *
  * A bare name is a reference, and the room dispatches only on handles: a reply that names dev3 bare reaches
- * nobody. The agent's own name is skipped, and a peer handle or a broadcast handle anywhere in the message
- * means somebody is already addressed (#156).
+ * nobody only when it is a hand-off/address, not a third-person status reference (#157). The agent's own
+ * name is skipped, and a peer handle or a broadcast handle anywhere in the message means somebody is already
+ * addressed (#156).
  */
 export function barePeerMention(text: string, handles: readonly string[], self: string | null): string | null {
   if (text === "" || handles.length === 0) return null;
   if (mentionsSomeoneElse(text, handles, self)) return null;
   for (const handle of handles) {
     if (handle === "" || handle === self) continue;
-    const escaped = escapeHandle(handle);
-    if (new RegExp(`(^|[^A-Za-z0-9_@-])${escaped}($|[^A-Za-z0-9_-])`).test(text)) return handle;
+    if (handoffMention(text, handle)) return handle;
   }
   return null;
 }
@@ -521,7 +576,7 @@ export function selfOnlyMention(text: string, handles: readonly string[], self: 
 export function mentionNote(peer: string): string {
   return (
     `The room dispatches only on a handle, and your last message named ${peer} bare: nobody received it. ` +
-    `If ${peer} should act, send one line that carries @${peer}. If nobody should act, say so and stop.`
+    `If you meant to ask ${peer}, send one line that carries @${peer}; a status note naming ${peer} needs no reply.`
   );
 }
 

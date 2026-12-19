@@ -137,9 +137,46 @@ describe("the tool rule in a bash command", () => {
 describe("a bare peer name with no handle", () => {
   const handles = ["dev1", "dev2", "dev3"];
 
-  test("names the peer a message talks about and carries no handle for", () => {
-    expect(barePeerMention("Stale read — dev3's three points were already fixed", handles, "dev1")).toBe("dev3");
-    expect(barePeerMention("File path settled before dev3's read", handles, "dev1")).toBe("dev3");
+  test("a third-person status reference to a peer produces no reminder (#157)", () => {
+    for (const status of [
+      "Stale read — dev3's three points were already fixed",
+      "File path settled before dev3's read",
+      "dev3 is already pinged with the agreed design; holding for dev3's design answer before implementing.",
+      "dev3 still withholds sign-off",
+      "I asked dev3 to check",
+      "I told dev3 to wait",
+      "dev3, already pinged with the agreed design; holding for review",
+      "I will send dev3 the draft",
+      "dev3 can take it",
+    ]) {
+      expect(barePeerMention(status, handles, "dev1")).toBeNull();
+    }
+  });
+
+  test("a genuine bare-peer hand-off still produces the reminder (#157)", () => {
+    for (const handoff of [
+      "dev3, please review the proposal",
+      "dev3, review the proposal",
+      "dev3 take the next ticket",
+      "ask dev3 to check",
+      "send dev3 the draft",
+      "please send dev3 the draft",
+      "Can you send dev3 the draft",
+      "Draft ready. send dev3 the draft",
+      "hand off to dev3",
+      "dev3 can you review the revised sketch",
+      "dev3 could you check it",
+      "dev3 would you take #17",
+    ]) {
+      expect(barePeerMention(handoff, handles, "dev1")).toBe("dev3");
+    }
+    expect(barePeerMention("see dev2", handles, "dev1")).toBe("dev2");
+  });
+
+  test("a message that already carries the peer's handle does not re-ping it (#157)", () => {
+    expect(
+      barePeerMention("@dev3 — #17 design; dev3 is already pinged with the agreed design", handles, "dev1"),
+    ).toBeNull();
   });
 
   test("a message that carries a handle, or names only the sender, is left alone", () => {
@@ -171,6 +208,14 @@ describe("the note and the last message", () => {
   test("the note carries the handle and offers a way to end", () => {
     expect(mentionNote("dev3")).toContain("@dev3");
     expect(mentionNote("dev3")).toContain("nobody");
+  });
+
+  test("the mention note does not force a 'Nobody should act' closing (#157)", () => {
+    const note = mentionNote("dev3");
+    expect(note).toContain("@dev3");
+    expect(note).not.toContain("say so and stop");
+    expect(note).not.toContain("Nobody should act");
+    expect(note).toContain("needs no reply");
   });
 
   test("the self-only note names the own handle and says nobody was dispatched (#156)", () => {
@@ -224,7 +269,7 @@ describe("the extension registers the two guards", () => {
       const settle = handlers.agent_before_settle!;
       const event = {
         entries: [],
-        context: { contextMessages: [{ role: "assistant", content: [{ type: "text", text: "Stale read — dev3 was right" }] }] },
+        context: { contextMessages: [{ role: "assistant", content: [{ type: "text", text: "dev3, please review the report" }] }] },
       };
       const result = settle(event) as { entries: unknown[]; continue: boolean };
       expect(result.continue).toBe(true);
@@ -235,6 +280,24 @@ describe("the extension registers the two guards", () => {
       // A new run re-arms the guard.
       handlers.before_agent_start!({});
       expect(settle(event)).toBeDefined();
+    } finally {
+      delete process.env.AH_AGENT_ID;
+      delete process.env.AH_ROOM_HANDLES;
+    }
+  });
+
+  test("a settle naming a peer only in a status update is left alone (#157)", () => {
+    process.env.AH_AGENT_ID = "dev1";
+    process.env.AH_ROOM_HANDLES = "dev1,dev2,dev3";
+    try {
+      const { api, handlers } = fakePi();
+      roomGuard(api);
+      const settle = handlers.agent_before_settle!;
+      const event = {
+        entries: [],
+        context: { contextMessages: [{ role: "assistant", content: [{ type: "text", text: "dev3 still withholds sign-off" }] }] },
+      };
+      expect(settle(event)).toBeUndefined();
     } finally {
       delete process.env.AH_AGENT_ID;
       delete process.env.AH_ROOM_HANDLES;

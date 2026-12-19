@@ -1892,6 +1892,9 @@ handle (`selfOnlyMention` / `selfMentionNote`). The guard's self is the agent's 
 `AH_AGENT_HANDLE` (falling back to `AH_AGENT_ID` when absent), because a valid config may give an agent an id that
 differs from its handle; `agentEnv`/spawn passes the handle separately.
 
+**Amendment (#157).** The bare-peer reminder fires only on a direct address or hand-off: a third-person status
+reference (possessive, a copula/auxiliary or `-ed`/`-ing` follower, or a non-imperative mention such as `I asked dev3 to check` or `I will send dev3 the draft`) is left alone, and a peer whose handle is already in the same message is not re-pinged. The note drops `If nobody should act, say so and stop.` so a status note needs no reply. There is no context-history scan: an earlier turn's handle never suppresses a later hand-off.
+
 ## D67 — Every dispatched message carries the worktree's HEAD
 
 **Context.** In run `003-seo` dev3 reviewed a commit behind dev1's push; dev1 answered that the review was stale,
