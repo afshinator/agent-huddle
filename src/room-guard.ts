@@ -562,7 +562,13 @@ function handoffMention(text: string, peer: string): boolean {
     const punct = /^[\s]*[,:—\-]/.test(after);
     const lineStart = /(?:^|[\n.!?;]\s*)$/.test(before);
     const handoffPhrase = HANDOFF_PREFIX.test(before);
-    const thirdPerson = THIRD_PERSON_WORDS.has(nextWord) || NON_ADDRESS_WORDS.has(nextWord) || /(?:ed|ing)$/.test(nextWord);
+    const thirdPerson =
+      THIRD_PERSON_WORDS.has(nextWord) ||
+      NON_ADDRESS_WORDS.has(nextWord) ||
+      /(?:ed|ing)$/.test(nextWord) ||
+      // A third-person singular verb ends in -s (reports, thinks, says); -ss/-us base verbs
+      // (pass, address, discuss, focus) stay addressable (#157).
+      (/s$/.test(nextWord) && !/(?:ss|us)$/.test(nextWord));
     // Explicit request cues override a modal/copula follower; punctuation alone does not (#157).
     if (explicitRequest || handoffPhrase) return true;
     if (thirdPerson) continue;

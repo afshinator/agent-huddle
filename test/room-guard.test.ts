@@ -149,6 +149,9 @@ describe("a bare peer name with no handle", () => {
       "I will send dev3 the draft",
       "dev3 can take it",
       "dev3: the revised sketch is already approved",
+      "dev3 reports the revised sketch is done",
+      "dev3 thinks the revised sketch is ready",
+      "dev3 says the review is complete",
     ]) {
       expect(barePeerMention(status, handles, "dev1")).toBeNull();
     }
@@ -160,6 +163,9 @@ describe("a bare peer name with no handle", () => {
       "dev3, review the proposal",
       "dev3: review the revised sketch",
       "dev3 take the next ticket",
+      "dev3 pass the revised sketch",
+      "dev3 address the review comments",
+      "dev3 focus on the review",
       "ask dev3 to check",
       "send dev3 the draft",
       "please send dev3 the draft",
