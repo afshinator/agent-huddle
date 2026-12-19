@@ -330,6 +330,17 @@ function scan(text: string, heredoc: boolean, out: string[], arithmetic = false)
       continue;
     }
 
+    if (!heredoc && !arithmetic && quote === null && ch === "(" && text[i + 1] === "(") {
+      // An arithmetic command's `<<` is a bit shift, not a heredoc introducer, and its
+      // contents still contain executed command substitutions (#155).
+      const close = closingParen(text, i);
+      if (close !== -1) {
+        scan(text.slice(i + 2, close - 1), false, out, true);
+        i = close + 1;
+        continue;
+      }
+    }
+
     if (!heredoc && !arithmetic && quote === null && ch === "<" && text[i + 1] === "<") {
       if (text[i + 2] === "<") {
         i += 3;

@@ -121,6 +121,8 @@ describe("the tool rule in a bash command", () => {
     expect(bashViolation("echo $((1 << 2))")).toBeNull();
     expect(bashViolation("echo $((1 << $(printf 2)))")).toBeNull();
     expect(bashViolation("echo $(( (1 + 2) * $(head -1 f) ))")).toContain("`read` tool");
+    expect(bashViolation("((1 << $(cat f)))")).toContain("`read` tool");
+    expect(bashViolation("((1 << 2))")).toBeNull();
   });
 
   test("a comment hides a substitution until the newline (#155)", () => {
