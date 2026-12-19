@@ -282,6 +282,22 @@ test("a broadcast deliverable has one owner in every dev prompt (#158)", async (
 });
 
 /**
+ * A ping to dev3 on an agreed solution is a design sign-off, not the post-commit review: run 005-friday4
+ * had dev1 commit and push before dev3 answered the design (#159).
+ */
+test("dev1 knows a design ping is not a commit review (#159)", async () => {
+  for (const template of ["dev-room-3", "dev-room-2", "dev-room"]) {
+    const text = await readFile(join(templatesDir, template, "prompts", "dev1.md"), "utf8");
+    const lines = text.split("\n").filter((line) => line.includes("that ping is the design, not the commit"));
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain("When the ask says ping dev3 on the agreed solution");
+    expect(lines[0]).toContain("make no commit");
+    expect(lines[0]).toContain("implement only after dev3 agrees the design or the human says implement");
+    if (template !== "dev-room") expect(text).toContain("Hand off the commit you want reviewed");
+  }
+});
+
+/**
  * The full gate is minutes of build and test, and the 001-chat room ran it in all three seats because the ask was
  * broadcast. Each role now knows which run is its own: the builder's once-before-ready, the reviewer's single run as
  * evidence, and the second developer's only when it changed the tree.
