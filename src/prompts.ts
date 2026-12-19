@@ -63,7 +63,7 @@ export function buildSocialContract(agent: AgentSpec, config: LoadedConfig): str
     "Everything you write is shown to every agent in the room; there is no private channel.",
     "A message that mentions nobody is context for everyone and starts nobody's turn.",
     `- If a message mentions you (${agent.handle}), respond from your lane: ${agent.role}.`,
-    "- If a message mentions only other agents, read it and stay quiet — do not reply.",
+    "- If a message mentions only other agents, read it and do not answer it; a turn already in progress still finishes and reports its work.",
     `- If ${boss} addresses you directly, respond from your lane.`,
     "- You may mention other agents with @handle to hand off work.",
   ];

@@ -54,13 +54,21 @@ describe("buildSocialContract", () => {
         "Everything you write is shown to every agent in the room; there is no private channel.\n" +
         "A message that mentions nobody is context for everyone and starts nobody's turn.\n" +
         "- If a message mentions you (@dev1), respond from your lane: Implement features and tests..\n" +
-        "- If a message mentions only other agents, read it and stay quiet — do not reply.\n" +
+        "- If a message mentions only other agents, read it and do not answer it; a turn already in progress still finishes and reports its work.\n" +
         "- If the lead addresses you directly, respond from your lane.\n" +
         "- You may mention other agents with @handle to hand off work.\n" +
         "- When the lead or the supervisor mentions you directly (one agent, not @all), begin\n" +
         "  your reply with one line: `Got it: <what you understood>`. Put no @handle in that\n" +
         "  line — a mention there would dispatch the agent you are only quoting.",
     );
+  });
+
+  test("a message aimed at other agents does not silence a turn in progress (#154)", () => {
+    const contract = buildSocialContract(dev1, cfg());
+    expect(contract).toContain(
+      "- If a message mentions only other agents, read it and do not answer it; a turn already in progress still finishes and reports its work.",
+    );
+    expect(contract).not.toContain("stay quiet — do not reply");
   });
 
   test("ack_scope: anyone widens the acknowledgement rule to peers", () => {
