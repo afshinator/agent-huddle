@@ -48,6 +48,12 @@ describe("the tool rule in a bash command", () => {
       'git log | head -20 > "out file"',
       "head -20 <&0",
       "head -20 <& 0",
+      "head -20 <<EOF",
+      "head -20 << EOF",
+      "head -20 <<-EOF",
+      "head -20 <<- EOF",
+      "head -20 <<< data",
+      "head -20 <<<data",
     ]) {
       expect(bashViolation(command)).toContain("limit command output");
       expect(bashViolation(command)).not.toContain("`read` tool");
