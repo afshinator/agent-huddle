@@ -208,6 +208,11 @@ describe("a bare peer name with no handle", () => {
     }
   });
 
+  test("status verbs found and coordinated and do not read as bare addresses (#164)", () => {
+    expect(barePeerMention("No. dev3 found a real defect on `49862a3`.", handles, "dev2")).toBeNull();
+    expect(barePeerMention("No. dev1 and I have agreed on the #157 rules.", handles, "dev2")).toBeNull();
+  });
+
   test("a genuine bare-peer hand-off still produces the reminder (#157)", () => {
     for (const handoff of [
       "dev3, please review the proposal",
@@ -394,6 +399,96 @@ describe("the extension registers the two guards", () => {
         context: { contextMessages: [{ role: "assistant", content: [{ type: "text", text: "dev2 is done" }] }] },
       };
       expect(settle(ownBare)).toBeUndefined();
+    } finally {
+      delete process.env.AH_AGENT_ID;
+      delete process.env.AH_AGENT_HANDLE;
+      delete process.env.AH_ROOM_HANDLES;
+    }
+  });
+
+  test("a substantive reply to a peer's @dev3 request gets one reminder naming the sender (#163)", () => {
+    process.env.AH_AGENT_ID = "dev3";
+    process.env.AH_AGENT_HANDLE = "dev3";
+    process.env.AH_ROOM_HANDLES = "dev1,dev2,dev3";
+    try {
+      const { api, handlers } = fakePi();
+      roomGuard(api);
+      const settle = handlers.agent_before_settle!;
+      const event = {
+        entries: [],
+        context: {
+          contextMessages: [
+            { role: "user", content: [{ type: "text", text: "dev1 (11:02:28 · HEAD 4285d1f): @dev3 please review the corrected #155 proposal" }] },
+            { role: "assistant", content: [{ type: "text", text: "I don’t agree with the proposal as written." }] },
+          ],
+        },
+      };
+      const result = settle(event) as { entries: Array<{ content: string }>; continue: boolean };
+      expect(result.continue).toBe(true);
+      expect(result.entries).toHaveLength(1);
+      expect(result.entries[0]).toMatchObject({ type: "custom_message", customType: "room-mention-reminder" });
+      expect(result.entries[0].content).toContain("@dev1");
+      // One nudge per run, and a reply that carries a handle is already addressed.
+      expect(settle(event)).toBeUndefined();
+      handlers.before_agent_start!({});
+      const withHandle = {
+        entries: [],
+        context: {
+          contextMessages: [
+            { role: "user", content: [{ type: "text", text: "dev1 (11:02:28 · HEAD 4285d1f): @dev3 please review the proposal" }] },
+            { role: "assistant", content: [{ type: "text", text: "@dev1: the change holds." }] },
+          ],
+        },
+      };
+      expect(settle(withHandle)).toBeUndefined();
+      handlers.before_agent_start!({});
+      const empty = {
+        entries: [],
+        context: {
+          contextMessages: [
+            { role: "user", content: [{ type: "text", text: "dev1 (11:02:28 · HEAD 4285d1f): @dev3 please review the proposal" }] },
+            { role: "assistant", content: [] },
+          ],
+        },
+      };
+      expect(settle(empty)).toBeUndefined();
+    } finally {
+      delete process.env.AH_AGENT_ID;
+      delete process.env.AH_AGENT_HANDLE;
+      delete process.env.AH_ROOM_HANDLES;
+    }
+  });
+
+  test("a direct answer to a human question is not nudged as a peer reply (#163)", () => {
+    process.env.AH_AGENT_ID = "dev2";
+    process.env.AH_AGENT_HANDLE = "dev2";
+    process.env.AH_ROOM_HANDLES = "dev1,dev2,dev3";
+    try {
+      const { api, handlers } = fakePi();
+      roomGuard(api);
+      const settle = handlers.agent_before_settle!;
+      for (const text of ["No. dev3 found a real defect on `49862a3`.", "No. dev1 and I have agreed on the #157 rules."]) {
+        const event = {
+          entries: [],
+          context: {
+            contextMessages: [
+              { role: "user", content: [{ type: "text", text: "lead (12:10:12 · HEAD e517b90): @all done? yes or no?" }] },
+              { role: "assistant", content: [{ type: "text", text }] },
+            ],
+          },
+        };
+        expect(settle(event)).toBeUndefined();
+      }
+      const fromPeerNotSelf = {
+        entries: [],
+        context: {
+          contextMessages: [
+            { role: "user", content: [{ type: "text", text: "dev1 (11:02:28 · HEAD 4285d1f): @dev3 please review the proposal" }] },
+            { role: "assistant", content: [{ type: "text", text: "I don’t agree with the proposal as written." }] },
+          ],
+        },
+      };
+      expect(settle(fromPeerNotSelf)).toBeUndefined();
     } finally {
       delete process.env.AH_AGENT_ID;
       delete process.env.AH_AGENT_HANDLE;

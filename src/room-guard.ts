@@ -567,20 +567,52 @@ export function bashViolation(command: string): string | null {
   return null;
 }
 
+/** The text blocks of a message's content. */
+function contentText(content: unknown): string {
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return "";
+  return content
+    .map((block) => (block as { type?: unknown; text?: unknown } | null)?.type === "text" ? String((block as { text?: unknown }).text ?? "") : "")
+    .filter((text) => text !== "")
+    .join("\n");
+}
+
+/** The index of the last assistant message in a context, or -1. */
+function lastAssistantIndex(messages: readonly unknown[]): number {
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const message = messages[i] as { role?: unknown } | null | undefined;
+    if (message?.role === "assistant") return i;
+  }
+  return -1;
+}
+
 /** The text of the last assistant message in a context, or `""`. */
 export function lastAssistantText(messages: readonly unknown[]): string {
-  for (let i = messages.length - 1; i >= 0; i -= 1) {
+  const index = lastAssistantIndex(messages);
+  if (index === -1) return "";
+  const message = messages[index] as { content?: unknown } | null | undefined;
+  return contentText(message?.content);
+}
+
+/** The peer whose labelled request to this seat is the last user message before the reply, or null (#163). */
+function peerRequestSender(messages: readonly unknown[], handles: readonly string[], self: string | null): string | null {
+  if (self === null || self === "" || handles.length === 0) return null;
+  const assistant = lastAssistantIndex(messages);
+  if (assistant === -1) return null;
+  let userText: string | null = null;
+  for (let i = assistant - 1; i >= 0; i -= 1) {
     const message = messages[i] as { role?: unknown; content?: unknown } | null | undefined;
-    if (message?.role !== "assistant") continue;
-    const content = message.content;
-    if (typeof content === "string") return content;
-    if (!Array.isArray(content)) return "";
-    return content
-      .map((block) => (block as { type?: unknown; text?: unknown } | null)?.type === "text" ? String((block as { text?: unknown }).text ?? "") : "")
-      .filter((text) => text !== "")
-      .join("\n");
+    if (message?.role !== "user") continue;
+    userText = contentText(message.content);
+    break;
   }
-  return "";
+  if (userText === null || userText.trim() === "") return null;
+  const match = /^@?([A-Za-z0-9_-]+)(?:\s+\([^)]*\))?:/.exec(userText.trimStart());
+  if (match === null) return null;
+  const sender = match[1]!;
+  if (sender === "lead" || sender === "supervisor" || sender === self) return null;
+  if (!handles.includes(sender) || !mentionsHandle(userText, self)) return null;
+  return sender;
 }
 
 /** Escape a `@`-stripped handle for a regular expression. */
@@ -601,6 +633,12 @@ function mentionsHandle(text: string, handle: string): boolean {
 function mentionsSomeoneElse(text: string, handles: readonly string[], self: string | null): boolean {
   if (BROADCAST_HANDLES.some((name) => mentionsHandle(text, name))) return true;
   return handles.some((handle) => handle !== "" && handle !== self && mentionsHandle(text, handle));
+}
+
+/** True when `text` carries any router-visible handle, including the author's own. */
+function mentionsAnyHandle(text: string, handles: readonly string[], self: string | null): boolean {
+  if (mentionsSomeoneElse(text, handles, self)) return true;
+  return self !== null && mentionsHandle(text, self);
 }
 
 /** Third-person markers after a bare peer name: a status reference, not an address (#157). */
@@ -624,6 +662,7 @@ const THIRD_PERSON_WORDS = new Set([
   "already",
   "still",
   "also",
+  "found",
 ]);
 
 /** Words that open status prose after a peer name (articles, determiners, pronouns), not a request (#157). */
@@ -652,6 +691,7 @@ const NON_ADDRESS_WORDS = new Set([
   "their",
   "we",
   "they",
+  "and",
 ]);
 
 /** A handoff phrase at a clause boundary (optionally after a request opener) before a bare peer. */
@@ -729,6 +769,14 @@ export function mentionNote(peer: string): string {
   );
 }
 
+/** The note when a reply carries no handle after a peer addressed this seat (#163). */
+function replyNote(peer: string): string {
+  return (
+    `The room dispatches only on a handle, and your last message carried none: nobody received it. ` +
+    `If you meant to answer ${peer}, send one line that carries @${peer}; a status note needs no reply.`
+  );
+}
+
 /** The note when the agent's message carried only its own handle and dispatched nobody (#156). */
 export function selfMentionNote(handle: string): string {
   return (
@@ -800,7 +848,14 @@ export default function roomGuard(pi: RoomGuardApi): void {
     const messages = Array.isArray(boundary.context?.contextMessages) ? boundary.context.contextMessages : [];
     const text = lastAssistantText(messages);
     const peer = barePeerMention(text, handles, self);
-    const content = peer !== null ? mentionNote(peer) : selfOnlyMention(text, handles, self);
+    const ownHandle = peer === null ? selfOnlyMention(text, handles, self) : null;
+    let content: string | null = null;
+    if (peer !== null) content = mentionNote(peer);
+    else if (ownHandle !== null) content = selfMentionNote(ownHandle);
+    else if (text.trim() !== "" && !mentionsAnyHandle(text, handles, self)) {
+      const sender = peerRequestSender(messages, handles, self);
+      if (sender !== null) content = replyNote(sender);
+    }
     if (content === null) return undefined;
     nudged = true;
     return {
@@ -809,7 +864,7 @@ export default function roomGuard(pi: RoomGuardApi): void {
         {
           type: "custom_message",
           customType: "room-mention-reminder",
-          content: peer !== null ? content : selfMentionNote(content),
+          content,
           display: false,
         },
       ],
