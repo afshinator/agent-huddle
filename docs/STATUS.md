@@ -2,7 +2,8 @@
 
 Version: **v1.3** · 2026-12-02 · code at commit `5fd63bd` (the last commit touching `src/` or `test/`:
 `git log -1 --format=%h -- src test`) · spec: [`SPEC.md`](SPEC.md) · decisions:
-[`decisions.md`](decisions.md) · evidence: [`runs/`](runs/), [`rca/`](rca/)
+[`decisions.md`](decisions.md) · room findings: [`chat-room-issues.md`](chat-room-issues.md) · evidence:
+[`runs/`](runs/), [`rca/`](rca/)
 
 Capabilities listed here are backed by a test or a live run. Each claim names its evidence: a run note
 under `runs/`, a live adapter test, or a test file. Anything unproven is listed under **Not proven**

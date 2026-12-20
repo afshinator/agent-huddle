@@ -19,7 +19,7 @@ const maintainedDocs = (): string[] => {
   const templates = (readdirSync(repo + "rooms/templates", { recursive: true, withFileTypes: true }) as Dirent[])
     .filter((entry) => entry.isFile() && entry.name.endsWith(".md"))
     .map((entry) => `${entry.parentPath}/${entry.name}`.replace(repo, ""));
-  return ["AGENTS.md", "README.md", "docs/SPEC.md", "docs/STATUS.md", "docs/RUNBOOK.md", ...templates].map((file) => repo + file);
+  return ["AGENTS.md", "README.md", "docs/SPEC.md", "docs/STATUS.md", "docs/RUNBOOK.md", "docs/chat-room-issues.md", ...templates].map((file) => repo + file);
 };
 
 const scanMaintainedDocs = (files: readonly string[]): string[] =>
