@@ -21,12 +21,27 @@ const BACKSPACE = "\u007f";
 const BACKSPACE_ALT = "\b";
 const INTERRUPT = "\u0003"; // Ctrl-C
 const EOT = "\u0004"; // Ctrl-D on an empty buffer ends the strip
+const ERASE_LINE = "\u0015"; // Ctrl-U
+const ERASE_WORD = "\u0017"; // Ctrl-W
 const ESC = "\u001b";
 
 /** Ctrl characters the reader ignores rather than inserting into the text. */
 const IGNORED = new Set(["\u0001", "\u0002", "\u0005", "\u0006", "\u0007", "\u000b", "\u000c", "\u000e",
-  "\u000f", "\u0010", "\u0011", "\u0012", "\u0013", "\u0014", "\u0015", "\u0016", "\u0017", "\u0018", "\u0019",
+  "\u000f", "\u0010", "\u0011", "\u0012", "\u0013", "\u0014", "\u0016", "\u0018", "\u0019",
   "\u001a", "\u001c", "\u001d", "\u001e", "\u001f"]);
+
+/** Readline's unix-word-rubout: erase the previous whitespace-delimited word, including trailing spaces (#162). */
+function eraseWord(text: string): string {
+  let end = text.length;
+  while (end > 0 && /\s/.test(text[end - 1]!)) end -= 1;
+  while (end > 0 && !/\s/.test(text[end - 1]!)) end -= 1;
+  return text.slice(0, end);
+}
+
+/** Readline's unix-line-discard: erase back to the start of the current line, keeping earlier lines (#162). */
+function eraseLine(text: string): string {
+  return text.slice(0, text.lastIndexOf("\n") + 1);
+}
 
 export class InputBuffer {
   /** What the human has, exactly as typed: newlines included, spaces kept. */
@@ -80,6 +95,11 @@ export class InputBuffer {
       return null;
     }
     if (this.escape === 1) {
+      if (ch === BACKSPACE || ch === BACKSPACE_ALT) {
+        this.escape = 0;
+        this.buffer = eraseWord(this.buffer);
+        return null;
+      }
       this.escape = ch === "[" || ch === "O" ? 2 : 0;
       return null;
     }
@@ -98,6 +118,14 @@ export class InputBuffer {
     }
     if (ch === BACKSPACE || ch === BACKSPACE_ALT) {
       this.buffer = this.buffer.slice(0, -1);
+      return null;
+    }
+    if (ch === ERASE_WORD) {
+      this.buffer = eraseWord(this.buffer);
+      return null;
+    }
+    if (ch === ERASE_LINE) {
+      this.buffer = eraseLine(this.buffer);
       return null;
     }
     if (ch === INTERRUPT) {

@@ -1525,11 +1525,16 @@ arrives, so the block is already split before any framing could apply.
 
 **Cost.** A paste is only one message when the bytes arrive as one read; a terminal or multiplexer that delivers
 a paste a line at a time produces the old behaviour, and that is a second probe rather than an assumption.
-Editing inside a block is append and backspace — no cursor movement and, since Enter now sends, no newline typed
+Editing inside a block is append, backspace and erase — no cursor movement and, since Enter now sends, no newline typed
 from the keyboard — so a block is edited from its end and its line breaks come only from the paste itself. Raw
 mode also costs readline's history: the strip keeps no previous lines. And a block
 that arrives with the reader out of block mode still sends per line, which is the behaviour this decision
 removes only when the read carries the block whole.
+
+**Amendment (#162).** The erase-word chords use whitespace as the word boundary: Option+Delete (`ESC DEL` and
+`ESC BS`) and `Ctrl-W` delete the previous word whole, including a handle prefix such as `@de`, and `Ctrl-U`
+clears back to the start of the current line while earlier pasted lines stay. The block flag stays as backspace
+leaves it; only `Ctrl-C` discards the block.
 
 ## D57 — The strip is the tab's last row, and its paint is the prompt and the text
 

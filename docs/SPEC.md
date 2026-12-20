@@ -585,7 +585,8 @@ per line, and every message lost its leading and trailing spaces. The tested ter
 markers, so the boundary that identifies a paste is the read: one chunk carrying a newline and more text after
 it is a block, and it is held until the human sends it. The strip behaves like a text box: what is pasted fills
 it and is sent by **Enter**, the same key that sends a typed line, and a block's own newlines are content rather
-than submits. `Ctrl-C` throws the buffer away and backspace deletes the last character. A typed line is
+than submits. `Ctrl-C` throws the buffer away, backspace deletes the last character, and the erase chords
+delete the previous whitespace-delimited word (Option+Delete and `Ctrl-W`) or the current line (`Ctrl-U`). A typed line is
 unchanged: Enter sends it, and the room trims it as it always did. A message whose text contains a newline crosses the room's
 line reader as one framed line (`frameMessage` in `src/input-buffer.ts`), carrying the size it claims to be, and
 is decoded before the trim, so a block keeps its blank lines, its indentation and its trailing spaces. A frame
