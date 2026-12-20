@@ -54,6 +54,10 @@ describe("the tool rule in a bash command", () => {
       "head -20 <<- EOF",
       "head -20 <<< data",
       "head -20 <<<data",
+      "head -20 0<&0",
+      "head -20 0<& 0",
+      "head -20 0<<EOF",
+      "head -20 0<<< data",
     ]) {
       expect(bashViolation(command)).toContain("limit command output");
       expect(bashViolation(command)).not.toContain("`read` tool");
@@ -74,6 +78,7 @@ describe("the tool rule in a bash command", () => {
       "head -20 file > out.txt",
       "head -20 < build.log",
       "head -20 <build.log",
+      "head -20 0< build.log",
     ]) {
       expect(bashViolation(command)).toContain("`read` tool");
     }

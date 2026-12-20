@@ -184,14 +184,20 @@ function fileOperands(args: readonly string[]): string[] {
       if (output[1] === "") pending = "skip";
       continue;
     }
-    const input = /^<(?!<|&)(.*)$/.exec(arg);
+    const input = /^(?:\d+)?<(?!<|&)(.*)$/.exec(arg);
     if (input !== null) {
       if (input[1] === "") pending = "file";
       else files.push(input[1]!);
       continue;
     }
-    if (arg.startsWith("<")) {
-      if (arg === "<&" || arg === "<<" || arg === "<<-" || arg === "<<<") pending = "skip";
+    const heredoc = /^(?:\d+)?(?:<<<|<<-|<<)(.*)$/.exec(arg);
+    if (heredoc !== null) {
+      if (heredoc[1] === "") pending = "skip";
+      continue;
+    }
+    const dup = /^(?:\d+)?<&(.*)$/.exec(arg);
+    if (dup !== null) {
+      if (dup[1] === "") pending = "skip";
       continue;
     }
     if (options && (arg === "-n" || arg === "-c" || arg === "--lines" || arg === "--bytes")) {
