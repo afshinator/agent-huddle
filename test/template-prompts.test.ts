@@ -30,6 +30,7 @@ const EXEMPT: Record<string, string> = {
   "dev-room-3": "the dev room with its three seats pinned to commandcode's current catalogue entries: same live conversation, no ask, no checker",
   "dev-room-2": "the same live conversation as dev-room-3 with dev1 on deepseek-v4.1-flash rather than its ultrafast sibling: no ask, no checker",
   "dev-room-4": "the same live conversation as dev-room-2 with an owned serial ticket chain and quoted review verdicts: no ask, no checker",
+  "dev-room-free": "the dev-room-2 shape with seats pinned to commandcode free-tier models: same live conversation, no ask, no checker",
   "repo-dev": "the same live-room shape pointed at this repository's own tickets, with each seat's known weakness named in its prompt",
 };
 

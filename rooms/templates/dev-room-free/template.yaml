@@ -1,0 +1,41 @@
+name: dev-room-free
+# The dev-room-2 shape with seats pinned to commandcode free-tier models: a fast dev, the dev that
+# decides shape against the ponytail rules, and a reader that never edits. Same live-room shape as
+# `dev-room` — the human is the lead, the room opens idle, and the ask is typed.
+#
+# Fourth free option not seated (swap any seat to it): reflection/beam-contributor:free
+# (Beam 1.0 Contributor, 1M ctx, 1000 req/day while the free tier lasts).
+# Deals noted at template creation: glyph-cluster 1000/day while stealth preview lasts;
+# crux-alpha 500/day until 00:00 UTC on 2026-12-22; flint-v1.1 1000/day while free tier lasts.
+dispatch_scope: anyone
+ack_scope: off
+interject: on
+unattended_turns: 30
+max_hops: 30
+turn_timeout_ms: 900000
+launch_guard: warn
+agents:
+  - id: dev1
+    handle: "@dev1"
+    role: "Make the change the human asked for, in the worktree, with the test that would fail without it. Name the files you touched."
+    system_prompt_file: prompts/dev1.md
+    provider: commandcode
+    model: stealth/glyph-cluster:free
+    thinking: high
+    tools: [read, grep, bash, write, edit]
+  - id: dev2
+    handle: "@dev2"
+    role: "Work the same problem from the other side: find what dev1's change breaks, then fix the part of it that is wrong."
+    system_prompt_file: prompts/dev2.md
+    provider: commandcode
+    model: stealth/crux-alpha:free
+    thinking: high
+    tools: [read, grep, bash, write, edit]
+  - id: dev3
+    handle: "@dev3"
+    role: "Read the diff and run the check yourself. Name the defect, the file and the line, or say the change holds. Never edits a file."
+    system_prompt_file: prompts/dev3.md
+    provider: commandcode
+    model: recursive/flint-v1.1:free
+    thinking: high
+    tools: [read, grep, bash]
