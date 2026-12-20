@@ -29,6 +29,66 @@ describe("a typed line still sends on Enter (#115)", () => {
   });
 });
 
+describe("erase chords remove words and the current line (#162)", () => {
+  test("the reported erase chords send the retyped handle", () => {
+    for (const [chunks, expected] of [
+      [["@de", "\u001b\u007f", "@dev3", "\r"], "@dev3"],
+      [["@", "\u0015", "@dev", "\r"], "@dev"],
+      [["@", "\u0017", "@dev", "\r"], "@dev"],
+    ] as const) {
+      const input = new InputBuffer();
+      let sent = "";
+      for (const chunk of chunks) {
+        for (const action of input.feed(chunk)) if (action.kind === "send") sent = action.text;
+      }
+      expect(sent).toBe(expected);
+    }
+  });
+
+  test("ESC BS and Ctrl-W also delete the previous word, including a handle prefix", () => {
+    for (const chord of ["\u001b\b", "\u0017"]) {
+      const input = new InputBuffer();
+      input.feed("@de");
+      expect(input.feed(chord)).toEqual([{ kind: "redraw" }]);
+      expect(input.buffer).toBe("");
+    }
+    const input = new InputBuffer();
+    input.feed("hello @de there");
+    input.feed("\u0017");
+    expect(input.buffer).toBe("hello @de ");
+    input.feed("\u0017");
+    expect(input.buffer).toBe("hello ");
+  });
+
+  test("word erase uses whitespace as the boundary and drops trailing spaces", () => {
+    const input = new InputBuffer();
+    input.feed("hello   ");
+    input.feed("\u0017");
+    expect(input.buffer).toBe("");
+  });
+
+  test("a split ESC and DEL erases the word", () => {
+    const input = new InputBuffer();
+    input.feed("@de");
+    input.feed("\u001b");
+    expect(input.feed("\u007f")).toEqual([{ kind: "redraw" }]);
+    expect(input.buffer).toBe("");
+  });
+
+  test("Ctrl-U clears a typed line and only the current line of a pasted block", () => {
+    const typed = new InputBuffer();
+    typed.feed("@de");
+    expect(typed.feed("\u0015")).toEqual([{ kind: "redraw" }]);
+    expect(typed.buffer).toBe("");
+
+    const block = new InputBuffer();
+    block.feed("first line\nsecond line");
+    block.feed("\u0015");
+    expect(block.buffer).toBe("first line\n");
+    expect(block.block).toBe(true);
+  });
+});
+
 describe("a paste becomes one editable block (#115)", () => {
   test("a chunk carrying its own newlines is buffered, not sent", () => {
     const input = new InputBuffer();
