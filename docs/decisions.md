@@ -1895,6 +1895,12 @@ differs from its handle; `agentEnv`/spawn passes the handle separately.
 **Amendment (#157).** The bare-peer reminder fires only on a direct address or hand-off: a third-person status
 reference (possessive, a copula/auxiliary, `-ed`/`-ing`/third-person `-s` follower, an article/determiner/pronoun opener, or a non-imperative mention such as `I asked dev3 to check` or `I will send dev3 the draft`) is left alone, and a peer whose handle is already in the same message is not re-pinged. The note drops `If nobody should act, say so and stop.` so a status note needs no reply. There is no context-history scan: an earlier turn's handle never suppresses a later hand-off.
 
+**Amendment (#161).** A `head`/`tail` segment with a file operand still names the `read` tool, but one reading
+stdin (no file operand: a pipe, a redirect or bare) names the pipe rule instead (`limit command output with the
+command's own flags …`), so the refusal no longer recommends a tool that cannot replace pipe truncation. File
+operands come from quote-aware words with option values and redirects excluded (`> "out file"`, `2>/dev/null`,
+`<&0` leave none; `< file` supplies one).
+
 ## D67 — Every dispatched message carries the worktree's HEAD
 
 **Context.** In run `003-seo` dev3 reviewed a commit behind dev1's push; dev1 answered that the review was stale,

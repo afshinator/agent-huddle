@@ -15,12 +15,14 @@
  * shortcut: bash is classified by its command text, so a command hidden in a bare subshell `(...)`, an `xargs`
  * or an alias is not seen. Command substitutions and backtick bodies are inspected; a quoted heredoc body is
  * skipped, an unquoted heredoc body is scanned for expansions, and a shell comment is skipped through the
- * newline (#155). `cat`/`head`/`tail` reading from a pipe rather than a file are refused too, because the
- * rule names the tools and not the source. Upgrade by a sandbox or an AST-level shell parser if that matters.
+ * newline (#155). `cat` is refused even on a pipe, and `head`/`tail` reading stdin cite the pipe rule while a
+ * file slice cites the read rule (#161). Upgrade by a sandbox or an AST-level shell parser if that matters.
  */
 
 /** What a `tool_call` block says for the read-a-file rules. */
 const READ_RULE = "use the `read` tool for file contents and slices, not `cat`, `head`, `tail` or `sed -n`";
+const PIPE_RULE =
+  "limit command output with the command's own flags (`git log -n N`), never `| head`/`| tail`; the read tool is for files, not for trimming pipes";
 const RG_RULE = "use `rg`, not `grep -r`";
 const FD_RULE = "use `fd`, not `find`";
 const BUN_E_RULE = "use `bun -e`, not `node -e`";
@@ -89,13 +91,118 @@ function masked(segment: string): string {
   return out;
 }
 
+/** The words of a segment, keeping quotes and backslash escapes together (#161). */
+function shellWords(segment: string): string[] {
+  const words: string[] = [];
+  let word = "";
+  let started = false;
+  let quote: "'" | '"' | null = null;
+  for (let i = 0; i < segment.length; i += 1) {
+    const ch = segment[i]!;
+    if (quote === "'") {
+      if (ch === "'") quote = null;
+      else word += ch;
+      continue;
+    }
+    if (quote === '"') {
+      if (ch === '"') {
+        quote = null;
+        continue;
+      }
+      if (ch === "\\" && i + 1 < segment.length) {
+        const next = segment[i + 1]!;
+        if ('"\\$`\n'.includes(next)) {
+          word += next;
+          i += 1;
+          continue;
+        }
+      }
+      word += ch;
+      continue;
+    }
+    if (ch === "'") {
+      quote = "'";
+      started = true;
+      continue;
+    }
+    if (ch === '"') {
+      quote = '"';
+      started = true;
+      continue;
+    }
+    if (ch === "\\" && i + 1 < segment.length) {
+      word += segment[i + 1]!;
+      started = true;
+      i += 1;
+      continue;
+    }
+    if (/\s/.test(ch)) {
+      if (started || word !== "") {
+        words.push(word);
+        word = "";
+        started = false;
+      }
+      continue;
+    }
+    word += ch;
+    started = true;
+  }
+  if (started || word !== "") words.push(word);
+  return words;
+}
+
 /** The first word of a segment after any `NAME=value` assignments, and the words after it. */
 function head(segment: string): { bin: string; args: string[] } | null {
-  const tokens = segment.trim().split(/\s+/).filter(Boolean);
+  const tokens = shellWords(segment);
   let i = 0;
   while (i < tokens.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(tokens[i]!)) i += 1;
   if (i >= tokens.length) return null;
   return { bin: binaryOf(tokens[i]!), args: tokens.slice(i + 1) };
+}
+
+/** The file operands of a head/tail segment, skipping options and shell redirections (#161). */
+function fileOperands(args: readonly string[]): string[] {
+  const files: string[] = [];
+  let options = true;
+  let pending: "" | "skip" | "file" = "";
+  for (const arg of args) {
+    if (pending === "skip") {
+      pending = "";
+      continue;
+    }
+    if (pending === "file") {
+      pending = "";
+      if (arg !== "") files.push(arg);
+      continue;
+    }
+    if (options && arg === "--") {
+      options = false;
+      continue;
+    }
+    const output = /^(?:\d+|&)?(?:>>|>\||>&|>)(.*)$/.exec(arg);
+    if (output !== null) {
+      if (output[1] === "") pending = "skip";
+      continue;
+    }
+    const input = /^<(?!<|&)(.*)$/.exec(arg);
+    if (input !== null) {
+      if (input[1] === "") pending = "file";
+      else files.push(input[1]!);
+      continue;
+    }
+    if (arg.startsWith("<")) {
+      if (arg === "<&" || arg === "<<" || arg === "<<-" || arg === "<<<") pending = "skip";
+      continue;
+    }
+    if (options && (arg === "-n" || arg === "-c" || arg === "--lines" || arg === "--bytes")) {
+      pending = "skip";
+      continue;
+    }
+    if (options && (/^-(?:n|c)\d+$/.test(arg) || /^--(?:lines|bytes)=/.test(arg) || /^-\d+$/.test(arg) || arg === "-")) continue;
+    if (options && arg.startsWith("-")) continue;
+    files.push(arg);
+  }
+  return files;
 }
 
 /** A heredoc introducer queued until the newline that ends its command line. */
@@ -431,7 +538,9 @@ export function bashViolation(command: string): string | null {
       if (!flat.includes(">") && !flat.includes("<<")) return `${REASON_PREFIX}${READ_RULE}`;
       continue;
     }
-    if (bin === "head" || bin === "tail") return `${REASON_PREFIX}${READ_RULE}`;
+    if (bin === "head" || bin === "tail") {
+      return fileOperands(args).length > 0 ? `${REASON_PREFIX}${READ_RULE}` : `${REASON_PREFIX}${PIPE_RULE}`;
+    }
     if (bin === "sed") {
       const quiet = args.some((a) => a === "-n" || a === "--quiet" || a === "--silent");
       const inPlace = args.some((a) => a.startsWith("--in-place") || /^-[a-zA-Z]*i/.test(a));

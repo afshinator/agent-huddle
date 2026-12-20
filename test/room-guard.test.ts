@@ -26,8 +26,48 @@ describe("the tool rule in a bash command", () => {
       "head -30 app/page.tsx",
       "tail -20 node_modules/pkg/README.md",
       "sed -n '1,60p' node_modules/next/types.d.ts",
-      "git log --oneline | head -5",
       "cd app && cat layout.tsx",
+    ]) {
+      expect(bashViolation(command)).toContain("`read` tool");
+    }
+  });
+
+  test("pipe and stdin truncation name the command's own flags, not the read tool (#161)", () => {
+    for (const command of [
+      "git log | head -20",
+      "git log | tail -20",
+      "rg foo | head -5",
+      "ls -a | head -3",
+      "nl -ba file | tail -35",
+      "git log --oneline | head -5",
+      "head -n 20",
+      "head -20 -",
+      "git log || head -20",
+      "git log | head -20 > out.txt",
+      "head -20 2>/dev/null",
+      'git log | head -20 > "out file"',
+      "head -20 <&0",
+      "head -20 <& 0",
+    ]) {
+      expect(bashViolation(command)).toContain("limit command output");
+      expect(bashViolation(command)).not.toContain("`read` tool");
+    }
+    expect(bashViolation("git log -n 20")).toBeNull();
+  });
+
+  test("head and tail file slices keep the read-tool reason (#161)", () => {
+    for (const command of [
+      "head -30 app/page.tsx",
+      "tail -20 node_modules/pkg/README.md",
+      "head -20 file",
+      "head -n 20 file",
+      "tail -40 build.log",
+      "tail -20 file",
+      "git status && head -5 file",
+      "git log | head -20 file",
+      "head -20 file > out.txt",
+      "head -20 < build.log",
+      "head -20 <build.log",
     ]) {
       expect(bashViolation(command)).toContain("`read` tool");
     }
