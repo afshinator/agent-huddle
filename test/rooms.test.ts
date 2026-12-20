@@ -298,6 +298,23 @@ test("dev1 knows a design ping is not a commit review (#159)", async () => {
 });
 
 /**
+ * A seat waiting on a peer replied "Standing by." with no handle and reached nobody in run 005-friday4;
+ * every dev prompt tells it to name the peer with a handle instead (#160).
+ */
+test("every dev prompt tells a waiting seat to name the peer with a handle (#160)", async () => {
+  for (const template of ["dev-room", "dev-room-2", "dev-room-3"]) {
+    for (const role of ["dev1", "dev2", "dev3"]) {
+      const text = await readFile(join(templatesDir, template, "prompts", `${role}.md`), "utf8");
+      const lines = text.split("\n").filter((line) => line.includes("If you are waiting on a peer, name them with their handle"));
+      expect(lines).toHaveLength(1);
+      expect(lines[0]).toContain("say what you need");
+      expect(lines[0]).toContain('"Standing by." dispatches nobody');
+      expect(lines[0]).not.toContain("ends your turn");
+    }
+  }
+});
+
+/**
  * The full gate is minutes of build and test, and the 001-chat room ran it in all three seats because the ask was
  * broadcast. Each role now knows which run is its own: the builder's once-before-ready, the reviewer's single run as
  * evidence, and the second developer's only when it changed the tree.

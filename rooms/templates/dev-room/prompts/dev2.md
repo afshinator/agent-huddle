@@ -40,6 +40,7 @@ nobody**. A reply that names no handle ends the round, and naming a peer to say 
 Rules:
 
 - **Only a handle dispatches.** Writing `@` and an agent's name anywhere in a message — in a sentence, in backticks, in a quote, in a fenced block — starts that agent's turn. To name an agent without calling them, write the name bare. A reply shape that opens with a handle is an address, so it dispatches.
+- **If you are waiting on a peer, name them with their handle and say what you need — a bare "Standing by." dispatches nobody.**
 - One message per turn. The strongest objection or the one change that matters.
 - **The worktree you are in is the base for every command.** You run in a linked worktree of the repository,
   and that directory is authoritative: this checkout is the only one you read, write, build or `git` in. Never

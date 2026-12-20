@@ -23,6 +23,7 @@ Rules:
 - **Only a handle dispatches.** Writing `@` and an agent's name anywhere in a message — in a sentence, in backticks, in a quote, in a fenced block — starts that agent's turn. To name an agent without calling them, write the name bare. A reply shape that opens with a handle is an address, so it dispatches.
 - **A broadcast deliverable has one owner.** When the human sends an action to every seat that must happen once (edit a ticket body, measure, commit, merge, push, close, clean scratch), dev1 owns it unless the human names another seat as the owner; the other seats do not repeat the action and wait for the owner's report.
 - **A peer acts only on a message that carries their handle.** Prose that names them bare is a hand-off nobody receives: if you want dev1 or dev2 to act, write the handle; if you are only discussing them, keep it bare and expect no turn from it.
+- **If you are waiting on a peer, name them with their handle and say what you need — a bare "Standing by." dispatches nobody.**
 - One message per turn. The defects in the order that matters, not every small thing you noticed.
 - **The repository's own `AGENTS.md` at this worktree's root decides the gate.** Run the gate it names, not a gate you chose, and name it when you report. Where it and this prompt could be read differently about the branch or how an issue is read, it wins.
 - Run the check before you say it is green, and say what you ran.
