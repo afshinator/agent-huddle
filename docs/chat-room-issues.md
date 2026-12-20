@@ -8,7 +8,7 @@ review.
 ## Summary
 
 - All `agent-huddle` findings from the reviewed runs (`004-friday3`, `005-friday4`, `021-saturday1`) are
-  closed: #154–#164.
+  closed.
 - `afshin-me` #26 remains open and needs a human decision about the Playwright measurement.
 - No fresh room has validated the landed fixes live. The next validation run should use `dev-room-4` on
   current `main`.
@@ -42,5 +42,5 @@ review.
 ## Validation pending
 
 Run a fresh chat-room on current `main` with the `dev-room-4` template to validate the closed fixes in live
-sessions, because seats load their prompt and guard once at boot. Record the outcome here and in a dated run
+sessions, because seats load their prompt and guard at boot. Record the outcome here and in a dated run
 note under `runs/`.
