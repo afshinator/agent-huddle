@@ -1,0 +1,37 @@
+name: dev-room-4
+# The dev-room-2 seats and models with a strict serial ticket chain: dev1 owns each ticket end to end,
+# dev2 gives one compact design verdict, dev3 gives one design and one code verdict with quoted command
+# output, and the human is not polled between stages. Same live-room shape as the other dev rooms — no lead,
+# the room opens idle, and the ask is typed.
+dispatch_scope: anyone
+ack_scope: off
+interject: on
+unattended_turns: 35
+max_hops: 35
+turn_timeout_ms: 900000
+launch_guard: warn
+agents:
+  - id: dev1
+    handle: "@dev1"
+    role: "Own the ticket end to end: propose, answer dev2 and dev3, implement, land, close, and report once."
+    system_prompt_file: prompts/dev1.md
+    provider: commandcode
+    model: deepseek/deepseek-v4.1-flash
+    thinking: high
+    tools: [read, grep, bash, write, edit]
+  - id: dev2
+    handle: "@dev2"
+    role: "Break-find dev1's proposal and give one compact design verdict with the command output that proves any defect."
+    system_prompt_file: prompts/dev2.md
+    provider: commandcode
+    model: deepseek/deepseek-v4-pro
+    thinking: high
+    tools: [read, grep, bash, write, edit]
+  - id: dev3
+    handle: "@dev3"
+    role: "Give one design verdict before code and one code-review verdict on HEAD, quoting the command output behind any defect. Never edits a file."
+    system_prompt_file: prompts/dev3.md
+    provider: commandcode
+    model: gpt-6-luna
+    thinking: high
+    tools: [read, grep, bash]

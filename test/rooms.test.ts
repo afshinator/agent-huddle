@@ -231,8 +231,8 @@ test("the dev-room-3 prompts name a peer bare, and write a handle only in the ru
  * it had handed the work over. Both live-conversation templates say which form is a hand-off, and the sentence names
  * the peers rather than the reader.
  */
-test("both live-room templates say a peer acts only on a message that carries their handle", async () => {
-  for (const template of ["dev-room-3", "dev-room-2"]) {
+test("the live-room templates say a peer acts only on a message that carries their handle", async () => {
+  for (const template of ["dev-room-3", "dev-room-2", "dev-room-4"]) {
     const dir = join(templatesDir, template, "prompts");
     for (const role of ["dev1", "dev2", "dev3"]) {
       const text = await readFile(join(dir, `${role}.md`), "utf8");
@@ -252,7 +252,7 @@ test("both live-room templates say a peer acts only on a message that carries th
  * the user's chosen rule, so every dev prompt states it.
  */
 test("the dev prompts stay out of the landing work and close a merged ticket", async () => {
-  for (const template of ["dev-room-3", "dev-room-2", "dev-room"]) {
+  for (const template of ["dev-room-3", "dev-room-2", "dev-room-4", "dev-room"]) {
     for (const role of ["dev1", "dev2"]) {
       const text = await readFile(join(templatesDir, template, "prompts", `${role}.md`), "utf8");
       expect(text).not.toContain("the merge into `main` is the human's");
@@ -268,7 +268,7 @@ test("the dev prompts stay out of the landing work and close a merged ticket", a
  * unless the human names another seat, and the wait names that owner generically (#158).
  */
 test("a broadcast deliverable has one owner in every dev prompt (#158)", async () => {
-  for (const template of ["dev-room", "dev-room-2", "dev-room-3"]) {
+  for (const template of ["dev-room", "dev-room-2", "dev-room-3", "dev-room-4"]) {
     for (const role of ["dev1", "dev2", "dev3"]) {
       const text = await readFile(join(templatesDir, template, "prompts", `${role}.md`), "utf8");
       const lines = text.split("\n").filter((line) => line.includes("A broadcast deliverable has one owner"));
@@ -286,7 +286,7 @@ test("a broadcast deliverable has one owner in every dev prompt (#158)", async (
  * had dev1 commit and push before dev3 answered the design (#159).
  */
 test("dev1 knows a design ping is not a commit review (#159)", async () => {
-  for (const template of ["dev-room-3", "dev-room-2", "dev-room"]) {
+  for (const template of ["dev-room-3", "dev-room-2", "dev-room-4", "dev-room"]) {
     const text = await readFile(join(templatesDir, template, "prompts", "dev1.md"), "utf8");
     const lines = text.split("\n").filter((line) => line.includes("that ping is the design, not the commit"));
     expect(lines).toHaveLength(1);
@@ -302,7 +302,7 @@ test("dev1 knows a design ping is not a commit review (#159)", async () => {
  * every dev prompt tells it to name the peer with a handle instead (#160).
  */
 test("every dev prompt tells a waiting seat to name the peer with a handle (#160)", async () => {
-  for (const template of ["dev-room", "dev-room-2", "dev-room-3"]) {
+  for (const template of ["dev-room", "dev-room-2", "dev-room-3", "dev-room-4"]) {
     for (const role of ["dev1", "dev2", "dev3"]) {
       const text = await readFile(join(templatesDir, template, "prompts", `${role}.md`), "utf8");
       const lines = text.split("\n").filter((line) => line.includes("If you are waiting on a peer, name them with their handle"));
@@ -320,7 +320,7 @@ test("every dev prompt tells a waiting seat to name the peer with a handle (#160
  * evidence, and the second developer's only when it changed the tree.
  */
 test("the gate runs once per seat that has a reason for it", async () => {
-  for (const template of ["dev-room-3", "dev-room-2"]) {
+  for (const template of ["dev-room-3", "dev-room-2", "dev-room-4"]) {
     const at = async (role: string): Promise<string> =>
       readFile(join(templatesDir, template, "prompts", `${role}.md`), "utf8");
     expect(await at("dev1")).toContain("the repository's full gate runs once, before you say the change is ready");
@@ -334,7 +334,7 @@ test("the gate runs once per seat that has a reason for it", async () => {
  * 003-seo while dev2 read the body whole. The builder and the reviewer name the command that cannot truncate.
  */
 test("every dev prompt reads a ticket body whole", async () => {
-  for (const template of ["dev-room-3", "dev-room-2"]) {
+  for (const template of ["dev-room-3", "dev-room-2", "dev-room-4"]) {
     for (const role of ["dev1", "dev2", "dev3"]) {
       const text = await readFile(join(templatesDir, template, "prompts", `${role}.md`), "utf8");
       const lines = text.split("\n").filter((line) => line.includes("A ticket body is read whole"));
@@ -350,7 +350,7 @@ test("every dev prompt reads a ticket body whole", async () => {
  * hand-off names the sha it wants reviewed, and the reviewer names the sha it actually read.
  */
 test("dev1 hands off the sha, and dev3 reviews HEAD and names the sha", async () => {
-  for (const template of ["dev-room-3", "dev-room-2"]) {
+  for (const template of ["dev-room-3", "dev-room-2", "dev-room-4"]) {
     const dev1 = await readFile(join(templatesDir, template, "prompts", "dev1.md"), "utf8");
     expect(dev1).toContain("Hand off the commit you want reviewed");
     expect(dev1).toContain("make no further commit until dev3 answers");
@@ -366,7 +366,7 @@ test("dev1 hands off the sha, and dev3 reviews HEAD and names the sha", async ()
  * 001-chat room (`npm run lint | tail`), and dev3's review was spent finding it.
  */
 test("every dev prompt says a gate step's status is the command's own", async () => {
-  for (const template of ["dev-room-3", "dev-room-2"]) {
+  for (const template of ["dev-room-3", "dev-room-2", "dev-room-4"]) {
     for (const role of ["dev1", "dev2", "dev3"]) {
       const text = await readFile(join(templatesDir, template, "prompts", `${role}.md`), "utf8");
       const lines = text.split("\n").filter((line) => line.includes("A gate step's status is the command's own"));
@@ -374,4 +374,31 @@ test("every dev prompt says a gate step's status is the command's own", async ()
       expect(lines[0]).toContain("pipefail");
     }
   }
+});
+
+test("dev-room-4 owns the serial ticket chain, compact verdicts, quoted evidence and a raised ceiling", async () => {
+  const dir = join(templatesDir, "dev-room-4");
+  const loaded = await loadConfig(join(dir, "template.yaml"), process.cwd());
+  expect(loaded.config.unattended_turns).toBe(35);
+  expect(loaded.config.max_hops).toBeGreaterThanOrEqual(loaded.config.unattended_turns ?? 0);
+  expect(loaded.allAgents.find((agent) => agent.id === "dev3")?.tools).not.toContain("write");
+  expect(loaded.allAgents.find((agent) => agent.id === "dev3")?.tools).not.toContain("edit");
+
+  const dev1 = await readFile(join(dir, "prompts", "dev1.md"), "utf8");
+  expect(dev1).toContain("The human does not poll you");
+  expect(dev1).toContain("The serial chain is fixed.");
+  expect(dev1).toContain("Compact proposal.");
+  expect(dev1).toContain("closing report");
+
+  const dev2 = await readFile(join(dir, "prompts", "dev2.md"), "utf8");
+  expect(dev2).toContain("One design verdict per handoff.");
+  expect(dev2).toContain("Quote the output behind any defect.");
+  expect(dev2).toContain("dev1 reports to the human");
+
+  const dev3 = await readFile(join(dir, "prompts", "dev3.md"), "utf8");
+  expect(dev3).toContain("Design review verdict.");
+  expect(dev3).toContain("Code review verdict.");
+  expect(dev3).toContain("Every finding quotes the command output that proves it.");
+  expect(dev3).toContain("One verdict per handoff, then stop.");
+  expect(dev3).toContain("dev1 reports to the human");
 });

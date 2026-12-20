@@ -1,0 +1,110 @@
+{
+  "source": "rooms/templates/dev-room-4/template.yaml",
+  "room": {
+    "name": "dev-room-4",
+    "room_dir": "rooms/dev-room-4",
+    "max_hops": 35,
+    "turn_timeout_ms": 900000,
+    "launch_guard": "warn",
+    "ack_scope": "off",
+    "dispatch_scope": "anyone",
+    "interject": true,
+    "unattended_turns": 35,
+    "agents": [
+      {
+        "id": "dev1",
+        "handle": "@dev1",
+        "role": "Own the ticket end to end: propose, answer dev2 and dev3, implement, land, close, and report once.",
+        "system_prompt_file": "rooms/templates/dev-room-4/prompts/dev1.md",
+        "provider": "commandcode",
+        "model": "deepseek/deepseek-v4.1-flash",
+        "thinking": "high",
+        "tools": [
+          "read",
+          "grep",
+          "bash",
+          "write",
+          "edit"
+        ]
+      },
+      {
+        "id": "dev2",
+        "handle": "@dev2",
+        "role": "Break-find dev1's proposal and give one compact design verdict with the command output that proves any defect.",
+        "system_prompt_file": "rooms/templates/dev-room-4/prompts/dev2.md",
+        "provider": "commandcode",
+        "model": "deepseek/deepseek-v4-pro",
+        "thinking": "high",
+        "tools": [
+          "read",
+          "grep",
+          "bash",
+          "write",
+          "edit"
+        ]
+      },
+      {
+        "id": "dev3",
+        "handle": "@dev3",
+        "role": "Give one design verdict before code and one code-review verdict on HEAD, quoting the command output behind any defect. Never edits a file.",
+        "system_prompt_file": "rooms/templates/dev-room-4/prompts/dev3.md",
+        "provider": "commandcode",
+        "model": "gpt-6-luna",
+        "thinking": "high",
+        "tools": [
+          "read",
+          "grep",
+          "bash"
+        ]
+      }
+    ]
+  },
+  "agents": [
+    {
+      "id": "dev1",
+      "handle": "@dev1",
+      "role": "Own the ticket end to end: propose, answer dev2 and dev3, implement, land, close, and report once.",
+      "system_prompt_file": "rooms/templates/dev-room-4/prompts/dev1.md",
+      "provider": "commandcode",
+      "model": "deepseek/deepseek-v4.1-flash",
+      "thinking": "high",
+      "tools": [
+        "read",
+        "grep",
+        "bash",
+        "write",
+        "edit"
+      ]
+    },
+    {
+      "id": "dev2",
+      "handle": "@dev2",
+      "role": "Break-find dev1's proposal and give one compact design verdict with the command output that proves any defect.",
+      "system_prompt_file": "rooms/templates/dev-room-4/prompts/dev2.md",
+      "provider": "commandcode",
+      "model": "deepseek/deepseek-v4-pro",
+      "thinking": "high",
+      "tools": [
+        "read",
+        "grep",
+        "bash",
+        "write",
+        "edit"
+      ]
+    },
+    {
+      "id": "dev3",
+      "handle": "@dev3",
+      "role": "Give one design verdict before code and one code-review verdict on HEAD, quoting the command output behind any defect. Never edits a file.",
+      "system_prompt_file": "rooms/templates/dev-room-4/prompts/dev3.md",
+      "provider": "commandcode",
+      "model": "gpt-6-luna",
+      "thinking": "high",
+      "tools": [
+        "read",
+        "grep",
+        "bash"
+      ]
+    }
+  ]
+}
