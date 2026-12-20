@@ -1906,6 +1906,12 @@ command's own flags …`), so the refusal no longer recommends a tool that canno
 operands come from quote-aware words with option values and redirects excluded (`> "out file"`, `2>/dev/null`,
 `<&0` leave none; `< file` supplies one).
 
+**Amendment (#163).** A substantive reply with no handle after a labelled peer request that carried this seat's
+handle is continued once with `room-mention-reminder` naming the sender. A reply to the human's label, a reply
+already carrying any handle, a reply before a peer message addressed elsewhere, and an empty reply are left
+alone. Status classification also treats `found` and `and` after a sentence-start bare peer as status prose
+(#164), so both remaining #157 false positives are suppressed.
+
 ## D67 — Every dispatched message carries the worktree's HEAD
 
 **Context.** In run `003-seo` dev3 reviewed a commit behind dev1's push; dev1 answered that the review was stale,
