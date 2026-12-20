@@ -1910,7 +1910,7 @@ operands come from quote-aware words with option values and redirects excluded (
 handle is continued once with `room-mention-reminder` naming the sender. A reply to the human's label, a reply
 already carrying any handle, a reply before a peer message addressed elsewhere, and an empty reply are left
 alone. Status classification also treats `found` and `and` after a sentence-start bare peer as status prose
-(#164), so both remaining #157 false positives are suppressed.
+(#164), so the remaining #157 false positives are suppressed.
 
 ## D67 — Every dispatched message carries the worktree's HEAD
 
