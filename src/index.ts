@@ -74,6 +74,7 @@ async function main(): Promise<void> {
   // The room's transcript, beside the JSONL record: the pane's scrollback is not a record
   // and closing the pane used to lose the run (#59).
   const roomLog = createRoomLog(join(config.config.room_dir, "room.log"));
+  let relay: PaneInbox | null = null;
   const coordinator = new Coordinator({
     config,
     store,
@@ -94,6 +95,13 @@ async function main(): Promise<void> {
     color: colorEnabled(process.env, process.stdout.isTTY === true),
     // #152: the strip is only ours to open when this room has a terminal to read it from.
     inputStrip: wantsInputStrip,
+    // #167: the relay is tracked after `openInputPane()` truncates it and before it opens the strip, so stale
+    // content from a prior run is never tracked as consumed and a boot-window line is not dropped.
+    inputRelayReady: async (path) => {
+      if (relay === null) return;
+      await relay.track("relay", path);
+      relay.start();
+    },
     roomLogPath: roomLog.path,
   });
 
@@ -191,15 +199,9 @@ async function main(): Promise<void> {
     queued = queued.then(() => coordinator.submit(text)).catch(failed);
   };
   rl.on("line", handleHumanLine);
-  // #148/#167: the room also reads the relay, so a line the strip could not get through the pane still arrives. It
-  // is watched from before boot, like the reader above: `openInputPane()` runs inside the startup chain, and a
-  // kickoff block sent over the relay during that chain would be consumed by a watcher that started after it.
-  const relayPath = coordinator.inputRelay();
-  const relay = relayPath === null ? null : new PaneInbox({ onLine: (_id, line) => handleHumanLine(line) });
-  if (relay !== null && relayPath !== null) {
-    await relay.track("relay", relayPath);
-    relay.start();
-  }
+  // #148/#167: the relay handler exists before boot; `inputRelayReady` tracks the file after `openInputPane()`
+  // truncates it and before the strip opens, so a kickoff block typed during the startup chain arrives whole.
+  relay = new PaneInbox({ onLine: (_id, line) => handleHumanLine(line) });
   // #152: the reader is attached before the room boots, because `boot()` runs the startup chain to completion and a
   // reader created after it does not exist for the room's first minutes. Measured on a prep room: three lines typed
   // in the strip during that chain, and the room took none of them — the strip held each one and then gave up.

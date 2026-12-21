@@ -115,6 +115,11 @@ export interface CoordinatorDeps {
    * input strip uses, so the probe tests the hop the human's lines actually take.
    */
   relayInput?: (pane: string, text: string) => void;
+  /**
+   * Called after `openInputPane` truncates the relay file and before it opens the strip (#167): the input watcher
+   * tracks the file there, so stale content from a prior run is never tracked and no boot-window line is dropped.
+   */
+  inputRelayReady?: (path: string) => Promise<void> | void;
   /** How long the input probe waits for its own line to come back. Tests drive it down. */
   probeTimeoutMs?: number;
   /**
@@ -190,6 +195,7 @@ export class Coordinator {
   /** The probe line on its way back, while the room is waiting to hear itself (#124). */
   private receipt: { nonce: string; hit: () => void } | null = null;
   private readonly relayInput: (pane: string, text: string) => void;
+  private readonly inputRelayReady: ((path: string) => Promise<void> | void) | null;
   private readonly probeTimeoutMs: number;
   /** Where the coordinator records what happened to a typed line, for the input pane to tail. */
   private inputStatusPath: string | null = null;
@@ -244,6 +250,7 @@ export class Coordinator {
     this.wantsInputStrip = deps.inputStrip ?? true;
     this.widthForNotices = deps.noticeWidth;
     this.relayInput = deps.relayInput ?? ((pane, text) => herdrSend(pane, {})(text));
+    this.inputRelayReady = deps.inputRelayReady ?? null;
     this.probeTimeoutMs = deps.probeTimeoutMs ?? 3000;
     this.roomLogPath = deps.roomLogPath;
     this.color = deps.color;
@@ -529,14 +536,7 @@ export class Coordinator {
 
   /** Where the strip may append a line the pane never took, or null when the room has no strip (#148). */
   inputRelay(): string | null {
-    if (this.inputRelayPath !== null) return this.inputRelayPath;
-    // #167: the relay is watched before boot opens the strip, so name the path `openInputPane` will create — the
-    // strip is live inside the startup chain, and a relay line typed then must not be treated as already consumed.
-    const roomPane = process.env.HERDR_PANE_ID;
-    if (!this.wantsInputStrip || this.panes?.openInputPane === undefined || roomPane === undefined || roomPane === "") {
-      return null;
-    }
-    return join(this.config.config.room_dir, "input-relay");
+    return this.inputRelayPath;
   }
 
   /**
@@ -1243,6 +1243,9 @@ export class Coordinator {
       // The fallback channel (#148): a line the strip cannot get counted through the pane is appended here, and
       // this room reads it as a human line. The pane's write path is herdr's; this one is ours.
       await writeFile(relayPath, "", "utf8");
+      // #167: track the relay only after the truncation above and before the strip opens, so stale bytes from a
+      // prior run are never tracked as consumed and a kickoff block typed during the startup chain is delivered.
+      await this.inputRelayReady?.(relayPath);
       // The strip runs this repo's reader, so the script that a pane runs is two lines: clear, then exec it
       // in that terminal (#115). `process.execPath` is the interpreter already running the room.
       await writeFile(

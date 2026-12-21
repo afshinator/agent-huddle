@@ -7,6 +7,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Coordinator, FAILURE_LEVEL, roomStatusOf, type FailureOp } from "../src/coordinator";
 import { parseAck } from "../src/input-ack";
+import { PaneInbox } from "../src/pane-inbox";
+import { frameMessage } from "../src/input-buffer";
 import { colorOf, STAMP_RGB, stripAnsi, TURN_DONE_LINE } from "../src/colors";import { RoomStore } from "../src/store";import { turnTimings } from "../src/timings";
 import { RecordingTelemetry } from "./recording-telemetry";
 import { FakePiAgentClient } from "../src/seams/pi-agent-client";
@@ -97,6 +99,8 @@ async function harness(
     relayInput?: (pane: string, text: string) => void;
     /** #152: whether the launch gave the room a terminal of its own, which a strip needs. */
     inputStrip?: boolean;
+    /** #167: called after the relay is truncated and before the strip opens. */
+    inputRelayReady?: (path: string) => Promise<void> | void;
     probeTimeoutMs?: number;
   },
   fn: (h: Harness) => Promise<void>,
@@ -135,6 +139,7 @@ async function harness(
       inputWatchMs: 5,
       ...(opts.relayInput ? { relayInput: opts.relayInput } : {}),
       ...(opts.inputStrip !== undefined ? { inputStrip: opts.inputStrip } : {}),
+      ...(opts.inputRelayReady ? { inputRelayReady: opts.inputRelayReady } : {}),
       ...(opts.probeTimeoutMs !== undefined ? { probeTimeoutMs: opts.probeTimeoutMs } : {}),
       ...(opts.restoreEcho ? { restoreEcho: opts.restoreEcho } : {}),
       // A test room has no terminal: unless the test names a width, the width is infinite — which still
@@ -2217,8 +2222,6 @@ describe("the input strip (#108)", () => {
     process.env.HERDR_PANE_ID = "w1:p1";
     try {
       await harness({ leadless: true }, async ({ coordinator, panes, dir }) => {
-        // #167: the relay path is known before boot so the watcher can start before the strip goes live.
-        expect(coordinator.inputRelay()).toBe(join(dir, "input-relay"));
         await coordinator.boot();
 
         const inputs = panes.calls.filter((call) => call.op === "input");
@@ -2251,6 +2254,43 @@ describe("the input strip (#108)", () => {
         expect(panes.calls.filter((call) => call.op === "close").map((call) => call.paneId)).toContain("input");
       });
     } finally {
+      if (saved === undefined) delete process.env.HERDR_PANE_ID;
+      else process.env.HERDR_PANE_ID = saved;
+    }
+  });
+
+  test("the relay is truncated before it is tracked, so stale content cannot eat a new frame (#167)", async () => {
+    const saved = process.env.HERDR_PANE_ID;
+    process.env.HERDR_PANE_ID = "w1:p1";
+    const seen: string[] = [];
+    const watcher = new PaneInbox({ onLine: (_id, line) => void seen.push(line) });
+    let sawTruncated = false;
+    try {
+      const block = `Kickoff\n${"A".repeat(2000)}`;
+      const frame = frameMessage(block);
+      // The stale file from a prior run starts with the same prefix as the new frame, the case a content check
+      // cannot distinguish from an append.
+      const stale = frame.slice(0, 19);
+      await harness(
+        {
+          leadless: true,
+          inputRelayReady: async (path) => {
+            sawTruncated = (await readFile(path, "utf8")) === "";
+            await watcher.track("relay", path);
+          },
+        },
+        async ({ coordinator, dir }) => {
+          const relayPath = join(dir, "input-relay");
+          await writeFile(relayPath, stale, "utf8");
+          await coordinator.boot();
+          expect(sawTruncated).toBe(true);
+          await appendFile(relayPath, `${frame}\n`, "utf8");
+          await watcher.pollOnce();
+          expect(seen).toEqual([frame]);
+        },
+      );
+    } finally {
+      watcher.stop();
       if (saved === undefined) delete process.env.HERDR_PANE_ID;
       else process.env.HERDR_PANE_ID = saved;
     }
