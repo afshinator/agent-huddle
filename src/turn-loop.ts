@@ -282,6 +282,12 @@ export class TurnLoop {
             state.streamed += event.delta;
             return;
           }
+          case "continuation": {
+            // #168: a guard reminder discarded the reply streamed before it; a timeout partial must carry
+            // only the corrected reply that came after the boundary.
+            state.streamed = "";
+            return;
+          }
           case "tool": {
             // A tool call is activity too: an agent that runs forty of them is working, not stuck. A tool
             // that has *started* is still activity while it runs — `npm run check` takes minutes, and a

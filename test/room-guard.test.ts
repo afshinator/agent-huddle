@@ -563,6 +563,116 @@ describe("the extension registers the two guards", () => {
   });
 });
 
+describe("a guard continuation settles only the corrected reply (#168)", () => {
+  function fakePi(): { api: RoomGuardApi; handlers: Record<string, (event: unknown) => unknown> } {
+    const handlers: Record<string, (event: unknown) => unknown> = {};
+    return { api: { on: (event, handler) => { handlers[event] = handler; } }, handlers };
+  }
+
+  async function settledWithReminder(
+    before: string,
+    after: string,
+    reminder: { customType: string; content: string },
+  ): Promise<string | null> {
+    const dir = await mkdtemp(join(tmpdir(), "ah-guard-cont-"));
+    const stub = join(dir, "fake-pi");
+    await writeFile(
+      stub,
+      `#!/usr/bin/env bun
+import { createInterface } from "node:readline";
+const out = (o) => process.stdout.write(JSON.stringify(o) + "\\n");
+const reminder = ${JSON.stringify(reminder)};
+createInterface({ input: process.stdin }).on("line", (line) => {
+  const cmd = JSON.parse(line);
+  if (cmd.type === "prompt") {
+    out({ id: cmd.id, type: "response", command: "prompt", success: true, data: { disposition: "started" } });
+    out({ type: "agent_start" });
+    out({ type: "message_update", assistantMessageEvent: { type: "text_delta", delta: ${JSON.stringify(before)} } });
+    out({ type: "message_start", message: { role: "custom", customType: reminder.customType, content: reminder.content } });
+    out({ type: "message_end", message: { role: "custom", customType: reminder.customType, content: reminder.content } });
+    out({ type: "agent_start" });
+    out({ type: "message_update", assistantMessageEvent: { type: "text_delta", delta: ${JSON.stringify(after)} } });
+    out({ type: "agent_settled", aborted: false });
+    return;
+  }
+  if (cmd.type === "get_last_assistant_text") {
+    out({ id: cmd.id, type: "response", command: cmd.type, success: true, data: { text: ${JSON.stringify(after)} } });
+    return;
+  }
+  if (cmd.id) out({ id: cmd.id, type: "response", success: true, data: {} });
+});
+`,
+      "utf8",
+    );
+    await chmod(stub, 0o755);
+    const client = new RealPiAgentClient({ roomDir: dir, piBin: stub, stderr: { write: () => {} } });
+    try {
+      await client.spawn({ id: "dev2", handle: "@dev2", role: "dev" }, { cwd: dir });
+      await client.prompt("dev2", { message: "go", streamingBehavior: "followUp" });
+      const settled = await client.waitForSettled("dev2", 10_000);
+      return settled.lastText;
+    } finally {
+      await client.shutdown("dev2").catch(() => undefined);
+      await rm(dir, { recursive: true, force: true });
+    }
+  }
+
+  test("a self-handle reminder settles only the corrected peer-addressed reply", async () => {
+    process.env.AH_AGENT_ID = "agent-2";
+    process.env.AH_AGENT_HANDLE = "dev2";
+    process.env.AH_ROOM_HANDLES = "dev1,dev2,dev3";
+    try {
+      const { api, handlers } = fakePi();
+      roomGuard(api);
+      const reminder = handlers.agent_before_settle!({
+        entries: [],
+        context: { contextMessages: [{ role: "assistant", content: [{ type: "text", text: "@dev2 blocking defect: stale" }] }] },
+      }) as { entries: Array<{ customType: string; content: string }> };
+      const settled = await settledWithReminder(
+        "@dev2 blocking defect: stale",
+        "@dev1 blocking defect: corrected",
+        reminder.entries[0]!,
+      );
+      expect(settled).toBe("@dev1 blocking defect: corrected");
+      expect(settled).not.toContain("@dev2");
+    } finally {
+      delete process.env.AH_AGENT_ID;
+      delete process.env.AH_AGENT_HANDLE;
+      delete process.env.AH_ROOM_HANDLES;
+    }
+  });
+
+  test("a peer-reply reminder settles only the corrected reply", async () => {
+    process.env.AH_AGENT_ID = "dev3";
+    process.env.AH_AGENT_HANDLE = "dev3";
+    process.env.AH_ROOM_HANDLES = "dev1,dev2,dev3";
+    try {
+      const { api, handlers } = fakePi();
+      roomGuard(api);
+      const reminder = handlers.agent_before_settle!({
+        entries: [],
+        context: {
+          contextMessages: [
+            { role: "user", content: [{ type: "text", text: "dev1 (11:02:28 · HEAD 4285d1f): @dev3 please review the corrected proposal" }] },
+            { role: "assistant", content: [{ type: "text", text: "I don’t agree with the proposal as written." }] },
+          ],
+        },
+      }) as { entries: Array<{ customType: string; content: string }> };
+      const settled = await settledWithReminder(
+        "I don’t agree with the proposal as written.",
+        "@dev1 I agree with the corrected proposal",
+        reminder.entries[0]!,
+      );
+      expect(settled).toBe("@dev1 I agree with the corrected proposal");
+      expect(settled).not.toContain("don’t agree");
+    } finally {
+      delete process.env.AH_AGENT_ID;
+      delete process.env.AH_AGENT_HANDLE;
+      delete process.env.AH_ROOM_HANDLES;
+    }
+  });
+});
+
 describe("the room's pi-config carries the guard and its roster", () => {
   test("spawn links the extension and hands the child the agent and the roster", async () => {
     const roomDir = await mkdtemp(join(tmpdir(), "ah-guard-room-"));

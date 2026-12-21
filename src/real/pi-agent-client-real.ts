@@ -67,7 +67,7 @@ interface RpcRecord {
   durationMs?: number;
   isError?: boolean;
   result?: unknown;
-  message?: { role?: string; stopReason?: string; errorMessage?: string };
+  message?: { role?: string; customType?: string; stopReason?: string; errorMessage?: string };
 }
 
 /** The text a tool's `result` carries: `{ content: [{ type: "text", text }] }`, or a bare string. */
@@ -545,6 +545,14 @@ export class RealPiAgentClient implements PiAgentClient {
     // same event to anyone reading the record (#81).
     if (rec.type === "message_end") {
       const message = rec.message;
+      // #168: a guard reminder continued the turn. Assistant text streamed before the reminder was the reply
+      // the guard discarded, so clear both accumulators and tell the room to reset its timeout partial too.
+      if (message?.role === "custom" && message.customType === "room-mention-reminder") {
+        agent.turnMessages = [];
+        agent.textBuffer = "";
+        this.bus.emit(agentId, { type: "continuation" });
+        return;
+      }
       if (message?.role === "assistant") {
         if (typeof message.stopReason === "string") agent.stopReason = message.stopReason;
         if (typeof message.errorMessage === "string") agent.providerError = message.errorMessage;

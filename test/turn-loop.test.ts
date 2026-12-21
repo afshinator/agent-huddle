@@ -672,6 +672,24 @@ describe("TurnLoop", () => {
     );
   }, 20_000);
 
+  test("a timeout after a guard continuation hands on only the corrected partial (#168)", async () => {
+    await harness(
+      async ({ loop, pi, msgs }) => {
+        pi.script("lead", [{ hold: true }]);
+        const running = loop.submit("@lead start", "user");
+        await waitUntil(() => pi.calls.some((c) => c.op === "prompt" && c.agentId === "lead"), 2000);
+        pi.streamDelta("lead", "@dev2 stale blocking defect\n");
+        pi.continuation("lead");
+        pi.streamDelta("lead", "corrected blocking defect");
+        await running;
+        const leadMsg = (await msgs()).find((m) => m.kind === "agent" && m.from === "lead");
+        expect(leadMsg?.text).toBe("corrected blocking defect");
+        expect(leadMsg?.text).not.toContain("@dev2");
+      },
+      { turnTimeoutMs: 300 },
+    );
+  }, 20_000);
+
   test("a turn timeout is reported as a timeout, not a failure", async () => {
     await harness(async ({ loop, pi, msgs }) => {
       pi.failOn("waitForSettled", new Error("settle timeout after 5000ms"));

@@ -66,6 +66,59 @@ describe("RealPiAgentClient (stub pi, protocol level)", () => {
       await rm(dir, { recursive: true, force: true });
     }
   }, 20_000);
+
+  test("a guard reminder continuation settles only the corrected reply (#168)", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "ah-stub-continuation-"));
+    const stub = join(dir, "fake-pi");
+    await writeFile(
+      stub,
+      `#!/usr/bin/env bun
+import { createInterface } from "node:readline";
+const out = (o) => process.stdout.write(JSON.stringify(o) + "\\n");
+createInterface({ input: process.stdin }).on("line", (line) => {
+  const cmd = JSON.parse(line);
+  if (cmd.type === "prompt") {
+    out({ id: cmd.id, type: "response", command: "prompt", success: true, data: { disposition: "started" } });
+    out({ type: "agent_start" });
+    out({ type: "message_update", assistantMessageEvent: { type: "text_delta", delta: "@dev2 stale blocking defect" } });
+    out({ type: "message_start", message: { role: "custom", customType: "room-mention-reminder" } });
+    out({ type: "message_end", message: { role: "custom", customType: "room-mention-reminder" } });
+    out({ type: "agent_start" });
+    out({ type: "message_update", assistantMessageEvent: { type: "text_delta", delta: "@dev1 corrected blocking defect" } });
+    out({ type: "agent_settled", aborted: false });
+    return;
+  }
+  if (cmd.type === "get_last_assistant_text") {
+    out({ id: cmd.id, type: "response", command: cmd.type, success: true, data: { text: "@dev1 corrected blocking defect" } });
+    return;
+  }
+  if (cmd.id) out({ id: cmd.id, type: "response", success: true, data: {} });
+});
+`,
+      "utf8",
+    );
+    await chmod(stub, 0o755);
+    const client = new RealPiAgentClient({ roomDir: dir, piBin: stub, stderr: { write: () => {} } });
+    let continuations = 0;
+    let settles = 0;
+    try {
+      await client.spawn({ id: "dev2", handle: "@dev2", role: "dev" }, { cwd: dir });
+      client.subscribe("dev2", (e) => {
+        if (e.type === "continuation") continuations += 1;
+        if (e.type === "settled") settles += 1;
+      });
+      await client.prompt("dev2", { message: "go", streamingBehavior: "followUp" });
+      const settled = await client.waitForSettled("dev2", 10_000);
+      expect(continuations).toBe(1);
+      expect(settles).toBe(1);
+      expect(settled.lastText).toBe("@dev1 corrected blocking defect");
+      expect(settled.lastText).not.toContain("@dev2");
+      expect(settled.lastText).not.toContain("stale");
+    } finally {
+      await client.shutdown("dev2").catch(() => undefined);
+      await rm(dir, { recursive: true, force: true });
+    }
+  }, 20_000);
 });
 
 /**

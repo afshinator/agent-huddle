@@ -76,6 +76,7 @@ export interface RecordedCall {
  * | `message_update` (`text_delta`, `text_end`) | `assistantMessageEvent.delta`, `.content` | `partial` snapshots and cumulative `usage` (the session-stats command answers spend) |
  * | `agent_start` | the message boundary it marks | nothing else it carries |
  * | `message_end` | `message.stopReason`, `message.errorMessage` | `message.content` (already streamed), `timestamp` |
+ * | `message_end` (`role: "custom"`, `customType: "room-mention-reminder"`) | the continuation boundary: prior assistant text is discarded and a `continuation` event is emitted | the reminder text itself (already context for the model) |
  * | `agent_settled` | `aborted` | nothing else it carries |
  * | `tool_execution_start` | `toolName`, `args`, `toolCallId` | nothing else it carries |
  * | `tool_execution_end` | `toolName`, `toolCallId`, `isError`, `durationMs`, `result` text | `result.details` (bulk, never printed) |
@@ -96,6 +97,8 @@ export type AgentEvent =
   | { type: "tool"; name: string; args: unknown; toolCallId?: string }
   /** A new assistant message began inside text already streamed: the last `text` chars are it (#73). */
   | { type: "message_end"; text: string }
+  /** A guard reminder continued the turn: discard assistant text streamed before it (#168). */
+  | { type: "continuation" }
   | {
       type: "tool_end";
       name: string;
@@ -346,6 +349,13 @@ export class FakePiAgentClient implements PiAgentClient {
     const a = this.requireAgent(agentId);
     if (!a.settle) return;
     this.bus.emit(agentId, { type: "stream", delta });
+  }
+
+  /** Emit a guard continuation boundary on a turn already in flight (#168). */
+  continuation(agentId: string): void {
+    const a = this.requireAgent(agentId);
+    if (!a.settle) return;
+    this.bus.emit(agentId, { type: "continuation" });
   }
 
   async pushContext(agentId: string, text: string): Promise<void> {
