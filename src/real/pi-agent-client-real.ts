@@ -38,6 +38,8 @@ interface RealAgent {
   textBuffer: string;
   /** Messages this dispatch has already finished, in order: one turn can hold several (§T11). */
   turnMessages: string[];
+  /** A guard reminder continued this turn; the session fallback must not return pre-reminder text (#168). */
+  continued: boolean;
   lastText: string | null;
   /** How the turn that settled last stopped, so a caller asking again reads the same record (#88). */
   lastAborted?: boolean;
@@ -294,6 +296,7 @@ export class RealPiAgentClient implements PiAgentClient {
       // is per turn too: a `length` cut must not be read as the next turn's stop reason.
       agent.textBuffer = "";
       agent.turnMessages = [];
+      agent.continued = false;
       agent.stopReason = undefined;
       agent.providerError = undefined;
 
@@ -424,6 +427,7 @@ export class RealPiAgentClient implements PiAgentClient {
       pid: info.pid,
       textBuffer: "",
       turnMessages: [],
+      continued: false,
       lastText: null,
       pendingSettle: null,
       exited: false,
@@ -550,6 +554,7 @@ export class RealPiAgentClient implements PiAgentClient {
       if (message?.role === "custom" && message.customType === "room-mention-reminder") {
         agent.turnMessages = [];
         agent.textBuffer = "";
+        agent.continued = true;
         this.bus.emit(agentId, { type: "continuation" });
         return;
       }
@@ -638,7 +643,14 @@ export class RealPiAgentClient implements PiAgentClient {
     const turn = [...agent.turnMessages, agent.textBuffer].filter((m) => m.trim() !== "");
     if (turn.length > 0) {
       agent.turnMessages = [];
+      agent.continued = false;
       return turn.join("\n");
+    }
+    // #168: after a guard reminder, the session's last assistant text is the reply the guard discarded; no
+    // text after the boundary means the turn has no report, not a return of the stale reply.
+    if (agent.continued) {
+      agent.continued = false;
+      return null;
     }
     const data = await this.command(agent, { type: "get_last_assistant_text" });
     const text = (data as { text?: unknown } | undefined)?.text;
