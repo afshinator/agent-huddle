@@ -1,0 +1,36 @@
+name: dev-room-5
+# dev-room-4 with one seat changed: dev2 runs on GLM-5.3 FlashX instead of deepseek-v4-pro, to test whether
+# the break-finding seat stops stalling mid-turn. Everything else, the serial ticket chain included, is
+# dev-room-4's.
+dispatch_scope: anyone
+ack_scope: off
+interject: on
+unattended_turns: 35
+max_hops: 35
+turn_timeout_ms: 900000
+launch_guard: warn
+agents:
+  - id: dev1
+    handle: "@dev1"
+    role: "Own the ticket end to end: propose, answer dev2 and dev3, implement, land, close, and report once."
+    system_prompt_file: prompts/dev1.md
+    provider: commandcode
+    model: deepseek/deepseek-v4.1-flash
+    thinking: high
+    tools: [read, grep, bash, write, edit]
+  - id: dev2
+    handle: "@dev2"
+    role: "Break-find dev1's proposal and give one compact design verdict with the command output that proves any defect."
+    system_prompt_file: prompts/dev2.md
+    provider: commandcode
+    model: z-ai/glm-5.3-flashx
+    thinking: high
+    tools: [read, grep, bash, write, edit]
+  - id: dev3
+    handle: "@dev3"
+    role: "Give one design verdict before code and one code-review verdict on HEAD, quoting the command output behind any defect. Never edits a file."
+    system_prompt_file: prompts/dev3.md
+    provider: commandcode
+    model: gpt-6-luna
+    thinking: high
+    tools: [read, grep, bash]
