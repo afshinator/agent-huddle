@@ -47,7 +47,7 @@ reminders continued through the run because it booted before the fixes. See [the
 
 ## Current validation run
 
-Live room on [dev-room-4](runs/2026-12-20-001-w2-validation.md). Findings while it runs:
+Live room on `dev-room-4`. Findings while it runs:
 
 | Finding | Action | Result |
 | --- | --- | --- |
