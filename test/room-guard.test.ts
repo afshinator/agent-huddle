@@ -395,6 +395,7 @@ describe("the extension registers the two guards", () => {
 
   test("a settle that named a peer bare buys one continuation, and the latch holds", () => {
     process.env.AH_AGENT_ID = "dev1";
+    process.env.AH_AGENT_HANDLE = "dev1";
     process.env.AH_ROOM_HANDLES = "dev1,dev2,dev3";
     try {
       const { api, handlers } = fakePi();
@@ -415,12 +416,14 @@ describe("the extension registers the two guards", () => {
       expect(settle(event)).toBeDefined();
     } finally {
       delete process.env.AH_AGENT_ID;
+      delete process.env.AH_AGENT_HANDLE;
       delete process.env.AH_ROOM_HANDLES;
     }
   });
 
   test("a settle naming a peer only in a status update is left alone (#157)", () => {
     process.env.AH_AGENT_ID = "dev1";
+    process.env.AH_AGENT_HANDLE = "dev1";
     process.env.AH_ROOM_HANDLES = "dev1,dev2,dev3";
     try {
       const { api, handlers } = fakePi();
@@ -433,9 +436,23 @@ describe("the extension registers the two guards", () => {
       expect(settle(event)).toBeUndefined();
     } finally {
       delete process.env.AH_AGENT_ID;
+      delete process.env.AH_AGENT_HANDLE;
       delete process.env.AH_ROOM_HANDLES;
     }
   });
+
+  test("the settle test passes under a reviewer's ambient handle (#179)", () => {
+    const run = Bun.spawnSync({
+      cmd: [process.execPath, "test", "test/room-guard.test.ts", "-t", "a settle that named a peer bare"],
+      env: { ...process.env, AH_AGENT_ID: "dev3", AH_AGENT_HANDLE: "dev3", AH_ROOM_HANDLES: "dev1,dev2,dev3" },
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    const output = `${run.stdout.toString()}${run.stderr.toString()}`;
+    expect(output).toContain("1 pass");
+    expect(output).toContain("0 fail");
+    expect(run.exitCode).toBe(0);
+  }, 20_000);
 
   test("a settle carrying only its own handle is nudged even when id differs from handle (#156)", () => {
     process.env.AH_AGENT_ID = "agent-2";
