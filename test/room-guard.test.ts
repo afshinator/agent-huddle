@@ -38,15 +38,9 @@ describe("the tool rule in a bash command", () => {
 
   test("pipe and stdin truncation name the command's own flags, not the read tool (#161)", () => {
     for (const command of [
-      "git log | head -20",
-      "git log | tail -20",
-      "rg foo | head -5",
-      "ls -a | head -3",
       "nl -ba file | tail -35",
-      "git log --oneline | head -5",
       "head -n 20",
       "head -20 -",
-      "git log || head -20",
       "git log | head -20 > out.txt",
       "head -20 2>/dev/null",
       'git log | head -20 > "out file"',
@@ -63,11 +57,55 @@ describe("the tool rule in a bash command", () => {
       "head -20 0<<EOF",
       "head -20 0<<< data",
     ]) {
-      expect(bashViolation(command)).toContain("limit command output");
+      expect(bashViolation(command)).toContain("pipeline reports its last step's status");
       expect(bashViolation(command)).not.toContain("`read` tool");
-      expect(bashViolation(command)).toContain("Remove the pipe");
+      expect(bashViolation(command)).toContain("remove the pipe");
     }
     expect(bashViolation("git log -n 20")).toBeNull();
+  });
+
+  test("a pipe on a read-only producer is allowed, because capping it risks nothing (#175)", () => {
+    for (const command of [
+      "git log | head -20",
+      "git log | tail -20",
+      "rg foo | head -5",
+      "ls -a | head -3",
+      "git log --oneline | head -5",
+      "git log || head -20",
+      "git show --stat HEAD | head -20",
+      "git diff --stat | head -5",
+      "wc -l docs/decisions.md; rg -n 'D[0-9]' docs/decisions.md | tail -5",
+      "cd src && rg -n 'pipe' . | head -40",
+    ]) {
+      expect(bashViolation(command)).toBeNull();
+    }
+  });
+
+  test("a pipe on a gate step stays refused, and set -o pipefail is the way through (#175)", () => {
+    for (const command of [
+      "bun test 2>&1 | tail -20",
+      "bun run check | head -20",
+      "npm test | tail -5",
+      "pnpm test | tail -5",
+      "tsc --noEmit | tail -5",
+      "vitest run | tail -5",
+      "gh pr checks | tail -3",
+      "make test | tail -5",
+    ]) {
+      expect(bashViolation(command)).toContain("pipeline reports its last step's status");
+    }
+    for (const command of [
+      "set -o pipefail; bun test 2>&1 | tail -20",
+      "set -o pipefail && bun run check | head -20",
+    ]) {
+      expect(bashViolation(command)).toBeNull();
+    }
+  });
+
+  test("a producer the guard cannot place is still refused (#175)", () => {
+    for (const command of ["nl -ba file | tail -35", "mytool --x | head -5", "bun -e 'console.log(1)' | head -3"]) {
+      expect(bashViolation(command)).toContain("pipeline reports its last step's status");
+    }
   });
 
   test("head and tail file slices keep the read-tool reason (#161)", () => {
@@ -327,6 +365,32 @@ describe("the extension registers the two guards", () => {
     expect(String((blocked as { reason: string }).reason)).toContain("`read`");
     expect(tool({ toolName: "bash", input: { command: "ls" } })).toBeUndefined();
     expect(tool({ toolName: "read", input: { path: "f.ts" } })).toBeUndefined();
+  });
+
+  test("a second refusal of one rule closes bash for the rest of the turn (#175)", () => {
+    const { api, handlers } = fakePi();
+    roomGuard(api);
+    const tool = handlers.tool_call!;
+    const reason = (r: unknown) => String((r as { reason?: string } | undefined)?.reason ?? "");
+
+    const first = tool({ toolName: "bash", input: { command: "bun test | tail -5" } });
+    expect(reason(first)).toContain("pipeline reports its last step's status");
+    expect(reason(first)).toContain("refused once this turn");
+    // One rule refused once leaves the channel open, and a clean call still runs.
+    expect(tool({ toolName: "bash", input: { command: "rg foo src" } })).toBeUndefined();
+    // A different rule is counted on its own, so it does not close anything.
+    expect(reason(tool({ toolName: "bash", input: { command: "cat f.ts" } }))).toContain("refused once this turn");
+
+    const second = tool({ toolName: "bash", input: { command: "bun run check | head -5" } });
+    expect(reason(second)).toContain("refused twice this turn");
+    expect(reason(second)).toContain("Bash is closed for the rest of this turn");
+    // Closed: even a call that breaks no rule is refused now.
+    expect(reason(tool({ toolName: "bash", input: { command: "rg foo src" } }))).toContain("Bash is closed");
+    expect(tool({ toolName: "read", input: { path: "f.ts" } })).toBeUndefined();
+
+    // A new turn starts with its own budget.
+    handlers.before_agent_start!({});
+    expect(tool({ toolName: "bash", input: { command: "rg foo src" } })).toBeUndefined();
   });
 
   test("a settle that named a peer bare buys one continuation, and the latch holds", () => {
