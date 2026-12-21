@@ -71,6 +71,8 @@ interface RpcRecord {
   isError?: boolean;
   result?: unknown;
   message?: { role?: string; customType?: string; stopReason?: string; errorMessage?: string };
+  /** `entry_appended` carries a session entry; a guard reminder arrives here, not as a `message_end`. */
+  entry?: { type?: string; customType?: string };
 }
 
 /** The text a tool's `result` carries: `{ content: [{ type: "text", text }] }`, or a bare string. */
@@ -548,6 +550,23 @@ export class RealPiAgentClient implements PiAgentClient {
     // The completed assistant message is the only record carrying the provider's own verdict on how the
     // turn stopped, and its error text. The room keeps both: a `length` cut and a clean `stop` are not the
     // same event to anyone reading the record (#81).
+    // #168: a guard reminder continued the turn. Assistant text streamed before the reminder was the reply
+    // the guard discarded, so clear both accumulators and tell the room to reset its timeout partial too.
+    // pi emits nothing on the `message_end` path for a custom message returned by `agent_before_settle` —
+    // measured, `_run/002-monday-2-agent-huddle`: the boundary arrives as `entry_appended`, and keying on the
+    // other record left this reset dead while every continuation kept the discarded reply. The
+    // `message_end` form stays for the `sendCustomMessage` path, where it is real.
+    if (rec.type === "entry_appended") {
+      const entry = rec.entry;
+      if (entry?.type === "custom_message" && entry.customType === "room-mention-reminder") {
+        agent.turnMessages = [];
+        agent.textBuffer = "";
+        agent.continued = true;
+        this.bus.emit(agentId, { type: "continuation" });
+      }
+      return;
+    }
+
     if (rec.type === "message_end") {
       const message = rec.message;
       // #168: a guard reminder continued the turn. Assistant text streamed before the reminder was the reply

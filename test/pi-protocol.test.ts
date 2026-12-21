@@ -162,6 +162,60 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       await rm(dir, { recursive: true, force: true });
     }
   }, 20_000);
+
+  /**
+   * #168's first fix keyed on a `message_end` with `role: "custom"`, a record pi emits only for
+   * `sendCustomMessage`. A custom message returned from `agent_before_settle` reaches the room as
+   * `entry_appended` instead, so that reset was dead in every live room and each continuation kept the
+   * discarded reply. This case replays a captured record sequence (`test/fixtures/pi-rpc/settle-custom.jsonl`,
+   * recapture with the command in `scripts/capture-pi-rpc.ts`) rather than a shape written from memory.
+   */
+  test("a guard continuation recorded from real pi settles only the corrected reply (#168)", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "ah-stub-recorded-"));
+    const stub = join(dir, "fake-pi");
+    const fixture = join(import.meta.dir, "fixtures", "pi-rpc", "settle-custom.jsonl");
+    const corrected = "Nothing to act on. Send the task or question.";
+    await writeFile(
+      stub,
+      `#!/usr/bin/env bun
+import { createInterface } from "node:readline";
+import { readFileSync } from "node:fs";
+const out = (o) => process.stdout.write(JSON.stringify(o) + "\\n");
+const records = readFileSync(${JSON.stringify(fixture)}, "utf8").trim().split("\\n");
+createInterface({ input: process.stdin }).on("line", (line) => {
+  const cmd = JSON.parse(line);
+  if (cmd.type === "prompt") {
+    out({ id: cmd.id, type: "response", command: "prompt", success: true, data: { disposition: "started" } });
+    for (const record of records) process.stdout.write(record + "\\n");
+    return;
+  }
+  if (cmd.type === "get_last_assistant_text") {
+    out({ id: cmd.id, type: "response", command: cmd.type, success: true, data: { text: ${JSON.stringify(corrected)} } });
+    return;
+  }
+  if (cmd.id) out({ id: cmd.id, type: "response", success: true, data: {} });
+});
+`,
+      "utf8",
+    );
+    await chmod(stub, 0o755);
+    const client = new RealPiAgentClient({ roomDir: dir, piBin: stub, stderr: { write: () => {} } });
+    let continuations = 0;
+    try {
+      await client.spawn({ id: "dev2", handle: "@dev2", role: "dev" }, { cwd: dir });
+      client.subscribe("dev2", (e) => {
+        if (e.type === "continuation") continuations += 1;
+      });
+      await client.prompt("dev2", { message: "go", streamingBehavior: "followUp" });
+      const settled = await client.waitForSettled("dev2", 10_000);
+      expect(continuations).toBe(1);
+      expect(settled.lastText).toBe(corrected);
+      expect(settled.lastText ?? "").not.toContain("OK");
+    } finally {
+      await client.shutdown("dev2").catch(() => undefined);
+      await rm(dir, { recursive: true, force: true });
+    }
+  }, 20_000);
 });
 
 /**
