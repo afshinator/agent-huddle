@@ -937,8 +937,10 @@ interface BoundaryEvent {
   context?: { contextMessages?: unknown };
 }
 
-/** The line a failed command's output names as the failure; the last match in the tail wins. */
-const FAILURE_LINE = /^(?:error:|\(fail\)|AssertionError|FAIL\b|✗|not ok\b)/;
+/** The line a failed command's output carries the assertion detail; the last match in the tail wins. */
+const FAILURE_DETAIL = /^(?:error:|AssertionError|FAIL\b|✗|not ok\b)/;
+/** Bun's summary line naming the failed test, used only when no detail line is retained. */
+const FAILURE_NAME = /^\(fail\)/;
 const RESULT_TAIL_LINES = 10;
 const EMPTY_ERROR = /^\(no output\)\n\nCommand exited with code (\d+)$/;
 const EXIT_TRAILER = /\n\nCommand exited with code \d+$/;
@@ -970,12 +972,10 @@ export function bashErrorResult(event: ToolResultEvent): string | null {
   const lines = body.split("\n");
   const tail = lines.slice(-RESULT_TAIL_LINES);
   let hoist = tail.length - 1;
-  for (let i = tail.length - 1; i >= 0; i -= 1) {
-    if (FAILURE_LINE.test(tail[i]!)) {
-      hoist = i;
-      break;
-    }
-  }
+  const detail = tail.findLastIndex((line) => FAILURE_DETAIL.test(line));
+  const name = detail === -1 ? tail.findLastIndex((line) => FAILURE_NAME.test(line)) : -1;
+  if (detail !== -1) hoist = detail;
+  else if (name !== -1) hoist = name;
   const first = tail[hoist]!;
   const rest = tail.filter((_, i) => i !== hoist);
   return `${[first, ...rest].join("\n")}${text.slice(trailer.index)}`;

@@ -782,28 +782,35 @@ describe("a failed bash result is clarified on the way out (#178)", () => {
     }
   });
 
-  test("bun's failing tail hoists the (fail) line above the counts under the label", () => {
+  test("bun's failing tail hoists the assertion detail above the counts under the label", () => {
     const body = [
-      "(pass) early",
-      "(pass) ok",
+      "(pass) dropped first",
+      "(pass) dropped second",
       "error: expect(received).toBe(expected)",
-      "",
       "Expected: 2",
       "Received: 1",
-      "",
       "(fail) probe 178 > a failing assertion [3.50ms]",
       "",
-      " 0 pass",
-      " 1 fail",
-      " 1 expect() calls",
+      "0 pass",
+      "1 fail",
+      "1 expect() calls",
       "Ran 1 test across 1 file. [15.00ms]",
     ].join("\n");
     const rewritten = out("bun test", `${body}\n\nCommand exited with code 1`)!;
-    expect(rewritten.split("\n")[0]).toBe("(fail) probe 178 > a failing assertion [3.50ms]");
+    expect(rewritten.split("\n")[0]).toBe("error: expect(received).toBe(expected)");
     expect(rewritten).toContain("Ran 1 test across 1 file. [15.00ms]");
-    expect(rewritten).not.toContain("(pass) early");
+    expect(rewritten).not.toContain("(pass) dropped first");
     expect(rewritten.endsWith("\n\nCommand exited with code 1")).toBe(true);
-    expect(noticeSummary(`agent dev1: tool bash failed: ${rewritten}`, 120)).toContain("(fail) probe 178");
+    expect(noticeSummary(`agent dev1: tool bash failed: ${rewritten}`, 120)).toContain("expect(received)");
+  });
+
+  test("a (fail) name line is the fallback when no detail line was retained", () => {
+    const rewritten = out(
+      "bun test",
+      "0 pass\n(fail) suite > test name [1.00ms]\n1 fail\n\nCommand exited with code 1",
+    )!;
+    expect(rewritten.split("\n")[0]).toBe("(fail) suite > test name [1.00ms]");
+    expect(noticeSummary(`agent dev1: tool bash failed: ${rewritten}`, 120)).toContain("(fail) suite");
   });
 
   test("a long matched failure line keeps its trailing assertion inside the notice budget", () => {
