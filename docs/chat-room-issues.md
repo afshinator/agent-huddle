@@ -37,9 +37,13 @@ First live room on [dev-room-4](runs/2026-12-20-001-sunday1.md). Findings from t
 
 | Finding | Action | Result |
 | --- | --- | --- |
-| Dev1 and dev2 repeatedly tried shell file readers and output pipes despite the guard | Every dev-room prompt now carries the shell-read rule, and guard refusals name the `read` call with path and slice or the rerun without the pipe | Prompt and guard tests pass; fresh-room validation pending |
-| Dev1 wrote `@lead` in the no-lead room and produced unknown-handle notices | Dev-room prompts now state the human has no handle and forbid lead handles; the guard reminder tells a human answer to carry no handle | Prompt and guard tests pass; fresh-room validation pending |
-| The #163 reminder fired on dev2's acknowledgement and dev1's report to the human | The peer-reply reminder now requires the labelled peer message to ask for work | Tests cover acknowledgements and evidence notes; fresh-room validation pending |
+| Dev1 and dev2 repeatedly tried shell file readers and output pipes despite the guard | Every dev-room prompt now carries the shell-read rule, and guard refusals name the `read` call with path and slice or the rerun without the pipe | Prompt and guard tests pass; the room kept boot-time rules, so fresh-room validation is pending |
+| Dev1 wrote `@lead` in the no-lead room and produced unknown-handle notices | Dev-room prompts now state the human has no handle and forbid lead handles; the guard reminder tells a human answer to carry no handle | Prompt and guard tests pass; the room kept boot-time rules, so fresh-room validation is pending |
+| The #163 reminder fired on dev2's acknowledgement and dev1's report to the human | The peer-reply reminder now requires the labelled peer message to ask for work | Tests cover acknowledgements and evidence notes; the room kept boot-time rules, so fresh-room validation is pending |
+
+The run reached `DONE` at `2026-12-21T01:03:53Z` and closed W1c issues `#20`–`#27`; shell
+refusals and the old peer-reply reminders continued through the run because it booted before the
+fixes. See [the run note](runs/2026-12-20-001-sunday1.md).
 
 ## Observed behavior without a ticket action
 
