@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { TurnLoop, wrapUpPrompt, CONCLUDE_PROMPT, NUDGE_PROMPT, hasDoneSignal, hasAck, mergeReplies, roomLabel } from "../src/turn-loop";
+import { TurnLoop, wrapUpPrompt, CONCLUDE_PROMPT, NUDGE_PROMPT, TIMEOUT_RETRY_PROMPT, hasDoneSignal, hasAck, mergeReplies, roomLabel } from "../src/turn-loop";
 import { frameMessage, messageText } from "../src/input-buffer";
 import { stampOf } from "../src/stamp";
 import { RoomStore } from "../src/store";
@@ -664,6 +664,7 @@ describe("TurnLoop", () => {
         expect(pi.calls.filter((c) => c.op === "prompt").map((c) => c.agentId)).toEqual(["lead", "dev1"]);
         const notices = (await msgs()).filter((m) => m.kind === "notice").map((m) => m.text);
         expect(notices).toContain("agent lead: settle timeout after 0.3s");
+        expect(notices.some((n) => /retrying once/.test(n))).toBe(false);
         // the text that did stream is the record of the turn, not an empty message
         const leadMsg = (await msgs()).find((m) => m.kind === "agent" && m.from === "lead");
         expect(leadMsg?.text).toContain("@dev1 tally the docs");
@@ -692,7 +693,7 @@ describe("TurnLoop", () => {
 
   test("a turn timeout is reported as a timeout, not a failure", async () => {
     await harness(async ({ loop, pi, msgs }) => {
-      pi.failOn("waitForSettled", new Error("settle timeout after 5s"));
+      pi.failOn("waitForSettled", new Error("settle timeout after 5s"), 2);
 
       const result = await loop.submit("@lead go");
       expect(result.status).toBe("halted");
@@ -701,6 +702,45 @@ describe("TurnLoop", () => {
       expect(notice.text).not.toContain("failed");
     });
   });
+
+  test("a no-text timeout retries once with a report-only prompt and adds no hop", async () => {
+    await harness(async ({ loop, pi, msgs }) => {
+      pi.failOn("waitForSettled", new Error("settle timeout after 5s"), 1);
+      pi.script("lead", [{ lastText: "unused" }, { lastText: "recovered report" }]);
+
+      const result = await loop.submit("@lead go");
+      expect(result.status).toBe("completed");
+      expect(result.hopCount).toBe(1);
+      const prompts = pi.calls.filter((c) => c.op === "prompt");
+      expect(prompts.map((c) => c.agentId)).toEqual(["lead", "lead"]);
+      expect((prompts[1]!.payload as { message: string }).message).toBe(TIMEOUT_RETRY_PROMPT);
+      const messages = await msgs();
+      const notices = messages.filter((m) => m.kind === "notice").map((m) => m.text);
+      expect(notices).toContain("agent lead: settle timeout after 5s");
+      const retryLine = notices.find((n) => /automatic routing has stopped/.test(n))!;
+      expect(retryLine).toContain("agent lead");
+      expect(retryLine).toContain("settle timeout after 5s");
+      expect(retryLine).toContain("retrying once");
+      expect(messages.some((m) => m.kind === "agent" && m.from === "lead" && m.text === "recovered report")).toBe(true);
+    });
+  }, 20_000);
+
+  test("a second consecutive timeout halts with the stop line and does not retry again", async () => {
+    await harness(async ({ loop, pi, msgs }) => {
+      pi.failOn("waitForSettled", new Error("settle timeout after 5s"), 2);
+
+      const result = await loop.submit("@lead go");
+      expect(result.status).toBe("halted");
+      expect(result.hopCount).toBe(1);
+      expect(pi.calls.filter((c) => c.op === "prompt").map((c) => c.agentId)).toEqual(["lead", "lead"]);
+      const notices = (await msgs()).filter((m) => m.kind === "notice").map((m) => m.text);
+      expect(notices.filter((n) => n === "agent lead: settle timeout after 5s")).toHaveLength(2);
+      expect(notices.filter((n) => n.includes("retrying once"))).toHaveLength(1);
+      expect(notices.at(-1)).toBe(
+        "agent lead: settle timeout after 5s; automatic routing has stopped; waiting for human input",
+      );
+    });
+  }, 20_000);
 
   test("the room's turn timeout reaches the client", async () => {
     await harness(

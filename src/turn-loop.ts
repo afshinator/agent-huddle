@@ -58,6 +58,9 @@ export const NUDGE_PROMPT =
   "Status only, in one line of text, now: what you have done so far and whether you are still on it. " +
   "The room reads only what you write in your reply — a tool call is not an answer to the room.";
 
+/** The short report-only prompt a settle timeout gets on its one retry (#176). */
+export const TIMEOUT_RETRY_PROMPT = "Do not redo work; report what you have";
+
 /** `DONE` on a line of its own (§6.5: `/^DONE$/m` with trimmed lines). */
 export function hasDoneSignal(text: string | null): boolean {
   if (text === null) return false;
@@ -237,6 +240,8 @@ export class TurnLoop {
   private midWaveTurns: Array<{ item: PendingTurn; settled: Promise<SettledResult | null> }> = [];
   /** The chain a line joins when it is interjected, or null when the room is idle. */
   private currentChain: ChainState | null = null;
+  /** Agents that already spent their one no-text settle-timeout retry, per chain (#176). */
+  private readonly timeoutRetries = new Map<string, Set<string>>();
   /** Dispatched turns since the human last spoke (#101). Reset where a supervisor message is written. */
   private unattendedTurns = 0;
   /** Set once the ceiling has stopped a chain, so `finish` can report it (#101). */
@@ -490,6 +495,7 @@ export class TurnLoop {
       return await this.runChainBody(chain, text, kind, pinnedTargets);
     } finally {
       this.currentChain = null;
+      this.timeoutRetries.delete(chain.chainId);
       // Before the queue is dropped: a turn this chain started mid-wave is still the chain's, and the room must
       // not report a chain finished while one of its turns writes (#134).
       await this.settleOrphanTurns();
@@ -1018,7 +1024,8 @@ export class TurnLoop {
         // A timeout is not a failed turn: the agent wrote what it wrote, and a chain that ignores it
         // leaves the agent it named waiting forever. Hand on the text and keep going.
         const partial = this.trace.state(agentId).streamed;
-        if (/settle timeout/.test(msg) && partial !== "") {
+        const timedOut = /settle timeout/.test(msg);
+        if (timedOut && partial !== "") {
           await this.append(chain, "agent", agentId, partial, hop);
           await this.append(
             chain,
@@ -1028,6 +1035,28 @@ export class TurnLoop {
             hop,
           );
           return { aborted: false, lastText: partial };
+        }
+        if (timedOut) {
+          const retried = this.timeoutRetries.get(chain.chainId) ?? new Set<string>();
+          if (!retried.has(agentId)) {
+            retried.add(agentId);
+            this.timeoutRetries.set(chain.chainId, retried);
+            await this.append(
+              chain,
+              "notice",
+              "room",
+              `agent ${agentId}: ${msg}; retrying once with a report-only prompt; automatic routing has stopped if it also times out`,
+              hop,
+            );
+            return await this.dispatch(chain, agentId, TIMEOUT_RETRY_PROMPT, false);
+          }
+          await this.append(
+            chain,
+            "notice",
+            "room",
+            `agent ${agentId}: ${msg}; automatic routing has stopped; waiting for human input`,
+            hop,
+          );
         }
         return null;
       }
@@ -1086,6 +1115,7 @@ export class TurnLoop {
     // while this call yields: `currentChain` is what tells it not to dispatch onto a chain that is already reporting
     // done (#134). The `finally` in `runChain` clears it too, for the paths that never reach here.
     if (this.currentChain === chain) this.currentChain = null;
+    this.timeoutRetries.delete(chain.chainId);
     if (status === "halted") chain.status = "halted";
     await this.notifyChainState(status === "halted" ? chain : null);
     const last = [...chain.dispatchedAgentIds].pop();
