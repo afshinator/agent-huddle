@@ -31,6 +31,16 @@ review.
 | [#164](https://github.com/afshinator/agent-huddle/issues/164) — status-answer shapes still trigger reminder after #157 | [021-saturday1](runs/2026-12-19-021-saturday1.md) | Status classification treats sentence-start `found` and `and` as status prose; tests in `test/room-guard.test.ts`; merged [PR #166](https://github.com/afshinator/agent-huddle/pull/166); replay suppresses recorded reminders | Closed; live validation pending |
 | [afshin-me #26](https://github.com/afshinator/afshin-me/issues/26) — how the theme-switch Playwright measurement runs without a Playwright dependency | [005-friday4](runs/2026-12-19-005-friday4.md) | No code change in `agent-huddle`; decision remains with the human in `afshin-me` | Open |
 
+## Live validation run 001-sunday1
+
+First live room on [dev-room-4](runs/2026-12-20-001-sunday1.md). Findings from the initial review snapshot:
+
+| Finding | Action | Result |
+| --- | --- | --- |
+| Dev1 and dev2 repeatedly tried shell file readers and output pipes despite the guard | Every dev-room prompt now carries the shell-read rule, and guard refusals name the `read` call with path and slice or the rerun without the pipe | Prompt and guard tests pass; fresh-room validation pending |
+| Dev1 wrote `@lead` in the no-lead room and produced unknown-handle notices | Dev-room prompts now state the human has no handle and forbid lead handles; the guard reminder tells a human answer to carry no handle | Prompt and guard tests pass; fresh-room validation pending |
+| The #163 reminder fired on dev2's acknowledgement and dev1's report to the human | The peer-reply reminder now requires the labelled peer message to ask for work | Tests cover acknowledgements and evidence notes; fresh-room validation pending |
+
 ## Observed behavior without a ticket action
 
 | Observation | Source | Action taken | Result |

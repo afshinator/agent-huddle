@@ -1912,6 +1912,13 @@ already carrying any handle, a reply before a peer message addressed elsewhere, 
 alone. Status classification also treats `found` and `and` after a sentence-start bare peer as status prose
 (#164), so the remaining #157 false positives are suppressed.
 
+**Amendment (live run 001-sunday1).** The peer-reply reminder now requires the labelled peer message to ask
+for work (`please`, a review/check/answer/verdict cue, or a trailing question); a peer acknowledgement or
+evidence note no longer forces a continuation, and the note says the human answer carries no handle. Dev-room
+prompts state the human has no handle, forbid `@lead`, and put the shell-read and pipe rule in the prompt.
+Shell-read refusals name the `read` call with `path=`, `offset=` and `limit=`, and pipe refusals name the
+rerun without the pipe using the command's own limit flag.
+
 ## D67 — Every dispatched message carries the worktree's HEAD
 
 **Context.** In run `003-seo` dev3 reviewed a commit behind dev1's push; dev1 answered that the review was stale,
