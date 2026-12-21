@@ -1,7 +1,7 @@
 name: dev-room-5
-# dev-room-4 with one seat changed: dev2 runs on GLM-5.3 FlashX instead of deepseek-v4-pro, to test whether
-# the break-finding seat stops stalling mid-turn. Everything else, the serial ticket chain included, is
-# dev-room-4's.
+# dev-room-4 with two seats moved: dev1 runs on DeepSeek V4.1 Flash Fast and dev2 on GLM-5.3 FlashX, to test
+# whether the implementer and the break-finder stop stalling mid-turn. Everything else, the serial ticket
+# chain included, is dev-room-4's.
 dispatch_scope: anyone
 ack_scope: off
 interject: on
@@ -15,7 +15,7 @@ agents:
     role: "Own the ticket end to end: propose, answer dev2 and dev3, implement, land, close, and report once."
     system_prompt_file: prompts/dev1.md
     provider: commandcode
-    model: deepseek/deepseek-v4.1-flash
+    model: deepseek/deepseek-v4.1-flash-fast
     thinking: high
     tools: [read, grep, bash, write, edit]
   - id: dev2

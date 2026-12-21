@@ -17,7 +17,7 @@
         "role": "Own the ticket end to end: propose, answer dev2 and dev3, implement, land, close, and report once.",
         "system_prompt_file": "rooms/templates/dev-room-5/prompts/dev1.md",
         "provider": "commandcode",
-        "model": "deepseek/deepseek-v4.1-flash",
+        "model": "deepseek/deepseek-v4.1-flash-fast",
         "thinking": "high",
         "tools": [
           "read",
@@ -66,7 +66,7 @@
       "role": "Own the ticket end to end: propose, answer dev2 and dev3, implement, land, close, and report once.",
       "system_prompt_file": "rooms/templates/dev-room-5/prompts/dev1.md",
       "provider": "commandcode",
-      "model": "deepseek/deepseek-v4.1-flash",
+      "model": "deepseek/deepseek-v4.1-flash-fast",
       "thinking": "high",
       "tools": [
         "read",

@@ -430,11 +430,12 @@ test("every dev-room prompt forbids shell file reads and unknown lead handles", 
 });
 
 /**
- * `dev-room-5` is `dev-room-4` with one seat's model changed, so an edit to either copy that is not that
- * change is a divergence nobody declared. The prompts are pinned equal, and the roster is read back through
- * the loader so dev1 and dev3 are held to the models they inherited rather than to whatever this file says.
+ * `dev-room-5` is `dev-room-4` with dev1 and dev2 moved to faster-serving models, so an edit to either copy
+ * that is not that change is a divergence nobody declared. The prompts are pinned equal, and the roster is
+ * read back through the loader so dev3 is held to the model it inherited rather than to whatever this file
+ * says.
  */
-test("dev-room-5 is dev-room-4 with dev2 on a different model and nothing else (#175 follow-up)", async () => {
+test("dev-room-5 is dev-room-4 with dev1 and dev2 moved to faster models and nothing else (#175 follow-up)", async () => {
   for (const role of ["dev1", "dev2", "dev3"]) {
     const four = await readFile(join(templatesDir, "dev-room-4", "prompts", `${role}.md`), "utf8");
     const five = await readFile(join(templatesDir, "dev-room-5", "prompts", `${role}.md`), "utf8");
@@ -445,13 +446,15 @@ test("dev-room-5 is dev-room-4 with dev2 on a different model and nothing else (
   const five = await loadConfig(join(templatesDir, "dev-room-5", "template.yaml"), process.cwd());
   const seat = (cfg: typeof four, id: string) => cfg.allAgents.find((agent) => agent.id === id);
 
-  expect(seat(five, "dev2")?.model).toBe("z-ai/glm-5.3-flashx");
+  expect(seat(five, "dev1")?.provider).toBe("commandcode");
+  expect(seat(five, "dev1")?.model).toBe("deepseek/deepseek-v4.1-flash-fast");
   expect(seat(five, "dev2")?.provider).toBe("commandcode");
-  expect(seat(five, "dev2")?.thinking).toBe(seat(four, "dev2")?.thinking);
-  for (const id of ["dev1", "dev3"]) {
-    expect(seat(five, id)?.model).toBe(seat(four, id)?.model);
+  expect(seat(five, "dev2")?.model).toBe("z-ai/glm-5.3-flashx");
+  for (const id of ["dev1", "dev2"]) {
     expect(seat(five, id)?.thinking).toBe(seat(four, id)?.thinking);
   }
+  expect(seat(five, "dev3")?.model).toBe(seat(four, "dev3")?.model);
+  expect(seat(five, "dev3")?.thinking).toBe(seat(four, "dev3")?.thinking);
   expect(five.config.max_hops).toBe(four.config.max_hops);
   expect(five.config.turn_timeout_ms).toBe(four.config.turn_timeout_ms);
   expect(five.config.unattended_turns).toBe(four.config.unattended_turns);
