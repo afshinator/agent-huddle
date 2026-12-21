@@ -1911,9 +1911,10 @@ reading stdin is allowed when the segment feeding it is read-only (`rg`, `grep`,
 log|show|diff|status|grep`), and allowed for a gate or build step (`bun test|run|build`, `npm|pnpm|yarn
 test|run`, `tsc`, `vitest`, `pytest`, `make`, `gh pr`, `cargo|go test`) only when the command sets `set -o
 pipefail`. Everything else, including a producer the classifier cannot place, a bare `head` with no pipe, and a
-pipe into a redirect, still names the pipe rule. **Why:** the blanket rule refused 28 calls in one run and
-changed no behaviour, because for search output no command flag does what `| head` does (`-m` caps per file), and
-it also refused the `set -o pipefail` form the prompts themselves prescribe. **Rejected:** keeping the blanket
+pipe into a redirect, still names the pipe rule. **Why:** the blanket rule refused the operator rules
+repeatedly in one live run and changed no behaviour, because for search output no command flag does what `| head`
+does (`-m` caps per file), and it also refused the `set -o pipefail` form the prompts themselves prescribe.
+**Rejected:** keeping the blanket
 rule and adding another prompt line - the run had both and the refusals bought nothing; auto-rewriting the
 command - the safe subset is one shape and the guard is a refusal, not a shell. **Cost, accepted:** a gate
 piped without `pipefail` is now the only way to hide a failing step, so a seat that omits it is still refused.
