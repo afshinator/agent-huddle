@@ -663,7 +663,7 @@ describe("TurnLoop", () => {
 
         expect(pi.calls.filter((c) => c.op === "prompt").map((c) => c.agentId)).toEqual(["lead", "dev1"]);
         const notices = (await msgs()).filter((m) => m.kind === "notice").map((m) => m.text);
-        expect(notices.some((t) => t.includes("settle timeout"))).toBe(true);
+        expect(notices).toContain("agent lead: settle timeout after 0.3s");
         // the text that did stream is the record of the turn, not an empty message
         const leadMsg = (await msgs()).find((m) => m.kind === "agent" && m.from === "lead");
         expect(leadMsg?.text).toContain("@dev1 tally the docs");
@@ -692,12 +692,12 @@ describe("TurnLoop", () => {
 
   test("a turn timeout is reported as a timeout, not a failure", async () => {
     await harness(async ({ loop, pi, msgs }) => {
-      pi.failOn("waitForSettled", new Error("settle timeout after 5000ms"));
+      pi.failOn("waitForSettled", new Error("settle timeout after 5s"));
 
       const result = await loop.submit("@lead go");
       expect(result.status).toBe("halted");
       const notice = (await msgs()).find((m) => m.kind === "notice")!;
-      expect(notice.text).toBe("agent lead: settle timeout after 5000ms");
+      expect(notice.text).toBe("agent lead: settle timeout after 5s");
       expect(notice.text).not.toContain("failed");
     });
   });

@@ -20,6 +20,7 @@ import { agentEnv, providerEnvNames } from "../agent-env";
 import { linkOperatorTools } from "../tool-availability";
 import { roomHandlesFromConfig } from "../room-guard";
 import { errorMessage } from "../errors";
+import { formatDuration } from "../duration";
 import { shellWord } from "../shell";
 import type { Debug } from "../debug";
 
@@ -671,7 +672,7 @@ export class RealPiAgentClient implements PiAgentClient {
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pendingCommands.delete(id);
-        reject(new Error(`pi command ${String(cmd.type)} timed out after ${timeoutMs}ms`));
+        reject(new Error(`pi command ${String(cmd.type)} timed out after ${formatDuration(timeoutMs)}`));
       }, timeoutMs);
       this.pendingCommands.set(id, { agentId: agent.id, resolve, reject, timer });
       agent.child.stdin.write(JSON.stringify(full) + "\n", (err) => {
