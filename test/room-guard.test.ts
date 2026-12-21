@@ -464,6 +464,37 @@ describe("the extension registers the two guards", () => {
     }
   });
 
+  test("a design proposal without a request word still gets the reply reminder", () => {
+    process.env.AH_AGENT_ID = "dev2";
+    process.env.AH_AGENT_HANDLE = "dev2";
+    process.env.AH_ROOM_HANDLES = "dev1,dev2,dev3";
+    try {
+      const { api, handlers } = fakePi();
+      roomGuard(api);
+      const settle = handlers.agent_before_settle!;
+      const event = {
+        entries: [],
+        context: {
+          contextMessages: [
+            {
+              role: "user",
+              content: [{ type: "text", text: "dev1 (19:15:45 · HEAD 3d47ca1): @dev2 design proposal\n\n**Proposed change / files.**" }],
+            },
+            { role: "assistant", content: [{ type: "text", text: "design holds" }] },
+          ],
+        },
+      };
+      const result = settle(event) as { entries: Array<{ content: string }>; continue: boolean };
+      expect(result.continue).toBe(true);
+      expect(result.entries[0]).toMatchObject({ type: "custom_message", customType: "room-mention-reminder" });
+      expect(result.entries[0].content).toContain("@dev1");
+    } finally {
+      delete process.env.AH_AGENT_ID;
+      delete process.env.AH_AGENT_HANDLE;
+      delete process.env.AH_ROOM_HANDLES;
+    }
+  });
+
   test("a peer acknowledgement or evidence note does not trigger the reply reminder (#163)", () => {
     process.env.AH_AGENT_ID = "dev1";
     process.env.AH_AGENT_HANDLE = "dev1";

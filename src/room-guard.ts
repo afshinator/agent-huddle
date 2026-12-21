@@ -645,7 +645,7 @@ export function lastAssistantText(messages: readonly unknown[]): string {
 }
 
 /** Request cues that distinguish a peer hand-off from an acknowledgement or status reply (#163). */
-const PEER_REQUEST = /\b(?:please|review|re-review|code-review|check|verify|confirm|fix|implement|respond|reply|answer|give|send|provide|state|summari[sz]e|tell|show|look|read|decide|sign[- ]?off)\b|(?:can|could|would|will)\s+you\b/i;
+const PEER_REQUEST = /\b(?:please|review|re-review|code-review|design\s+proposal|check|verify|confirm|fix|implement|respond|reply|answer|give|send|provide|state|summari[sz]e|tell|show|look|read|decide|sign[- ]?off)\b|(?:can|could|would|will)\s+you\b/i;
 
 /** The peer whose labelled request to this seat is the last user message before the reply, or null (#163). */
 function peerRequestSender(messages: readonly unknown[], handles: readonly string[], self: string | null): string | null {
