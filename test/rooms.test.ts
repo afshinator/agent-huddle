@@ -416,6 +416,13 @@ test("every dev prompt says which pipeline hides a status and which one is allow
   }
 });
 
+test("every dev-room-4 prompt says quoted evidence still dispatches (#177)", async () => {
+  for (const role of ["dev1", "dev2", "dev3"]) {
+    const text = await readFile(join(templatesDir, "dev-room-4", "prompts", `${role}.md`), "utf8");
+    expect(text.split("\n").filter((line) => line === QUOTED_EVIDENCE_LINE)).toHaveLength(1);
+  }
+});
+
 test("every dev-room prompt forbids shell file reads and unknown lead handles", async () => {
   for (const template of ["dev-room", "dev-room-2", "dev-room-3", "dev-room-4", "dev-room-free", "dev-room-5"]) {
     for (const role of ["dev1", "dev2", "dev3"]) {
@@ -429,17 +436,19 @@ test("every dev-room prompt forbids shell file reads and unknown lead handles", 
   }
 });
 
+const QUOTED_EVIDENCE_LINE = "- **Quoted evidence still dispatches.** A peer's handle inside a probe string, an inline code span, a quote or a fenced block calls that seat; write the name bare inside quotes and fences when you are quoting evidence.";
+
 /**
  * `dev-room-5` is `dev-room-4` with dev1 and dev2 moved to faster-serving models, so an edit to either copy
- * that is not that change is a divergence nobody declared. The prompts are pinned equal, and the roster is
- * read back through the loader so dev3 is held to the model it inherited rather than to whatever this file
- * says.
+ * that is not that change is a divergence nobody declared. The prompts are pinned equal except for the one
+ * declared #177 line in dev-room-4, because dev-room-5 is frozen for its test run; the roster is read back
+ * through the loader so dev3 is held to the model it inherited rather than to whatever this file says.
  */
 test("dev-room-5 is dev-room-4 with dev1 and dev2 moved to faster models and nothing else (#175 follow-up)", async () => {
   for (const role of ["dev1", "dev2", "dev3"]) {
     const four = await readFile(join(templatesDir, "dev-room-4", "prompts", `${role}.md`), "utf8");
     const five = await readFile(join(templatesDir, "dev-room-5", "prompts", `${role}.md`), "utf8");
-    expect(five).toBe(four);
+    expect(four.split("\n").filter((line) => line !== QUOTED_EVIDENCE_LINE).join("\n")).toBe(five);
   }
 
   const four = await loadConfig(join(templatesDir, "dev-room-4", "template.yaml"), process.cwd());

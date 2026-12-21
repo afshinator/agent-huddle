@@ -37,7 +37,7 @@ export interface MentionResolution {
  * the human typed — and a handle inside those words was addressed to nobody by nobody (run `012-repo-dev`).
  * An apostrophe is left alone: it is punctuation inside a word, not a quotation.
  */
-function proseOnly(text: string): string {
+export function proseOnly(text: string): string {
   let fence: string | undefined;
   return text
     .split("\n")
@@ -75,7 +75,8 @@ export function resolveMentions(text: string, config: LoadedConfig): MentionReso
   const unknownHandles: string[] = [];
   // A mention is reported as unknown only when it sits in prose, not inside code; targets still read
   // the raw text, so a backticked `@dev1` dispatches.
-  const prose = new Set([...proseOnly(text).matchAll(MENTION_RE)].map((m) => m.index));
+  const proseText = proseOnly(text);
+  const prose = new Set([...proseText.matchAll(MENTION_RE)].map((m) => m.index));
   for (const m of text.matchAll(MENTION_RE)) {
     const token = m[0];
     // `@testing-library/react` stops at the slash; the rest of the path is what makes it a package
@@ -98,6 +99,11 @@ export function resolveMentions(text: string, config: LoadedConfig): MentionReso
     else if (prose.has(m.index) && !unknownHandles.includes(token)) unknownHandles.push(token);
   }
 
+  // `@@handle` still targets the inner handle once (the raw match above), and the doubled token is
+  // reported so the room hears about the typo instead of silently misreading it (#177).
+  for (const m of proseText.matchAll(/(?<![A-Za-z0-9_.-])@@[A-Za-z0-9_-]+/g)) {
+    if (!unknownHandles.includes(m[0])) unknownHandles.push(m[0]);
+  }
   return { targets, unknownHandles };
 }
 

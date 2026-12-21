@@ -7,6 +7,9 @@ import roomGuard, {
   barePeerMention,
   bashViolation,
   mentionNote,
+  quotedMask,
+  quotedMentionNote,
+  quotedPeerMentions,
   lastAssistantText,
   selfMentionNote,
   selfOnlyMention,
@@ -14,6 +17,7 @@ import roomGuard, {
   type RoomGuardApi,
 } from "../src/room-guard";
 import { noticeSummary } from "../src/chat-stream";
+import { proseOnly } from "../src/router";
 import { RealPiAgentClient } from "../src/real/pi-agent-client-real";
 import { waitUntil } from "./helpers";
 import type { AgentSpec } from "../src/config";
@@ -827,6 +831,99 @@ describe("a failed bash result is clarified on the way out (#178)", () => {
     expect(rewrite("false", "boom\n\nCommand exited with code 1", { isError: false })).toBeUndefined();
     expect(rewrite("false", "boom\n\nCommand exited with code 1", { toolName: "read" })).toBeUndefined();
     expect(rewrite("false", "Command aborted")).toBeUndefined();
+  });
+});
+
+describe("a quoted peer handle still dispatches (#177)", () => {
+  function fakePi(): { api: RoomGuardApi; handlers: Record<string, (event: unknown) => unknown> } {
+    const handlers: Record<string, (event: unknown) => unknown> = {};
+    return { api: { on: (event, handler) => { handlers[event] = handler; } }, handlers };
+  }
+
+  test("the copied quoted mask matches the router's proseOnly on the shared battery", () => {
+    for (const text of [
+      "`@dev1` is the name we use",
+      '"@dev1" was the phrase',
+      "```\n@dev1\n```",
+      "~~~\n@dev2\n~~~",
+      "a lone ` tick and @nobody",
+      'he wrote "half a sentence and @nobody',
+      "the line's own text names @nobody",
+      "see `@dev1` and @dev2 in prose",
+      '```json\n{"delta":"@dev2"}\n```',
+      "text\n```\n@dev1\n```\nafter @dev2",
+    ]) {
+      expect(quotedMask(text)).toBe(proseOnly(text));
+    }
+  });
+
+  test("a peer handle only inside quoted evidence is named, with one reminder per run", () => {
+    process.env.AH_AGENT_ID = "dev3";
+    process.env.AH_AGENT_HANDLE = "dev3";
+    process.env.AH_ROOM_HANDLES = "dev1,dev2,dev3";
+    try {
+      const { api, handlers } = fakePi();
+      roomGuard(api);
+      const settle = handlers.agent_before_settle!;
+      for (const text of [
+        "@dev1 reviewed; the stub embeds `@dev2` stale",
+        '@dev1 reviewed; the stub embeds "@dev2" stale',
+        '@dev1 reviewed;\n```\ndelta: "@dev2"\n```',
+      ]) {
+        handlers.before_agent_start!({});
+        const event = {
+          entries: [],
+          context: { contextMessages: [{ role: "assistant", content: [{ type: "text", text }] }] },
+        };
+        const result = settle(event) as { entries: Array<{ customType: string; content: string }>; continue: boolean };
+        expect(result.continue).toBe(true);
+        expect(result.entries).toHaveLength(1);
+        expect(result.entries[0]).toMatchObject({ type: "custom_message", customType: "room-mention-reminder" });
+        expect(result.entries[0]!.content).toContain("dev2");
+        expect(result.entries[0]!.content).toContain("bare");
+        expect(settle(event)).toBeUndefined();
+      }
+    } finally {
+      delete process.env.AH_AGENT_ID;
+      delete process.env.AH_AGENT_HANDLE;
+      delete process.env.AH_ROOM_HANDLES;
+    }
+  });
+
+  test("a peer addressed in prose gets no quoted reminder", () => {
+    process.env.AH_AGENT_ID = "dev3";
+    process.env.AH_AGENT_HANDLE = "dev3";
+    process.env.AH_ROOM_HANDLES = "dev1,dev2,dev3";
+    try {
+      const { api, handlers } = fakePi();
+      roomGuard(api);
+      const settle = handlers.agent_before_settle!;
+      for (const text of [
+        "@dev1 and @dev2 please review",
+        "@dev2 please review; `@dev2` again",
+        '@dev2 please review and "@dev2" too',
+      ]) {
+        handlers.before_agent_start!({});
+        const event = {
+          entries: [],
+          context: { contextMessages: [{ role: "assistant", content: [{ type: "text", text }] }] },
+        };
+        expect(settle(event)).toBeUndefined();
+      }
+    } finally {
+      delete process.env.AH_AGENT_ID;
+      delete process.env.AH_AGENT_HANDLE;
+      delete process.env.AH_ROOM_HANDLES;
+    }
+  });
+
+  test("quotedPeerMentions needs every occurrence quoted and the note names the peer", () => {
+    expect(quotedPeerMentions("@dev1 see `@dev2`", ["dev1", "dev2", "dev3"], "dev3")).toEqual(["dev2"]);
+    expect(quotedPeerMentions("@dev2 and `@dev2`", ["dev1", "dev2", "dev3"], "dev3")).toEqual([]);
+    expect(quotedPeerMentions("`@dev3` only", ["dev1", "dev2", "dev3"], "dev3")).toEqual([]);
+    expect(quotedMentionNote(["dev2"])).toContain("@dev2");
+    expect(quotedMentionNote(["dev2"])).toContain("dispatched dev2");
+    expect(quotedMentionNote(["dev2"])).toContain("bare");
   });
 });
 

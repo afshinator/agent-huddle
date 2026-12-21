@@ -750,6 +750,35 @@ function mentionsAnyHandle(text: string, handles: readonly string[], self: strin
   return self !== null && mentionsHandle(text, self);
 }
 
+/** The text with fenced blocks, inline code spans and double-quoted strings blanked to spaces, keeping offsets. */
+export function quotedMask(text: string): string {
+  let fence: string | undefined;
+  return text
+    .split("\n")
+    .map((line) => {
+      const marker = /^\s{0,3}(`{3,}|~{3,})/.exec(line)?.[1];
+      if (fence !== undefined) {
+        if (marker !== undefined && marker[0] === fence[0] && marker.length >= fence.length) fence = undefined;
+        return " ".repeat(line.length);
+      }
+      if (marker !== undefined) {
+        fence = marker;
+        return " ".repeat(line.length);
+      }
+      return line.replace(/`[^`]*`|"[^"]*"/g, (span) => " ".repeat(span.length));
+    })
+    .join("\n");
+}
+
+/** Peer handles whose every occurrence sits inside quoted evidence, a code span or a fence (#177). */
+export function quotedPeerMentions(text: string, handles: readonly string[], self: string | null): string[] {
+  if (text === "" || handles.length === 0) return [];
+  const prose = quotedMask(text);
+  return handles.filter(
+    (handle) => handle !== "" && handle !== self && mentionsHandle(text, handle) && !mentionsHandle(prose, handle),
+  );
+}
+
 /** Third-person markers after a bare peer name: a status reference, not an address (#157). */
 const THIRD_PERSON_WORDS = new Set([
   "is",
@@ -895,6 +924,16 @@ export function selfMentionNote(handle: string): string {
   );
 }
 
+/** The note when a peer handle appeared only inside quoted evidence, a code span or a fence (#177). */
+export function quotedMentionNote(peers: readonly string[]): string {
+  const handles = peers.map((peer) => `@${peer}`).join(", ");
+  const names = peers.join(", ");
+  return (
+    `Your last message wrote ${handles} only inside quoted evidence or code, so the room dispatched ${names}. ` +
+    `Write the name ${names} bare inside probes and fences when quoting evidence; a handle in quotes still calls that seat.`
+  );
+}
+
 /**
  * The handles a resolved room config names: the lead when the room has one, then the agents. A handle is the
  * `@`-stripped name the room's messages use, so the guard can tell a bare name from a handle.
@@ -1030,8 +1069,10 @@ export default function roomGuard(pi: RoomGuardApi): void {
     const peer = barePeerMention(text, handles, self);
     const ownHandle = peer === null ? selfOnlyMention(text, handles, self) : null;
     let content: string | null = null;
+    const quoted = quotedPeerMentions(text, handles, self);
     if (peer !== null) content = mentionNote(peer);
     else if (ownHandle !== null) content = selfMentionNote(ownHandle);
+    else if (quoted.length > 0) content = quotedMentionNote(quoted);
     else if (text.trim() !== "" && !mentionsAnyHandle(text, handles, self)) {
       const sender = peerRequestSender(messages, handles, self);
       if (sender !== null) content = replyNote(sender);

@@ -65,6 +65,13 @@ describe("extractMentions", () => {
     });
   });
 
+  test("a doubled @@handle dispatches once and reports the doubled token (#177)", () => {
+    const resolution = resolveMentions("@@dev1 do x", cfg);
+    expect(resolution.targets).toEqual(["dev1"]);
+    expect(resolution.unknownHandles).toEqual(["@@dev1"]);
+    expect(resolveMentions("@@dev1 @dev2", cfg)).toEqual({ targets: ["dev1", "dev2"], unknownHandles: ["@@dev1"] });
+  });
+
   test("known + unknown mention: known kept and unknown reported", () => {
     expect(extractMentions("@dev1 @nobody", cfg)).toEqual(["dev1"]);
     expect(resolveMentions("@dev1 @nobody", cfg).unknownHandles).toEqual(["@nobody"]);
