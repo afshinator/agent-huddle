@@ -13,6 +13,7 @@ import roomGuard, {
   roomHandlesFromConfig,
   type RoomGuardApi,
 } from "../src/room-guard";
+import { noticeSummary } from "../src/chat-stream";
 import { RealPiAgentClient } from "../src/real/pi-agent-client-real";
 import { waitUntil } from "./helpers";
 import type { AgentSpec } from "../src/config";
@@ -751,6 +752,74 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       delete process.env.AH_AGENT_HANDLE;
       delete process.env.AH_ROOM_HANDLES;
     }
+  });
+});
+
+describe("a failed bash result is clarified on the way out (#178)", () => {
+  function rewrite(
+    command: string,
+    text: string,
+    { isError = true, toolName = "bash" }: { isError?: boolean; toolName?: string } = {},
+  ): { content: Array<{ type: string; text: string }> } | undefined {
+    const handlers: Record<string, (event: unknown) => unknown> = {};
+    roomGuard({ on: (event, handler) => { handlers[event] = handler; } });
+    return handlers.tool_result!({
+      toolName,
+      input: { command },
+      content: [{ type: "text", text }],
+      isError,
+    }) as { content: Array<{ type: string; text: string }> } | undefined;
+  }
+  const out = (command: string, text: string) => rewrite(command, text)?.content[0]?.text;
+
+  test("an empty search error becomes no matches, and anything else no output", () => {
+    for (const command of ["rg foo src", "cd app && rg foo src", "grep foo src", "fd thing"]) {
+      expect(out(command, "(no output)\n\nCommand exited with code 1")).toBe("no matches (exit 1)");
+    }
+    expect(out("rg foo src", "(no output)\n\nCommand exited with code 2")).toBe("no matches (exit 2)");
+    for (const command of ["bun test", "ls", "cd repo && ls"]) {
+      expect(out(command, "(no output)\n\nCommand exited with code 1")).toBe("no output (exit 1)");
+    }
+  });
+
+  test("bun's failing tail hoists the (fail) line above the counts under the label", () => {
+    const body = [
+      "(pass) early",
+      "(pass) ok",
+      "error: expect(received).toBe(expected)",
+      "",
+      "Expected: 2",
+      "Received: 1",
+      "",
+      "(fail) probe 178 > a failing assertion [3.50ms]",
+      "",
+      " 0 pass",
+      " 1 fail",
+      " 1 expect() calls",
+      "Ran 1 test across 1 file. [15.00ms]",
+    ].join("\n");
+    const rewritten = out("bun test", `${body}\n\nCommand exited with code 1`)!;
+    expect(rewritten.split("\n")[0]).toBe("(fail) probe 178 > a failing assertion [3.50ms]");
+    expect(rewritten).toContain("Ran 1 test across 1 file. [15.00ms]");
+    expect(rewritten).not.toContain("(pass) early");
+    expect(rewritten.endsWith("\n\nCommand exited with code 1")).toBe(true);
+    expect(noticeSummary(`agent dev1: tool bash failed: ${rewritten}`, 120)).toContain("(fail) probe 178");
+  });
+
+  test("a long matched failure line keeps its trailing assertion inside the notice budget", () => {
+    const errorLine = `error: Assertion details: ${"x".repeat(200)} ASSERTION FAILED`;
+    const rewritten = out("bun test", `(pass) ok\n${errorLine}\nRan 1 test across 1 file. [1.00ms]\n\nCommand exited with code 1`)!;
+    expect(rewritten.split("\n")[0]).toBe(errorLine);
+    expect(noticeSummary(`agent dev1: tool bash failed: ${rewritten}`, 120)).toContain("ASSERTION FAILED");
+  });
+
+  test("a markerless failure hoists the final body line, and other results pass through", () => {
+    const rewritten = out("false", "alpha\nbeta\ngamma\n\nCommand exited with code 1")!;
+    expect(rewritten.split("\n")[0]).toBe("gamma");
+    expect(rewritten).toContain("alpha");
+    expect(rewrite("false", "boom\n\nCommand exited with code 1", { isError: false })).toBeUndefined();
+    expect(rewrite("false", "boom\n\nCommand exited with code 1", { toolName: "read" })).toBeUndefined();
+    expect(rewrite("false", "Command aborted")).toBeUndefined();
   });
 });
 

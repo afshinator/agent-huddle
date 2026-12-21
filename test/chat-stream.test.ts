@@ -24,7 +24,7 @@ describe("a failure notice fits the room's width (#116)", () => {
   test("a multiline reason keeps its first line, cut to the budget, with one ellipsis", () => {
     const summary = noticeSummary("first line that goes on and on and on and on and on\nsecond\nthird", WIDTH);
     expect(summary.split("\n")).toHaveLength(1);
-    expect(summary.endsWith("…")).toBe(true);
+    expect(summary).toContain("…");
     expect(summary.length).toBeLessThanOrEqual(budget(WIDTH));
   });
 
@@ -36,7 +36,16 @@ describe("a failure notice fits the room's width (#116)", () => {
     const long = "x".repeat(400);
     const summary = noticeSummary(long, WIDTH);
     expect(summary.length).toBeLessThanOrEqual(budget(WIDTH));
-    expect(summary.endsWith("…")).toBe(true);
+    expect(summary).toContain("…");
+  });
+
+  test("a line over the budget keeps its tail, so a trailing assertion survives the cut", () => {
+    const long = `error: Assertion details: ${"x".repeat(200)} ASSERTION FAILED`;
+    const summary = noticeSummary(long, 120);
+    expect(summary.length).toBeLessThanOrEqual(budget(120));
+    expect(summary).toContain("error: Assertion");
+    expect(summary).toContain("ASSERTION FAILED");
+    expect(summary).toContain("…");
   });
 
   test("a short first line still earns its ellipsis when more lines were dropped", () => {

@@ -48,7 +48,8 @@ export function roomLine(
  * The two notice builders in the coordinator are the only callers, and only because those failures already
  * write their whole reason to the agent's pane and `log.jsonl` first — the notice is the one copy the room
  * can afford to shorten. The budget comes from the same `roomLine` the printer uses, so the test asserts
- * the line the human sees rather than a substring of the text. `…` appears only when something was lost.
+ * the line the human sees rather than a substring of the text. `…` appears only when something was lost, and a
+ * line over budget keeps both its head and its tail so the end of a failure survives the cut.
  *
  * Deliberately not applied to every notice: the room-fault and hop-limit notices end on the instruction
  * that is the reason they exist, so shortening them would delete what they were for.
@@ -58,6 +59,12 @@ export function noticeSummary(text: string, width: number): string {
   const multiline = text.includes("\n");
   const budget = Math.max(1, width - roomLine("room", stampNow(), "· ").length);
   if (!multiline && first.length <= budget) return first;
+  if (first.length > budget) {
+    if (budget <= 1) return "…";
+    const head = Math.ceil((budget - 1) * 0.6);
+    const tail = budget - 1 - head;
+    return `${first.slice(0, head)}…${tail > 0 ? first.slice(-tail) : ""}`;
+  }
   return `${first.slice(0, Math.max(0, budget - 1))}…`;
 }
 

@@ -1793,7 +1793,7 @@ describe("a failure notice is bounded to the room's width (#116)", () => {
       expect(printed).toHaveLength(1);
       const visible = printed[0]!.trimEnd();
       expect(visible.split("\n")).toHaveLength(1);
-      expect(visible.endsWith("…")).toBe(true);
+      expect(visible).toContain("…");
       expect(visible.length).toBeLessThanOrEqual(WIDTH);
 
       // The full reason stays where the ticket says it does: the agent's pane and its machine log.
@@ -1817,7 +1817,7 @@ describe("a failure notice is bounded to the room's width (#116)", () => {
       expect(printed).toHaveLength(1);
       const visible = printed[0]!.trimEnd();
       expect(visible.split("\n")).toHaveLength(1);
-      expect(visible.endsWith("…")).toBe(true);
+      expect(visible).toContain("…");
       expect(visible.length).toBeLessThanOrEqual(WIDTH);
 
       const log = await waitForText(join(dir, "agents", "lead", "log.jsonl"), "third line", 5_000);
@@ -1845,7 +1845,7 @@ describe("a failure notice is bounded to the room's width (#116)", () => {
       expect(printed).toHaveLength(1);
       const visible = printed[0]!.trimEnd();
       expect(visible.split("\n")).toHaveLength(1);
-      expect(visible.endsWith("…")).toBe(true);
+      expect(visible).toContain("…");
       expect(visible.length).toBeLessThanOrEqual(WIDTH);
 
       const pane = await waitForText(join(dir, "agents", "lead", "output.log"), "third line", 5_000);
@@ -1874,7 +1874,7 @@ describe("a failure notice is bounded to the room's width (#116)", () => {
       pi.toolFailed("lead", "write", DUMP, { toolCallId: "c116c" });
       await waitUntil(() => out.some((line) => line.includes("tool write failed")), 5_000);
       const visible = out.find((line) => line.includes("tool write failed"))!.trimEnd();
-      expect(visible.endsWith("…")).toBe(true);
+      expect(visible).toContain("…");
       expect(visible.length).toBeLessThanOrEqual(70);
 
       await coordinator.shutdown();

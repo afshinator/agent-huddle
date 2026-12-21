@@ -926,9 +926,59 @@ interface ToolCallEvent {
   toolName?: unknown;
   input?: { command?: unknown };
 }
+interface ToolResultEvent {
+  toolName?: unknown;
+  input?: { command?: unknown };
+  content?: unknown;
+  isError?: unknown;
+}
 interface BoundaryEvent {
   entries?: unknown[];
   context?: { contextMessages?: unknown };
+}
+
+/** The line a failed command's output names as the failure; the last match in the tail wins. */
+const FAILURE_LINE = /^(?:error:|\(fail\)|AssertionError|FAIL\b|✗|not ok\b)/;
+const RESULT_TAIL_LINES = 10;
+const EMPTY_ERROR = /^\(no output\)\n\nCommand exited with code (\d+)$/;
+const EXIT_TRAILER = /\n\nCommand exited with code \d+$/;
+
+/** The last non-empty segment's command, so `cd x && rg` is judged as `rg`. */
+function lastCommandBin(command: string): string | null {
+  let bin: string | null = null;
+  for (const raw of segments(command)) {
+    const segment = raw.trim();
+    if (segment === "") continue;
+    bin = head(segment)?.bin ?? bin;
+  }
+  return bin;
+}
+
+/** The rewrite a failed bash result gets on the way out, or `null` when it is left alone. */
+export function bashErrorResult(event: ToolResultEvent): string | null {
+  if (event.toolName !== "bash" || event.isError !== true) return null;
+  const text = contentText(event.content);
+  const empty = EMPTY_ERROR.exec(text);
+  if (empty !== null) {
+    const bin = lastCommandBin(String(event.input?.command ?? ""));
+    const label = bin === "rg" || bin === "grep" || bin === "fd" ? "no matches" : "no output";
+    return `${label} (exit ${empty[1]})`;
+  }
+  const trailer = EXIT_TRAILER.exec(text);
+  if (trailer === null) return null;
+  const body = text.slice(0, trailer.index);
+  const lines = body.split("\n");
+  const tail = lines.slice(-RESULT_TAIL_LINES);
+  let hoist = tail.length - 1;
+  for (let i = tail.length - 1; i >= 0; i -= 1) {
+    if (FAILURE_LINE.test(tail[i]!)) {
+      hoist = i;
+      break;
+    }
+  }
+  const first = tail[hoist]!;
+  const rest = tail.filter((_, i) => i !== hoist);
+  return `${[first, ...rest].join("\n")}${text.slice(trailer.index)}`;
 }
 
 export default function roomGuard(pi: RoomGuardApi): void {
@@ -964,6 +1014,12 @@ export default function roomGuard(pi: RoomGuardApi): void {
     if (times < 2) return { block: true, reason: `${violation} (refused once this turn)` };
     closed = true;
     return { block: true, reason: `${violation} (refused twice this turn) ${BASH_CLOSED_NOTE}` };
+  });
+
+  pi.on("tool_result", (event) => {
+    const text = bashErrorResult(event as ToolResultEvent);
+    if (text === null) return undefined;
+    return { content: [{ type: "text", text }] };
   });
 
   pi.on("agent_before_settle", (event) => {
