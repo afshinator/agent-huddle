@@ -12,6 +12,7 @@
 import { spawnSync } from "node:child_process";
 import { appendFileSync, readFileSync } from "node:fs";
 import { frameMessage, type Action, InputBuffer } from "./input-buffer";
+import { formatDuration } from "./duration";
 import { ACK_TIMEOUT_MS, parseAck } from "./input-ack";
 import { INPUT_ROWS } from "./layout";
 
@@ -76,7 +77,7 @@ export function herdrSend(roomPane: string, opts: SendOptions = {}): (line: stri
       const timedOut = (result.error as NodeJS.ErrnoException).code === "ETIMEDOUT";
       write(
         timedOut
-          ? `input strip: herdr did not answer in ${timeout}ms — the line may or may not have arrived\n`
+          ? `input strip: herdr did not answer in ${formatDuration(timeout)} — the line may or may not have arrived\n`
           : `input strip: herdr did not take the line: ${result.error.message}\n`,
       );
       return;

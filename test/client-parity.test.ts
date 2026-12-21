@@ -319,7 +319,7 @@ describe("PiAgentClient parity", () => {
       fake.script(dev1.id, [{ hold: true }]);
       const fakeTimeout = await timeoutOf(fake, dev1.id);
 
-      expect(realTimeout).toBe("rejected: settle timeout after 250ms");
+      expect(realTimeout).toBe("rejected: settle timeout after 0.25s");
       expect(fakeTimeout).toBe(realTimeout);
     } finally {
       await rm(dir, { recursive: true, force: true });

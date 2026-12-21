@@ -7,6 +7,7 @@
  * copy's mistake (#88).
  */
 import type { SettledResult } from "./pi-agent-client";
+import { formatDuration } from "../duration";
 
 export type StreamingBehavior = "followUp" | "steer";
 
@@ -26,7 +27,7 @@ export async function awaitSettle(settle: Promise<SettledResult>, timeoutMs: num
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     return await new Promise<SettledResult>((resolve, reject) => {
-      timer = setTimeout(() => reject(new Error(`settle timeout after ${timeoutMs}ms`)), timeoutMs);
+      timer = setTimeout(() => reject(new Error(`settle timeout after ${formatDuration(timeoutMs)}`)), timeoutMs);
       settle.then(resolve, reject);
     });
   } finally {

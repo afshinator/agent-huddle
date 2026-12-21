@@ -292,7 +292,7 @@ describe("Coordinator chat stream (#63)", () => {
       // prose arrives, then the wait for the settle fails. A settle timeout salvages what the agent wrote as a
       // message (`src/turn-loop.ts`), so the room shows it — once, whole, as its own block (#131).
       pi.script("dev1", [{ deltas: ["reading the footer"], hold: true }]);
-      pi.failOn("waitForSettled", new Error("settle timeout after 80ms"), 1, 1);
+      pi.failOn("waitForSettled", new Error("settle timeout after 0.08s"), 1, 1);
 
       await coordinator.boot();
 

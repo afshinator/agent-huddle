@@ -206,7 +206,7 @@ describe("a send that fails says so, and the reader keeps reading (#126)", () =>
     });
     send("hello");
     expect(said).toHaveLength(1);
-    expect(said[0]).toContain("may or may not have arrived");
+    expect(said[0]).toBe("input strip: herdr did not answer in 0.05s — the line may or may not have arrived\n");
   });
 
   test("a send that cannot start names the cause instead of a colon", () => {
