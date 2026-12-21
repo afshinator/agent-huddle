@@ -108,6 +108,17 @@ describe("PaneInbox", () => {
     });
   });
 
+  test("a file truncated and regrown past the tracked offset keeps the new line whole (#167)", async () => {
+    await harness(async ({ inbox, lines, path }) => {
+      await writeFile(path, "old relay contents\n", "utf8");
+      await inbox.track("relay", path);
+      await writeFile(path, "", "utf8");
+      await appendFile(path, "boot-window line longer than the old offset\n", "utf8");
+      await inbox.pollOnce();
+      expect(lines).toEqual([["relay", "boot-window line longer than the old offset"]]);
+    });
+  });
+
   test("restart does not replay lines that were already there", async () => {
     await harness(async ({ inbox, lines, path }) => {
       await writeFile(path, "typed before boot\n", "utf8");
