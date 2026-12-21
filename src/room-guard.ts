@@ -22,7 +22,7 @@
 /** What a `tool_call` block says for the read-a-file rules. */
 const READ_RULE = "use the `read` tool for file contents and slices, not `cat`, `head`, `tail` or `sed -n`";
 const PIPE_RULE =
-  "limit command output with the command's own flags (`git log -n N`), never `| head`/`| tail`; the read tool is for files, not for trimming pipes";
+  "limit command output with the command's own flags (`git log -n N`), never `| head`/`| tail`; the read tool is for files, not for trimming pipes. Remove the pipe and rerun with the command's own limit flag.";
 const RG_RULE = "use `rg`, not `grep -r`";
 const FD_RULE = "use `fd`, not `find`";
 const BUN_E_RULE = "use `bun -e`, not `node -e`";
@@ -158,6 +158,45 @@ function head(segment: string): { bin: string; args: string[] } | null {
   while (i < tokens.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(tokens[i]!)) i += 1;
   if (i >= tokens.length) return null;
   return { bin: binaryOf(tokens[i]!), args: tokens.slice(i + 1) };
+}
+
+/** The first non-option file operand of cat. */
+function firstFile(args: readonly string[]): string | null {
+  for (const arg of args) {
+    if (arg === "" || arg === "-" || arg.startsWith("-")) continue;
+    return arg;
+  }
+  return null;
+}
+
+/** The last non-option file operand of sed. */
+function lastFile(args: readonly string[]): string | null {
+  let found: string | null = null;
+  for (const arg of args) {
+    if (arg === "" || arg === "-" || arg.startsWith("-")) continue;
+    found = arg;
+  }
+  return found;
+}
+
+/** The line count of a head invocation, when one is stated. */
+function headLimit(args: readonly string[]): string | null {
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i]!;
+    if ((arg === "-n" || arg === "--lines") && /^\d+$/.test(args[i + 1] ?? "")) return args[i + 1]!;
+    const match = /^-(?:n)?(\d+)$/.exec(arg) ?? /^--lines=(\d+)$/.exec(arg);
+    if (match !== null) return match[1]!;
+  }
+  return null;
+}
+
+/** The read-tool arguments behind a refused file slice. */
+function readHint(path: string | null, offset?: string, limit?: string): string {
+  if (path === null) return "";
+  const args = [`path=${JSON.stringify(path)}`];
+  if (offset !== undefined) args.push(`offset=${offset}`);
+  if (limit !== undefined) args.push(`limit=${limit}`);
+  return `; call \`read\` with ${args.join(", ")}`;
 }
 
 /** The file operands of a head/tail segment, skipping options and shell redirections (#161). */
@@ -541,16 +580,27 @@ export function bashViolation(command: string): string | null {
     const { bin, args } = first;
     if (bin === "cat") {
       // A redirect writes; a heredoc body is quoted data and is not inspected.
-      if (!flat.includes(">") && !flat.includes("<<")) return `${REASON_PREFIX}${READ_RULE}`;
+      if (!flat.includes(">") && !flat.includes("<<")) return `${REASON_PREFIX}${READ_RULE}${readHint(firstFile(args))}`;
       continue;
     }
     if (bin === "head" || bin === "tail") {
-      return fileOperands(args).length > 0 ? `${REASON_PREFIX}${READ_RULE}` : `${REASON_PREFIX}${PIPE_RULE}`;
+      const files = fileOperands(args);
+      if (files.length > 0) {
+        const limit = bin === "head" ? headLimit(args) : null;
+        return `${REASON_PREFIX}${READ_RULE}${readHint(files[0]!, undefined, limit ?? undefined)}`;
+      }
+      return `${REASON_PREFIX}${PIPE_RULE}`;
     }
     if (bin === "sed") {
       const quiet = args.some((a) => a === "-n" || a === "--quiet" || a === "--silent");
       const inPlace = args.some((a) => a.startsWith("--in-place") || /^-[a-zA-Z]*i/.test(a));
-      if (quiet && !inPlace) return `${REASON_PREFIX}${READ_RULE}`;
+      if (quiet && !inPlace) {
+        const path = lastFile(args);
+        const range = args.map((a) => /^(\d+)(?:,(\d+))?p$/.exec(a)).find((m) => m !== null) ?? null;
+        const offset = range ? range[1]! : undefined;
+        const limit = range?.[2] !== undefined ? String(Number(range[2]) - Number(range[1]) + 1) : undefined;
+        return `${REASON_PREFIX}${READ_RULE}${readHint(path, offset, limit)}`;
+      }
       continue;
     }
     if (bin === "grep" && args.some((a) => /^-[a-zA-Z]*[rR]/.test(a) || a === "--recursive" || a === "--dereference-recursive")) {
@@ -594,6 +644,9 @@ export function lastAssistantText(messages: readonly unknown[]): string {
   return contentText(message?.content);
 }
 
+/** Request cues that distinguish a peer hand-off from an acknowledgement or status reply (#163). */
+const PEER_REQUEST = /\b(?:please|review|re-review|code-review|check|verify|confirm|fix|implement|respond|reply|answer|give|send|provide|state|summari[sz]e|tell|show|look|read|decide|sign[- ]?off)\b|(?:can|could|would|will)\s+you\b/i;
+
 /** The peer whose labelled request to this seat is the last user message before the reply, or null (#163). */
 function peerRequestSender(messages: readonly unknown[], handles: readonly string[], self: string | null): string | null {
   if (self === null || self === "" || handles.length === 0) return null;
@@ -612,6 +665,8 @@ function peerRequestSender(messages: readonly unknown[], handles: readonly strin
   const sender = match[1]!;
   if (sender === "lead" || sender === "supervisor" || sender === self) return null;
   if (!handles.includes(sender) || !mentionsHandle(userText, self)) return null;
+  const trimmed = userText.trim();
+  if (!PEER_REQUEST.test(trimmed) && !/\?["'”’]*$/.test(trimmed)) return null;
   return sender;
 }
 
@@ -773,7 +828,8 @@ export function mentionNote(peer: string): string {
 function replyNote(peer: string): string {
   return (
     `The room dispatches only on a handle, and your last message carried none: nobody received it. ` +
-    `If you meant to answer ${peer}, send one line that carries @${peer}; a status note needs no reply.`
+    `If you meant to answer ${peer}, send one line that carries @${peer}; if you meant the human, carry no handle; ` +
+    `a status note needs no reply.`
   );
 }
 

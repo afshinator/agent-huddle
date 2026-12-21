@@ -30,6 +30,10 @@ describe("the tool rule in a bash command", () => {
     ]) {
       expect(bashViolation(command)).toContain("`read` tool");
     }
+    expect(bashViolation("cat package.json")).toContain('`read` with path="package.json"');
+    expect(bashViolation("head -n 20 file.ts")).toContain('`read` with path="file.ts", limit=20');
+    expect(bashViolation("tail -20 build.log")).toContain('`read` with path="build.log"');
+    expect(bashViolation("sed -n '1,60p' path/file.ts")).toContain('`read` with path="path/file.ts", offset=1, limit=60');
   });
 
   test("pipe and stdin truncation name the command's own flags, not the read tool (#161)", () => {
@@ -61,6 +65,7 @@ describe("the tool rule in a bash command", () => {
     ]) {
       expect(bashViolation(command)).toContain("limit command output");
       expect(bashViolation(command)).not.toContain("`read` tool");
+      expect(bashViolation(command)).toContain("Remove the pipe");
     }
     expect(bashViolation("git log -n 20")).toBeNull();
   });
@@ -452,6 +457,36 @@ describe("the extension registers the two guards", () => {
         },
       };
       expect(settle(empty)).toBeUndefined();
+    } finally {
+      delete process.env.AH_AGENT_ID;
+      delete process.env.AH_AGENT_HANDLE;
+      delete process.env.AH_ROOM_HANDLES;
+    }
+  });
+
+  test("a peer acknowledgement or evidence note does not trigger the reply reminder (#163)", () => {
+    process.env.AH_AGENT_ID = "dev1";
+    process.env.AH_AGENT_HANDLE = "dev1";
+    process.env.AH_ROOM_HANDLES = "dev1,dev2,dev3";
+    try {
+      const { api, handlers } = fakePi();
+      roomGuard(api);
+      const settle = handlers.agent_before_settle!;
+      for (const peerText of [
+        "dev2 (14:35:27 · HEAD bbafe9f): @dev1 Accepted. The overreach was mine.",
+        "dev2 (14:34:29 · HEAD bbafe9f): @dev1 Evidence: #23's acceptance criteria require browser measurement, and this checkout has no browser tool.",
+      ]) {
+        const event = {
+          entries: [],
+          context: {
+            contextMessages: [
+              { role: "user", content: [{ type: "text", text: peerText }] },
+              { role: "assistant", content: [{ type: "text", text: "Verdict for the lead: the peer argument does not hold." }] },
+            ],
+          },
+        };
+        expect(settle(event)).toBeUndefined();
+      }
     } finally {
       delete process.env.AH_AGENT_ID;
       delete process.env.AH_AGENT_HANDLE;
