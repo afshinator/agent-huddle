@@ -9,9 +9,10 @@ review.
 
 - All `agent-huddle` findings from the reviewed runs (`004-friday3`, `005-friday4`, `021-saturday1`) are
   closed.
-- `afshin-me` #26 remains open and needs a human decision about the Playwright measurement.
-- No fresh room has validated the landed fixes live. The next validation run should use `dev-room-4` on
-  current `main`.
+- The earlier `afshin-me` ticket about the Playwright measurement is closed; new open work is the W2
+  tickets.
+- A fresh `dev-room-4` room was launched on current `main` to validate the landed fixes; its result is
+  pending.
 - Behavior observations with no ticket action remain listed below for the next review.
 
 ## Findings from reviewed runs
@@ -29,11 +30,11 @@ review.
 | [#162](https://github.com/afshinator/agent-huddle/issues/162) — erase chords concatenate handles | [021-saturday1](runs/2026-12-19-021-saturday1.md) | `InputBuffer` handles Option+Delete, `Ctrl-W` and `Ctrl-U`; tests in `test/input-buffer.test.ts`; merged [PR #165](https://github.com/afshinator/agent-huddle/pull/165), artifact `ci-check` | Closed; live validation pending |
 | [#163](https://github.com/afshinator/agent-huddle/issues/163) — peer review replies get no reminder | [021-saturday1](runs/2026-12-19-021-saturday1.md) | Guard nudges a handle-less reply after a peer request and names the sender; tests in `test/room-guard.test.ts`; merged [PR #166](https://github.com/afshinator/agent-huddle/pull/166), artifact `ci-check`; dev3 replay triggers review replies and leaves human answers quiet | Closed; live validation pending |
 | [#164](https://github.com/afshinator/agent-huddle/issues/164) — status-answer shapes still trigger reminder after #157 | [021-saturday1](runs/2026-12-19-021-saturday1.md) | Status classification treats sentence-start `found` and `and` as status prose; tests in `test/room-guard.test.ts`; merged [PR #166](https://github.com/afshinator/agent-huddle/pull/166); replay suppresses recorded reminders | Closed; live validation pending |
-| [afshin-me #26](https://github.com/afshinator/afshin-me/issues/26) — how the theme-switch Playwright measurement runs without a Playwright dependency | [005-friday4](runs/2026-12-19-005-friday4.md) | No code change in `agent-huddle`; decision remains with the human in `afshin-me` | Open |
+| [afshin-me #26](https://github.com/afshinator/afshin-me/issues/26) — how the theme-switch Playwright measurement runs without a Playwright dependency | [005-friday4](runs/2026-12-19-005-friday4.md) | No code change in `agent-huddle`; decision landed in `afshin-me` | Closed by [001-sunday1](runs/2026-12-20-001-sunday1.md) |
 
 ## Live validation run 001-sunday1
 
-First live room on [dev-room-4](runs/2026-12-20-001-sunday1.md). Findings from the initial review snapshot:
+Live room on [dev-room-4](runs/2026-12-20-001-sunday1.md). Findings from the initial review snapshot:
 
 | Finding | Action | Result |
 | --- | --- | --- |
@@ -41,9 +42,8 @@ First live room on [dev-room-4](runs/2026-12-20-001-sunday1.md). Findings from t
 | Dev1 wrote `@lead` in the no-lead room and produced unknown-handle notices | Dev-room prompts now state the human has no handle and forbid lead handles; the guard reminder tells a human answer to carry no handle | Prompt and guard tests pass; the room kept boot-time rules, so fresh-room validation is pending |
 | The #163 reminder fired on dev2's acknowledgement and dev1's report to the human | The peer-reply reminder now requires the labelled peer message to ask for work | Tests cover acknowledgements and evidence notes; the room kept boot-time rules, so fresh-room validation is pending |
 
-The run reached `DONE` at `2026-12-21T01:03:53Z` and closed W1c issues `#20`–`#27`; shell
-refusals and the old peer-reply reminders continued through the run because it booted before the
-fixes. See [the run note](runs/2026-12-20-001-sunday1.md).
+The run reached `DONE` and closed the W1c issues; shell refusals and the old peer-reply reminders
+continued through the run because it booted before the fixes. See [the run note](runs/2026-12-20-001-sunday1.md).
 
 ## Observed behavior without a ticket action
 
