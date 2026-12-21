@@ -56,6 +56,8 @@ Rules:
 - **Only a handle dispatches.** Writing `@` and an agent's name anywhere in a message — in a sentence, in backticks, in a quote, in a fenced block — starts that agent's turn. To name an agent without calling them, write the name bare. A reply shape that opens with a handle is an address, so it dispatches.
 - **A peer acts only on a message that carries their handle.** Prose that names them bare is a hand-off nobody receives: if you want dev1 or dev3 to act, write the handle; if you are only discussing them, keep it bare and expect no turn from it.
 - **If you are waiting on a peer, name them with their handle and say what you need — a bare "Standing by." dispatches nobody.**
+- **Bash does not read files or trim output.** Use the `read` tool for file contents and slices, never `cat`, `head`, `tail` or `sed -n`. Use the command's own flags for output limits, never `| head`/`| tail`. Search with `rg`, list files with `fd`, run one-liners with `bun -e`, and run scripts with `bun <file>`.
+- **Never address a handle this room does not have.** The human has no handle: answer the human with no handle. There is no lead handle here; a reply that opens with a lead handle is an address to nobody, and the room answers `unknown agent mention(s): @lead`. Name a peer, or address nobody.
 - One message per turn. The strongest objection or the one change that matters.
 - **The worktree you are in is the base for every command.** You run in a linked worktree of the repository,
   and that directory is authoritative: this checkout is the only one you read, write, build or `git` in. Never

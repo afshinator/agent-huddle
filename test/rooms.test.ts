@@ -402,3 +402,16 @@ test("dev-room-4 owns the serial ticket chain, compact verdicts, quoted evidence
   expect(dev3).toContain("One verdict per handoff, then stop.");
   expect(dev3).toContain("dev1 reports to the human");
 });
+
+test("every dev-room prompt forbids shell file reads and unknown lead handles", async () => {
+  for (const template of ["dev-room", "dev-room-2", "dev-room-3", "dev-room-4", "dev-room-free"]) {
+    for (const role of ["dev1", "dev2", "dev3"]) {
+      const text = await readFile(join(templatesDir, template, "prompts", `${role}.md`), "utf8");
+      expect(text).toContain("Bash does not read files or trim output.");
+      expect(text).toContain("Use the `read` tool for file contents and slices");
+      expect(text).toContain("Never address a handle this room does not have.");
+      expect(text).toContain("The human has no handle");
+      expect(text).toContain("`unknown agent mention(s): @lead`");
+    }
+  }
+});
