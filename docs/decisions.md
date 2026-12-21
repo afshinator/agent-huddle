@@ -1906,6 +1906,22 @@ command's own flags …`), so the refusal no longer recommends a tool that canno
 operands come from quote-aware words with option values and redirects excluded (`> "out file"`, `2>/dev/null`,
 `<&0` leave none; `< file` supplies one).
 
+**Amendment (#175).** The pipe rule now refuses only a pipeline that can hide an answer. A `head`/`tail`
+reading stdin is allowed when the segment feeding it is read-only (`rg`, `grep`, `fd`, `ls`, `wc`, `echo`, `git
+log|show|diff|status|grep`), and allowed for a gate or build step (`bun test|run|build`, `npm|pnpm|yarn
+test|run`, `tsc`, `vitest`, `pytest`, `make`, `gh pr`, `cargo|go test`) only when the command sets `set -o
+pipefail`. Everything else, including a producer the classifier cannot place, a bare `head` with no pipe, and a
+pipe into a redirect, still names the pipe rule. **Why:** the blanket rule refused 28 calls in one run and
+changed no behaviour, because for search output no command flag does what `| head` does (`-m` caps per file), and
+it also refused the `set -o pipefail` form the prompts themselves prescribe. **Rejected:** keeping the blanket
+rule and adding another prompt line - the run had both and the refusals bought nothing; auto-rewriting the
+command - the safe subset is one shape and the guard is a refusal, not a shell. **Cost, accepted:** a gate
+piped without `pipefail` is now the only way to hide a failing step, so a seat that omits it is still refused.
+The same amendment makes a repeat cost the channel: the second refusal of one rule in a turn refuses every
+remaining `bash` call in that turn (`Bash is closed for the rest of this turn ...`), reset on `before_agent_start`.
+The guard cannot address a room line (`RoomGuardApi` exposes `on` only), so the transcript's own `tool bash
+failed: Operator tool rule ...` rows are what tells the human a seat kept going.
+
 **Amendment (#163).** A substantive reply with no handle after a labelled peer request that carried this seat's
 handle is continued once with `room-mention-reminder` naming the sender. A reply to the human's label, a reply
 already carrying any handle, a reply before a peer message addressed elsewhere, and an empty reply are left

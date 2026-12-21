@@ -22,13 +22,53 @@
 /** What a `tool_call` block says for the read-a-file rules. */
 const READ_RULE = "use the `read` tool for file contents and slices, not `cat`, `head`, `tail` or `sed -n`";
 const PIPE_RULE =
-  "limit command output with the command's own flags (`git log -n N`), never `| head`/`| tail`; the read tool is for files, not for trimming pipes. Remove the pipe and rerun with the command's own limit flag.";
+  "a pipeline reports its last step's status: run a gate or build step bare, or with `set -o pipefail` before the pipe; for anything else, remove the pipe.";
 const RG_RULE = "use `rg`, not `grep -r`";
 const FD_RULE = "use `fd`, not `find`";
 const BUN_E_RULE = "use `bun -e`, not `node -e`";
 const BUN_FILE_RULE = "use `bun <file>`, not `npx tsx`";
 
 const REASON_PREFIX = "Operator tool rule: ";
+
+/** Every rule with the key the escalation counts under (#175). */
+const RULES: Array<{ key: string; text: string }> = [
+  { key: "read", text: READ_RULE },
+  { key: "pipe", text: PIPE_RULE },
+  { key: "rg", text: RG_RULE },
+  { key: "fd", text: FD_RULE },
+  { key: "bun-e", text: BUN_E_RULE },
+  { key: "bun-file", text: BUN_FILE_RULE },
+];
+
+/** The rule a refusal came from, so a repeat of the same rule is counted and a different one is not. */
+export function ruleOf(violation: string): string {
+  for (const rule of RULES) if (violation.startsWith(REASON_PREFIX + rule.text)) return rule.key;
+  return "other";
+}
+
+/** The sentence a closed turn carries, so a seat knows why every call is refused. */
+export const BASH_CLOSED_NOTE =
+  "Bash is closed for the rest of this turn: the operator tool rules were refused twice. Use the `read` tool for file " +
+  "contents and slices, the `grep` tool to search, and ask the human if a command is the only way.";
+
+/** Producers whose output is only read, so capping it can hide nothing but lines (#175). */
+const READ_ONLY_BINS = new Set(["rg", "fd", "ls", "wc", "grep", "echo", "true"]);
+const READ_ONLY_GIT = new Set(["log", "show", "diff", "status", "grep"]);
+
+/** A step whose exit status is the answer; piping one hides the status the rule exists to protect (#175). */
+function isGateStep(bin: string, args: readonly string[]): boolean {
+  const sub = args[0] ?? "";
+  if (bin === "bun") return sub === "test" || sub === "run" || sub === "build";
+  if (bin === "npm" || bin === "pnpm" || bin === "yarn") return sub === "test" || sub === "run";
+  if (bin === "gh") return sub === "pr";
+  if (bin === "cargo" || bin === "go") return sub === "test";
+  return bin === "tsc" || bin === "vitest" || bin === "pytest" || bin === "make";
+}
+
+function isReadOnlyStep(bin: string, args: readonly string[]): boolean {
+  if (bin === "git") return READ_ONLY_GIT.has(args[0] ?? "");
+  return READ_ONLY_BINS.has(bin);
+}
 
 /** The bare command name, so `/bin/cat` is judged as `cat`. */
 function binaryOf(token: string): string {
@@ -56,6 +96,7 @@ export function segments(command: string): string[] {
       quote = ch;
       continue;
     }
+    if (ch === "&" && command[i - 1] === ">") continue; // `2>&1` is a redirect, not a list separator
     if (ch === ";" || ch === "|" || ch === "&" || ch === "\n") {
       out.push(command.slice(start, i));
       start = i + 1;
@@ -571,9 +612,16 @@ export function bashViolation(command: string): string | null {
     const inner = bashViolation(body);
     if (inner !== null) return inner;
   }
-  for (const raw of segments(command)) {
+  // `set -o pipefail` makes the pipeline's status the first failing step's, which is the hazard the
+  // pipe rule protects; a gate step run that way may be trimmed (#175).
+  const pipefail = /\bset\s+-o\s+pipefail\b/.test(command);
+  const parts = segments(command);
+  let previous: string | null = null;
+  for (const raw of parts) {
     const segment = raw.trim();
     if (segment === "") continue;
+    const producer = previous === null ? null : head(previous);
+    previous = segment;
     const flat = masked(segment);
     const first = head(segment);
     if (first === null) continue;
@@ -588,6 +636,12 @@ export function bashViolation(command: string): string | null {
       if (files.length > 0) {
         const limit = bin === "head" ? headLimit(args) : null;
         return `${REASON_PREFIX}${READ_RULE}${readHint(files[0]!, undefined, limit ?? undefined)}`;
+      }
+      // A redirect is not a trim: it writes, so it keeps the rule.
+      const redirected = flat.includes(">") || flat.includes("<");
+      if (!redirected && producer !== null) {
+        if (isReadOnlyStep(producer.bin, producer.args)) continue;
+        if (pipefail && isGateStep(producer.bin, producer.args)) continue;
       }
       return `${REASON_PREFIX}${PIPE_RULE}`;
     }
@@ -886,16 +940,30 @@ export default function roomGuard(pi: RoomGuardApi): void {
   const self = rawSelf === null ? null : rawSelf.replace(/^@/, "");
   /** One nudge per run: a second reply naming a peer bare is the agent choosing the room's own rule. */
   let nudged = false;
+  /** Refusals in the current turn, by rule, and whether bash is closed for the rest of it (#175). */
+  const refusals = new Map<string, number>();
+  let closed = false;
 
   pi.on("before_agent_start", () => {
     nudged = false;
+    refusals.clear();
+    closed = false;
   });
 
   pi.on("tool_call", (event) => {
     const call = event as ToolCallEvent;
     if (call.toolName !== "bash") return undefined;
+    if (closed) return { block: true, reason: BASH_CLOSED_NOTE };
     const violation = bashViolation(String(call.input?.command ?? ""));
-    return violation === null ? undefined : { block: true, reason: violation };
+    if (violation === null) return undefined;
+    // A rule the guard has already refused this turn is not a slip: close the channel, so a repeat
+    // costs the seat its bash instead of one more call it will make again.
+    const key = ruleOf(violation);
+    const times = (refusals.get(key) ?? 0) + 1;
+    refusals.set(key, times);
+    if (times < 2) return { block: true, reason: `${violation} (refused once this turn)` };
+    closed = true;
+    return { block: true, reason: `${violation} (refused twice this turn) ${BASH_CLOSED_NOTE}` };
   });
 
   pi.on("agent_before_settle", (event) => {

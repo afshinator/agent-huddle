@@ -403,6 +403,19 @@ test("dev-room-4 owns the serial ticket chain, compact verdicts, quoted evidence
   expect(dev3).toContain("dev1 reports to the human");
 });
 
+test("every dev prompt says which pipeline hides a status and which one is allowed (#175)", async () => {
+  for (const template of ["dev-room", "dev-room-2", "dev-room-3", "dev-room-4", "dev-room-free"]) {
+    for (const role of ["dev1", "dev2", "dev3"]) {
+      const text = await readFile(join(templatesDir, template, "prompts", `${role}.md`), "utf8");
+      const lines = text.split("\n").filter((line) => line.includes("never pipe a gate or build step"));
+      expect(lines).toHaveLength(1);
+      expect(lines[0]).toContain("set -o pipefail");
+      expect(lines[0]).toContain("capping a read-only command's output");
+      expect(text).not.toContain("never `| head`/`| tail`");
+    }
+  }
+});
+
 test("every dev-room prompt forbids shell file reads and unknown lead handles", async () => {
   for (const template of ["dev-room", "dev-room-2", "dev-room-3", "dev-room-4", "dev-room-free"]) {
     for (const role of ["dev1", "dev2", "dev3"]) {
