@@ -529,7 +529,14 @@ export class Coordinator {
 
   /** Where the strip may append a line the pane never took, or null when the room has no strip (#148). */
   inputRelay(): string | null {
-    return this.inputRelayPath;
+    if (this.inputRelayPath !== null) return this.inputRelayPath;
+    // #167: the relay is watched before boot opens the strip, so name the path `openInputPane` will create — the
+    // strip is live inside the startup chain, and a relay line typed then must not be treated as already consumed.
+    const roomPane = process.env.HERDR_PANE_ID;
+    if (!this.wantsInputStrip || this.panes?.openInputPane === undefined || roomPane === undefined || roomPane === "") {
+      return null;
+    }
+    return join(this.config.config.room_dir, "input-relay");
   }
 
   /**

@@ -4,8 +4,9 @@ import { rmSync, writeFileSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { frameMessage, unframeMessage } from "../src/input-buffer";
-import { ACK_TIMEOUT_MS, formatAck } from "../src/input-ack";
-import { Strip, herdrSend } from "../src/input-strip";
+import { ACK_TIMEOUT_MS, formatAck, parseAck } from "../src/input-ack";
+import { fitsPaneLine, PANE_LINE_LIMIT_BYTES, Strip, herdrSend } from "../src/input-strip";
+import { waitUntil } from "./helpers";
 
 /**
  * #115: the strip's own path from reads to what the room receives.
@@ -536,5 +537,278 @@ describe("a line the room never takes comes back into the box (#147)", () => {
     s.statusNow();
     expect(painted()).toContain("did not take that line");
     expect(painted()).toContain("> second");
+  });
+});
+
+/**
+ * #167: a line longer than the room pane's canonical tty buffer is sent straight to the relay, keeping FIFO
+ * with small lines that stay on the pane.
+ */
+describe("an oversized line takes the relay directly, in order (#167)", () => {
+  function rig(startCount = 0): {
+    s: Strip;
+    sent: string[];
+    painted: () => string;
+    advance: (ms: number) => void;
+    ack: (count: number) => void;
+    relay: () => string;
+    cleanup: () => void;
+  } {
+    const dir = mkdtempSync(join(tmpdir(), "ah-strip-dispatch-"));
+    const ackFile = join(dir, "input-ack");
+    const relayFile = join(dir, "input-relay");
+    writeFileSync(relayFile, "");
+    writeFileSync(ackFile, formatAck(startCount));
+    const sent: string[] = [];
+    let painted = "";
+    let now = 0;
+    const s = new Strip({
+      roomPane: "w1:p1",
+      status: null,
+      ack: ackFile,
+      relay: relayFile,
+      rows: 12,
+      now: () => now,
+      send: (line) => void sent.push(line),
+      out: (text) => void (painted = text),
+    });
+    return {
+      s,
+      sent,
+      painted: () => painted,
+      advance: (ms) => void (now += ms),
+      ack: (count) => writeFileSync(ackFile, formatAck(count)),
+      relay: () => readFileSync(relayFile, "utf8"),
+      cleanup: () => rmSync(dir, { recursive: true, force: true }),
+    };
+  }
+
+  /** A multi-line block whose framed serialized line is over the canonical tty limit. */
+  const bigBlock = (): string => `Kickoff: #29\n${"line of kickoff text\n".repeat(120)}`;
+
+  test("a line up to the canonical limit stays on the pane, one at the limit goes to the relay", () => {
+    expect(fitsPaneLine("x".repeat(PANE_LINE_LIMIT_BYTES - 1))).toBe(true);
+    expect(fitsPaneLine("x".repeat(PANE_LINE_LIMIT_BYTES))).toBe(false);
+    const fits = rig();
+    try {
+      fits.s.feed("x".repeat(PANE_LINE_LIMIT_BYTES - 1));
+      fits.s.feed("\r");
+      expect(fits.sent).toHaveLength(1);
+      expect(fits.relay()).toBe("");
+    } finally {
+      fits.cleanup();
+    }
+    const over = rig();
+    try {
+      over.s.feed("x".repeat(PANE_LINE_LIMIT_BYTES));
+      over.s.feed("\r");
+      expect(over.sent).toEqual([]);
+      expect(over.relay()).toBe(`${"x".repeat(PANE_LINE_LIMIT_BYTES)}\n`);
+    } finally {
+      over.cleanup();
+    }
+  });
+
+  test("a kickoff-sized block goes down the relay and is counted without a timeout", () => {
+    const { s, sent, relay, ack, painted, advance, cleanup } = rig();
+    try {
+      const block = bigBlock();
+      const framed = frameMessage(block);
+      expect(Buffer.byteLength(framed, "utf8") + 1).toBeGreaterThan(PANE_LINE_LIMIT_BYTES);
+      s.feed(block);
+      s.feed("\r");
+      expect(sent).toEqual([]);
+      expect(relay()).toBe(`${framed}\n`);
+      ack(1);
+      s.statusNow();
+      expect(painted()).not.toContain("did not take that line");
+      expect(painted().endsWith("> ")).toBe(true);
+      advance(ACK_TIMEOUT_MS * 2);
+      s.statusNow();
+      expect(painted()).not.toContain("did not take that line");
+    } finally {
+      cleanup();
+    }
+  });
+
+  test("a small line sent while a relay batch is pending joins the relay instead of overtaking it", () => {
+    const { s, sent, relay, cleanup } = rig();
+    try {
+      const block = bigBlock();
+      s.feed(block);
+      s.feed("\r");
+      s.feed("then this\r");
+      expect(sent).toEqual([]);
+      expect(relay()).toBe(`${frameMessage(block)}\n${frameMessage("then this")}\n`);
+    } finally {
+      cleanup();
+    }
+  });
+
+  test("an oversized block typed while a small line is unacknowledged waits behind it", () => {
+    const { s, sent, relay, ack, painted, cleanup } = rig();
+    try {
+      const block = bigBlock();
+      s.feed("first\r");
+      expect(sent).toEqual(["first"]);
+      s.feed(block);
+      s.feed("\r");
+      expect(sent).toEqual(["first"]);
+      expect(relay()).toBe("");
+      expect(painted()).not.toContain("did not take that line");
+      ack(1);
+      s.statusNow();
+      expect(relay()).toBe(`${frameMessage(block)}\n`);
+      s.feed("after\r");
+      expect(sent).toEqual(["first"]);
+      expect(relay()).toBe(`${frameMessage(block)}\n${frameMessage("after")}\n`);
+    } finally {
+      cleanup();
+    }
+  });
+
+  test("a pane batch that times out relays its lost lines and deferred lines in send order", () => {
+    const { s, sent, relay, advance, painted, cleanup } = rig();
+    try {
+      const block = bigBlock();
+      s.feed("first\r");
+      s.feed(block);
+      s.feed("\r");
+      advance(ACK_TIMEOUT_MS);
+      s.statusNow();
+      expect(sent).toEqual(["first"]);
+      expect(relay()).toBe(`${frameMessage("first")}\n${frameMessage(block)}\n`);
+      expect(painted()).not.toContain("did not take that line");
+      // The room never counts them: both come back and the relay is not appended a second time.
+      advance(ACK_TIMEOUT_MS);
+      s.statusNow();
+      expect(painted()).toContain("did not take that line");
+      expect(relay()).toBe(`${frameMessage("first")}\n${frameMessage(block)}\n`);
+    } finally {
+      cleanup();
+    }
+  });
+
+  test("a relayed line the room never counts comes back without a second relay append", () => {
+    const { s, relay, advance, painted, cleanup } = rig();
+    try {
+      const block = bigBlock();
+      s.feed(block);
+      s.feed("\r");
+      expect(relay()).toBe(`${frameMessage(block)}\n`);
+      advance(ACK_TIMEOUT_MS);
+      s.statusNow();
+      expect(painted()).toContain("did not take that line");
+      expect(relay()).toBe(`${frameMessage(block)}\n`);
+    } finally {
+      cleanup();
+    }
+  });
+});
+
+/**
+ * #167 integration: the block goes through a real pty whose canonical line buffer would wedge on an oversized
+ * write, so the room reader is a child `readline` on a canonical pty and the strip must route around it.
+ */
+describe("a block larger than the canonical tty line reaches the room through the real input path (#167)", () => {
+  test("the strip sends the kickoff block over the relay, not the canonical pty, and DONE exits clean", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "ah-strip-pty-"));
+    const ackFile = join(dir, "input-ack");
+    const relayFile = join(dir, "input-relay");
+    const outFile = join(dir, "received");
+    const readyFile = join(dir, "ready");
+    const childFile = join(dir, "room-reader.cjs");
+    writeFileSync(ackFile, "0\n");
+    writeFileSync(relayFile, "");
+    writeFileSync(readyFile, "");
+    writeFileSync(
+      childFile,
+      `const fs = require("node:fs");
+const readline = require("node:readline");
+const [ackPath, relayPath, outPath, readyPath] = process.argv.slice(2);
+let count = 0;
+let offset = 0;
+const lines = [];
+const record = (line) => {
+  count += 1;
+  lines.push(line);
+  fs.writeFileSync(ackPath, count + "\\n");
+  fs.writeFileSync(outPath, lines.join("\\n"));
+};
+const rl = readline.createInterface({ input: process.stdin });
+rl.on("line", (line) => {
+  record(line);
+  if (line.trim() === "DONE") {
+    rl.close();
+    process.exit(0);
+  }
+});
+fs.writeFileSync(readyPath, "ready");
+setInterval(() => {
+  let text;
+  try {
+    text = fs.readFileSync(relayPath, "utf8");
+  } catch {
+    return;
+  }
+  if (text.length < offset) offset = 0;
+  const fresh = text.slice(offset);
+  if (fresh === "") return;
+  const parts = fresh.split("\\n");
+  const partial = parts.pop() || "";
+  offset += fresh.length - partial.length;
+  for (const line of parts) if (line.trim() !== "") record(line);
+}, 20);
+`,
+      "utf8",
+    );
+    // A real PTY in canonical mode, like the room pane's own tty. Writing an oversized line to it would wedge
+    // the child's readline; the healthy path never does.
+    const terminal = new Bun.Terminal({ cols: 120, rows: 24, data: () => {} });
+    const child = Bun.spawn([process.execPath, childFile, ackFile, relayFile, outFile, readyFile], { terminal });
+    const ackCount = (): number => {
+      try {
+        return parseAck(readFileSync(ackFile, "utf8"));
+      } catch {
+        return 0;
+      }
+    };
+    try {
+      await waitUntil(() => readFileSync(readyFile, "utf8") === "ready", 3000);
+      const sent: string[] = [];
+      let painted = "";
+      const s = new Strip({
+        roomPane: "w1:p1",
+        status: null,
+        ack: ackFile,
+        relay: relayFile,
+        rows: 6,
+        send: (line) => {
+          sent.push(line);
+          terminal.write(`${line}\n`);
+        },
+        out: (text) => void (painted = text),
+      });
+      const block = `Kickoff: #29\n${"line of kickoff text\n".repeat(120)}`;
+      const framed = frameMessage(block);
+      expect(Buffer.byteLength(framed, "utf8") + 1).toBeGreaterThan(PANE_LINE_LIMIT_BYTES);
+      s.feed(block);
+      s.feed("\r");
+      expect(sent).toEqual([]);
+      // The child's readline on a canonical pty counts the relay line promptly; no ack timeout is waited.
+      await waitUntil(() => ackCount() === 1, 1500);
+      s.statusNow();
+      expect(painted).not.toContain("did not take that line");
+      expect(sent).toEqual([]);
+      expect(readFileSync(outFile, "utf8")).toBe(framed);
+      // DONE is a short line, so it still takes the healthy pane path, and the canonical pty exits cleanly.
+      s.feed("DONE\r");
+      expect(sent).toEqual(["DONE"]);
+      await waitUntil(() => child.exitCode !== null, 3000);
+    } finally {
+      if (child.exitCode === null) child.kill("SIGKILL");
+      terminal.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

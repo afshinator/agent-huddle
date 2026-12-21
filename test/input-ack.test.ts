@@ -74,6 +74,18 @@ describe("the receipt the room writes and the strip reads (#147)", () => {
     expect(guard).toBeGreaterThan(boot);
   });
 
+  test("the relay is tracked before the room boots, so a boot-window line is not consumed (#167)", () => {
+    // Structural, like #152: the strip is live inside the startup chain, so a relay watcher started after
+    // `boot()` treats an oversized kickoff block already in the file as consumed and never counts it.
+    const source = readFileSync(join(import.meta.dir, "..", "src", "index.ts"), "utf8");
+    const track = source.indexOf('await relay.track("relay", relayPath);');
+    const start = source.indexOf("relay.start();");
+    const boot = source.indexOf("await coordinator.boot();");
+    expect(track).toBeGreaterThan(-1);
+    expect(start).toBeGreaterThan(track);
+    expect(boot).toBeGreaterThan(start);
+  });
+
   test("the relay and the keyboard feed one handler, so a relayed line is a typed line (#148)", () => {
     // Two ways in, one way through: `DONE`, interjection, the damage check and the queue must not depend on which
     // channel a line arrived by.

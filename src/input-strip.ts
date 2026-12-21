@@ -18,6 +18,17 @@ import { INPUT_ROWS } from "./layout";
 const CLEAR = "\u001b[2J\u001b[H";
 /** How long a `herdr` call may take before the strip stops waiting for it and says so. */export const SEND_TIMEOUT_MS = 5000;
 
+/**
+ * The longest serialized line the room pane's canonical tty can hold, newline included (#167).
+ * macOS `MAX_CANON` is 1024 bytes; a line at or above it fills the tty input buffer and wedges the pane.
+ */
+export const PANE_LINE_LIMIT_BYTES = 1024;
+
+/** True when a line plus the newline `herdr pane run` types fits the pane's canonical input buffer. */
+export function fitsPaneLine(line: string): boolean {
+  return Buffer.byteLength(line, "utf8") + 1 <= PANE_LINE_LIMIT_BYTES;
+}
+
 /** What a send may be given, so a test can drive it without a herdr binary. */
 export interface SendOptions {
   spawn?: typeof spawnSync;
@@ -82,11 +93,20 @@ export class Strip {
   private readonly input = new InputBuffer();
   private statusText = "";
   /** Lines handed to the room and not yet acknowledged by its reader (#147). */
-  private pending: { texts: string[]; block: boolean; baseline: number; at: number } | null = null;
+  private pending: {
+    texts: string[];
+    block: boolean;
+    baseline: number;
+    at: number;
+    /** The channel the batch is on; later lines join it so two channels cannot reorder the human's lines (#167). */
+    channel: "pane" | "relay";
+    /** Whether a relay attempt has happened, so a relayed line is never appended a second time (#148, #167). */
+    relayAttempted: boolean;
+  } | null = null;
   /** What the strip says above the prompt when a line did not arrive; cleared by the next keystroke. */
   private notice = "";
-  /** Whether this batch has already been tried on the relay, so the fallback happens once (#148). */
-  private relayed = false;
+  /** Lines waiting behind a pane batch, so an oversized line does not overtake it on the relay (#167). */
+  private deferred: { text: string; block: boolean }[] = [];
   /** The terminal's height. `INPUT_ROWS` is only the answer when the terminal cannot give one. */
   private height: number;
 
@@ -121,22 +141,69 @@ export class Strip {
           this.render();
           return false;
         }
+        if (!this.clearAcked()) {
+          // The deferred lines could not be relayed and are back in the box; keep this line behind them.
+          this.input.buffer = this.input.buffer === "" ? text : `${this.input.buffer}\n${text}`;
+          this.input.block = this.input.block || action.block;
+          this.statusText = "";
+          this.render();
+          return false;
+        }
+        const line = frameMessage(text);
+        // A pane batch still owns the pane channel: a relay-bound line waits behind it, and anything after that
+        // waits behind the wait, so the room sees the human's lines in the order they were sent (#167).
+        if (this.relayAvailable() && this.deferred.length > 0) {
+          this.deferred.push({ text, block: action.block });
+          this.statusText = "";
+          this.render();
+          return false;
+        }
+        const needsRelay = this.relayAvailable() && !fitsPaneLine(line);
+        if (this.pending !== null) {
+          if (this.pending.channel === "relay") {
+            if (!this.appendRelay([text])) {
+              this.restoreLine(text, action.block);
+              return false;
+            }
+            this.pending = { ...this.pending, texts: [...this.pending.texts, text], block: this.pending.block || action.block };
+          } else if (needsRelay) {
+            this.deferred.push({ text, block: action.block });
+          } else {
+            this.deliver(line);
+            this.pending = { ...this.pending, texts: [...this.pending.texts, text], block: this.pending.block || action.block };
+          }
+          this.statusText = "";
+          this.render();
+          return false;
+        }
         // Read the receipt before the write, not after: the room can take the line and count it while herdr is
         // still returning, and a baseline read after the send would swallow that acknowledgement — the strip would
         // then take back a line the room already had.
         const baseline = this.ackNow();
         const at = this.clock();
-        this.deliver(frameMessage(text));
+        const viaRelay = needsRelay;
+        if (viaRelay) {
+          if (!this.appendRelay([text])) {
+            this.restoreLine(text, action.block);
+            return false;
+          }
+        } else {
+          this.deliver(line);
+        }
         // Nothing is painted for a send that worked: the room's transcript shows the line, which is how every chat
         // client confirms a message. Only a send that failed is said out loud (#126).
         // A send that herdr accepted is not a line the room read (#147): the text is held until the room's own
         // count moves, so a line written into a pane nobody reads comes back instead of vanishing. A second line
         // sent while the first is unacknowledged joins the same batch, so a fast typist loses neither.
         if (this.opts.ack !== null && this.opts.ack !== undefined && baseline !== null) {
-          this.pending =
-            this.pending === null
-              ? { texts: [text], block: action.block, baseline, at }
-              : { ...this.pending, texts: [...this.pending.texts, text], block: this.pending.block || action.block };
+          this.pending = {
+            texts: [text],
+            block: action.block,
+            baseline,
+            at,
+            channel: viaRelay ? "relay" : "pane",
+            relayAttempted: viaRelay,
+          };
         }
         this.statusText = "";
         this.render();
@@ -178,6 +245,71 @@ export class Strip {
     return (this.opts.now ?? (() => performance.now()))();
   }
 
+  private relayAvailable(): boolean {
+    return this.opts.relay !== null && this.opts.relay !== undefined;
+  }
+
+  /** Append lines to the relay in order, saying so when the file cannot be written. */
+  private appendRelay(texts: readonly string[]): boolean {
+    const path = this.opts.relay;
+    if (path === null || path === undefined) return false;
+    try {
+      appendFileSync(path, texts.map((text) => `${frameMessage(text)}\n`).join(""), "utf8");
+      return true;
+    } catch (error) {
+      this.notice = `the relay could not take that line: ${error instanceof Error ? error.message : String(error)}`;
+      return false;
+    }
+  }
+
+  /** Put one line back in the box after a relay write failed. */
+  private restoreLine(text: string, block: boolean): void {
+    this.input.buffer = this.input.buffer === "" ? text : `${text}\n${this.input.buffer}`;
+    this.input.block = this.input.block || block;
+    this.statusText = "";
+    this.render();
+  }
+
+  /** Clear a counted batch and flush anything that was waiting behind it on the pane channel. */
+  private clearAcked(): boolean {
+    const pending = this.pending;
+    if (pending === null) return this.deferred.length === 0 ? true : this.flushDeferred();
+    const counted = this.ackNow();
+    if (counted === null) return true;
+    if (counted - pending.baseline < pending.texts.length) return true;
+    this.pending = null;
+    return this.flushDeferred();
+  }
+
+  /** Send lines that waited behind a pane batch over the relay, now that the pane batch is settled. */
+  private flushDeferred(): boolean {
+    if (this.deferred.length === 0) return true;
+    const items = this.deferred;
+    const needsAck = this.opts.ack !== null && this.opts.ack !== undefined;
+    const baseline = this.ackNow();
+    // A receipt mid-write is not evidence: keep the queue and try again on the next poll.
+    if (needsAck && baseline === null) return true;
+    const at = this.clock();
+    if (!this.appendRelay(items.map((item) => item.text))) {
+      this.deferred = [];
+      this.input.buffer = items.map((item) => item.text).join("\n");
+      this.input.block = items.some((item) => item.block);
+      return false;
+    }
+    this.deferred = [];
+    if (needsAck && baseline !== null) {
+      this.pending = {
+        texts: items.map((item) => item.text),
+        block: items.some((item) => item.block),
+        baseline,
+        at,
+        channel: "relay",
+        relayAttempted: true,
+      };
+    }
+    return true;
+  }
+
   /**
    * Take an unacknowledged line back out of the room's hands.
    *
@@ -187,14 +319,18 @@ export class Strip {
    */
   private checkAck(): void {
     const pending = this.pending;
-    if (pending === null) return;
+    if (pending === null) {
+      // Deferred lines can be waiting on a receipt that was mid-write when the pane batch cleared (#167).
+      if (this.deferred.length > 0) this.flushDeferred();
+      return;
+    }
     // The receipt is a count, so it says how many of this batch the room took, not merely that something arrived.
     const counted = this.ackNow();
     if (counted === null) return;
     const taken = counted - pending.baseline;
     if (taken >= pending.texts.length) {
       this.pending = null;
-      this.relayed = false;
+      this.flushDeferred();
       return;
     }
     const waited = this.clock() - pending.at;
@@ -202,22 +338,29 @@ export class Strip {
     // The pane's write path answered and the room never counted the line, so the line goes down the one channel
     // that does not depend on herdr: a file the room reads. One attempt per batch, then the text comes back.
     const lost = pending.texts.slice(Math.max(0, taken));
-    if (!this.relayed && this.opts.relay !== null && this.opts.relay !== undefined && lost.length > 0) {
-      try {
-        appendFileSync(this.opts.relay, lost.map((text) => `${frameMessage(text)}\n`).join(""), "utf8");
-        this.relayed = true;
-        pending.at = this.clock();
+    if (!pending.relayAttempted && this.relayAvailable() && lost.length > 0) {
+      const waiting = this.deferred;
+      if (this.appendRelay([...lost, ...waiting.map((item) => item.text)])) {
+        this.deferred = [];
+        this.pending = {
+          ...pending,
+          texts: [...pending.texts, ...waiting.map((item) => item.text)],
+          block: pending.block || waiting.some((item) => item.block),
+          channel: "relay",
+          relayAttempted: true,
+          at: this.clock(),
+        };
         return;
-      } catch {
-        // A relay that cannot be written is no worse than no relay: the text comes back below.
       }
     }
     // Only the lines the room did not count come back: the ones it did take are already in the transcript, and a
     // restored copy of those would be the human sending them twice.
+    const deferredTexts = this.deferred.map((item) => item.text);
+    const deferredBlock = this.deferred.some((item) => item.block);
+    this.deferred = [];
     this.pending = null;
-    this.relayed = false;
-    this.input.buffer = lost.join("\n");
-    this.input.block = pending.block;
+    this.input.buffer = [...lost, ...deferredTexts].join("\n");
+    this.input.block = pending.block || deferredBlock;
     this.notice = `the room did not take that line (pane ${this.opts.roomPane}) — it is back in the box`;
     this.render();
   }

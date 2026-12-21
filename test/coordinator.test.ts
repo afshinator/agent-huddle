@@ -2217,6 +2217,8 @@ describe("the input strip (#108)", () => {
     process.env.HERDR_PANE_ID = "w1:p1";
     try {
       await harness({ leadless: true }, async ({ coordinator, panes, dir }) => {
+        // #167: the relay path is known before boot so the watcher can start before the strip goes live.
+        expect(coordinator.inputRelay()).toBe(join(dir, "input-relay"));
         await coordinator.boot();
 
         const inputs = panes.calls.filter((call) => call.op === "input");

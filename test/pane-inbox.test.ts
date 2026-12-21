@@ -97,6 +97,17 @@ describe("PaneInbox", () => {
     });
   });
 
+  test("a line appended after a track of a missing file, then truncation, is delivered", async () => {
+    // #167: the relay is tracked before boot; boot then creates/truncates the same file and the strip appends.
+    await harness(async ({ inbox, lines, path }) => {
+      await inbox.track("relay", path);
+      await writeFile(path, "", "utf8");
+      await appendFile(path, "boot-window line\n", "utf8");
+      await inbox.pollOnce();
+      expect(lines).toEqual([["relay", "boot-window line"]]);
+    });
+  });
+
   test("restart does not replay lines that were already there", async () => {
     await harness(async ({ inbox, lines, path }) => {
       await writeFile(path, "typed before boot\n", "utf8");

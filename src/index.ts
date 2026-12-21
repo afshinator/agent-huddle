@@ -191,20 +191,21 @@ async function main(): Promise<void> {
     queued = queued.then(() => coordinator.submit(text)).catch(failed);
   };
   rl.on("line", handleHumanLine);
-  // #152: the reader is attached before the room boots, because `boot()` runs the startup chain to completion and a
-  // reader created after it does not exist for the room's first minutes. Measured on a prep room: three lines typed
-  // in the strip during that chain, and the room took none of them — the strip held each one and then gave up.
-  debug("boot start");
-  await coordinator.boot();
-  debug("boot done");
-  // #148: the room also reads the relay, so a line the strip could not get through the pane still arrives. It is
-  // polled by the same watcher that reads the agent panes, and every line it yields goes through the handler above.
+  // #148/#167: the room also reads the relay, so a line the strip could not get through the pane still arrives. It
+  // is watched from before boot, like the reader above: `openInputPane()` runs inside the startup chain, and a
+  // kickoff block sent over the relay during that chain would be consumed by a watcher that started after it.
   const relayPath = coordinator.inputRelay();
   const relay = relayPath === null ? null : new PaneInbox({ onLine: (_id, line) => handleHumanLine(line) });
   if (relay !== null && relayPath !== null) {
     await relay.track("relay", relayPath);
     relay.start();
   }
+  // #152: the reader is attached before the room boots, because `boot()` runs the startup chain to completion and a
+  // reader created after it does not exist for the room's first minutes. Measured on a prep room: three lines typed
+  // in the strip during that chain, and the room took none of them — the strip held each one and then gave up.
+  debug("boot start");
+  await coordinator.boot();
+  debug("boot done");
   // #124: the reader is listening, so ask the room to hear itself once. A hop that cannot deliver is said
   // here, at boot, instead of being discovered later by an empty transcript.
   void coordinator.proveInput().catch(failed);
