@@ -10,8 +10,9 @@ review.
 - All `agent-huddle` findings from the reviewed runs are closed.
 - The earlier `afshin-me` ticket about the Playwright measurement is closed; new open work is the next
   wave of tickets.
-- A fresh `dev-room-4` room was launched on current `main` to validate the landed fixes; its result is
-  pending.
+- A fresh `dev-room-4` room was launched on current `main` to validate the landed fixes; it exposed
+  a design-proposal handoff the peer-reply reminder missed, now fixed in the guard while the room
+  remains on its boot-time guard pending a decision.
 - Behavior observations with no ticket action remain listed below for the next review.
 
 ## Findings from reviewed runs
@@ -44,6 +45,15 @@ Live room on [dev-room-4](runs/2026-12-20-001-sunday1.md). Findings from the ini
 The run reached `DONE` and closed the earlier wave of issues; shell refusals and the old peer-reply
 reminders continued through the run because it booted before the fixes. See [the run note](runs/2026-12-20-001-sunday1.md).
 
+## Current validation run
+
+Live room on [dev-room-4](runs/2026-12-20-001-w2-validation.md). Findings while it runs:
+
+| Finding | Action | Result |
+| --- | --- | --- |
+| Seats still attempted shell file readers despite the actionable refusal | Guard refusals name the `read` call with path, offset and limit | Model compliance remains the open risk |
+| Reviewer answered the design proposal with a handle-less `design holds`, so the implementer got no turn and the room stopped idle | Guard `PEER_REQUEST` now recognizes `design proposal`; regression test in `test/room-guard.test.ts` and mutation checked | Running room loaded the old guard; intact pending a decision |
+
 ## Observed behavior without a ticket action
 
 | Observation | Source | Action taken | Result |
@@ -55,5 +65,6 @@ reminders continued through the run because it booted before the fixes. See [the
 ## Validation pending
 
 Run a fresh chat-room on current `main` with the `dev-room-4` template to validate the closed fixes in live
-sessions, because seats load their prompt and guard at boot. Record the outcome here and in a dated run
-note under `runs/`.
+sessions, because seats load their prompt and guard at boot. The current validation room is idle after the
+reviewer verdict and remains untouched pending a decision. Record the outcome here and in a dated run note
+under `runs/`.
