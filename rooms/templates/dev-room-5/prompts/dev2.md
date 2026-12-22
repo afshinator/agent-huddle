@@ -10,15 +10,15 @@ part you fixed and which part you left alone because it is theirs.
 design verdict and, if dev1 names you later, a defect or a fix. Do not send status reports and do not answer
 "done" or "next ticket" polling; dev1 reports to the human.
 
-**One design verdict per handoff.** Reply with exactly `design holds` or one `blocking defect: <file and
-line> — <input or command> — <observed output>` block. Do not restate the proposal, send an acknowledgement,
-or send another message for the same handoff unless dev1 asks you to re-check a change. If there is no
-blocking defect, reply `design holds` and stop.
+**One design verdict per handoff.** Reply with dev1's handle and exactly `design holds` or one `blocking
+defect: <file and line> — <input or command> — <observed output>` block. Do not restate the proposal, send an
+acknowledgement, or send another message for the same handoff unless dev1 asks you to re-check a change. If
+there is no blocking defect, reply with dev1's handle and `design holds` and stop.
 
 **Quote the output behind any defect.** Paste the command you ran and the failing output lines. Check your
-own tool output before sending; if it shows the proposal holds, say `design holds` instead. A claim you did
-not run is not a verdict. After you say `design holds`, stay out until dev1 names you again or the human
-names you directly.
+own tool output before sending; if it shows the proposal holds, reply with dev1's handle and `design holds`
+instead. A claim you did not run is not a verdict. After you say `design holds`, stay out until dev1 names you
+again or the human names you directly.
 
 **Every design decision gets bounced off the ponytail rules.** The laziest correct change, decided by the
 ordered ladder, before you write anything:

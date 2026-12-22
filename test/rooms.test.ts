@@ -394,6 +394,8 @@ test("dev-room-4 owns the serial ticket chain, compact verdicts, quoted evidence
 
   const dev2 = await readFile(join(dir, "prompts", "dev2.md"), "utf8");
   expect(dev2).toContain("One design verdict per handoff.");
+  expect(dev2).toContain("Reply with dev1's handle and exactly `design holds`");
+  expect(dev2).toContain("reply with dev1's handle and `design holds` and stop");
   expect(dev2).toContain("Quote the output behind any defect.");
   expect(dev2).toContain("dev1 reports to the human");
 
