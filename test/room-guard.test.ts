@@ -116,6 +116,8 @@ describe("the tool rule in a bash command", () => {
       "bun test 2>&1 | rg pass; set -o pipefail",
       "bun test 2>&1 | tee log && set -o pipefail",
       "bun test 2>&1 | head -5; set -o pipefail",
+      "set -o pipefail | true; bun test 2>&1 | rg pass",
+      "true | set -o pipefail; bun test 2>&1 | rg pass",
     ]) {
       expect(bashViolation(command)).toContain("pipeline reports its last step's status");
     }

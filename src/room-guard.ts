@@ -647,9 +647,13 @@ export function bashViolation(command: string): string | null {
     if (first === null) continue;
     const { bin, args } = first;
     if (bin === "set") {
-      for (let i = 0; i < args.length - 1; i += 1) {
-        if (args[i] === "-o" && args[i + 1] === "pipefail") pipefail = true;
-        else if (args[i] === "+o" && args[i + 1] === "pipefail") pipefail = false;
+      // A `set` that is itself a pipeline or background step runs in a subshell and cannot change the
+      // option for later commands (#181).
+      if (!piped && part.separator !== "|" && part.separator !== "&") {
+        for (let i = 0; i < args.length - 1; i += 1) {
+          if (args[i] === "-o" && args[i + 1] === "pipefail") pipefail = true;
+          else if (args[i] === "+o" && args[i + 1] === "pipefail") pipefail = false;
+        }
       }
       continue;
     }
