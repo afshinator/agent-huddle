@@ -7,7 +7,7 @@
  */
 import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { join, relative } from "node:path";
+import { join, relative, resolve } from "node:path";
 import process from "node:process";
 import { multiset } from "../src/vendor/measure-check";
 
@@ -196,21 +196,19 @@ function bunScriptPath(segment: string): string | null {
 }
 
 function missingRelativePath(command: string, root: string): string | null {
-	// Only a script handed to `bun` is an input file; resolve it against the segment's cwd.
-	let cwd = root;
+	// Only a script handed to `bun` at checkout root is a historical input; follow `cd` as the shell does.
+	const base = resolve(root);
+	let cwd = base;
 	for (const segment of splitOutsideQuotes(command, ["&&", "||", ";", "\n", "|"])) {
 		const words = shellWords(segment);
 		while (words[0] !== undefined && /^[A-Za-z_][A-Za-z0-9_]*=/.test(words[0])) words.shift();
 		if ((words[0] ?? "").replace(/^.*\//, "") === "cd") {
 			const target = words[1];
-			if (target !== undefined) {
-				const resolved = target.startsWith("/") ? target : join(cwd, target);
-				if (existsSync(resolved)) cwd = resolved;
-			}
+			if (target !== undefined) cwd = target.startsWith("/") ? resolve(target) : resolve(cwd, target);
 			continue;
 		}
 		const path = bunScriptPath(segment);
-		if (path !== null && !existsSync(join(cwd, path))) return path;
+		if (path !== null && !existsSync(join(cwd, path)) && cwd === base) return path;
 	}
 	return null;
 }

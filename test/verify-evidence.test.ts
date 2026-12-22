@@ -200,6 +200,40 @@ describe("evidence replay", () => {
 		}
 	});
 
+	test("follows cd .. and reports a missing script outside checkout root as unrunnable", () => {
+		const root = fixture();
+		try {
+			mkdirSync(join(root, "_run", "321-fixture"), { recursive: true });
+			writeFileSync(join(root, "_run", "321-fixture", "probe.ts"), `console.log("probe-ok");\n`);
+			writeEvidence(root, "321-fixture", "cd ~/Documents/dev/agent-huddle/_run/321-fixture && cd .. && bun run ./probe.ts", "probe-ok");
+			const result = verifyEvidence(root);
+			expect(result.skips).toEqual([]);
+			expect(result.problems).toHaveLength(1);
+			expect(result.problems[0]).toMatchObject({
+				file: join("docs", "runs", "2026-12-21-321-fixture.md"),
+				line: 3,
+				kind: "unrunnable",
+			});
+			expect(result.problems[0]!.detail).toContain("command exited 1");
+		} finally {
+			cleanup(root);
+		}
+	});
+
+	test("does not skip when a cd target is missing", () => {
+		const root = fixture();
+		try {
+			mkdirSync(join(root, "_run", "321-fixture"), { recursive: true });
+			writeEvidence(root, "321-fixture", "cd ~/Documents/dev/agent-huddle/_run/321-fixture && cd absent && bun run ./probe.ts", "ok");
+			const result = verifyEvidence(root);
+			expect(result.skips).toEqual([]);
+			expect(result.problems).toHaveLength(1);
+			expect(result.problems[0]).toMatchObject({ kind: "unrunnable", line: 3 });
+		} finally {
+			cleanup(root);
+		}
+	});
+
 	test("skips a command whose referenced relative script is not present", () => {
 		const root = fixture();
 		try {
