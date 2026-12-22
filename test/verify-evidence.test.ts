@@ -157,6 +157,17 @@ describe("evidence replay", () => {
 		}
 	});
 
+	test("does not treat a relative search pattern as a missing script", () => {
+		const root = fixture();
+		try {
+			writeFileSync(join(root, "sample.txt"), "alpha\n");
+			writeEvidence(root, "321-fixture", "cd ~/Documents/dev/agent-huddle && rg -n ./needle sample.txt", "0");
+			expect(verifyEvidence(root)).toEqual({ problems: [], skips: [] });
+		} finally {
+			cleanup(root);
+		}
+	});
+
 	test("skips a command whose referenced relative script is not present", () => {
 		const root = fixture();
 		try {

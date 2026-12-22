@@ -147,7 +147,8 @@ function stripPipestatus(stderr: string): { stderr: string; statuses: number[] }
 }
 
 function missingRelativePath(command: string, root: string): string | null {
-	for (const match of command.matchAll(/(?:^|\s)(\.\.?\/[\w./-]+)/g)) {
+	// Only a script handed to `bun` is an input file; `./needle` in an rg pattern is data.
+	for (const match of command.matchAll(/\bbun(?:\s+run)?\s+(\.\.?\/[\w./-]+)/g)) {
 		const path = match[1]!;
 		if (!existsSync(join(root, path))) return path;
 	}
