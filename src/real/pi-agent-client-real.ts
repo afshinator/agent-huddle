@@ -578,7 +578,9 @@ export class RealPiAgentClient implements PiAgentClient {
       }
       if (message?.role === "assistant") {
         if (typeof message.stopReason === "string") agent.stopReason = message.stopReason;
-        if (typeof message.errorMessage === "string") agent.providerError = message.errorMessage;
+        // pi can recover a provider error inside the same turn (context_edit removes the failed
+        // message); the last assistant message is the turn's verdict, so an earlier error clears.
+        agent.providerError = typeof message.errorMessage === "string" ? message.errorMessage : undefined;
       }
       return;
     }
