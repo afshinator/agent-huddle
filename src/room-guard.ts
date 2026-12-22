@@ -651,13 +651,18 @@ export function bashViolation(command: string): string | null {
     if (bin === "set") {
       // A `set` runs in the parent shell only when it is not inside a pipeline or background step and
       // when nothing conditional precedes it: `false && set -o pipefail` may never run (#181).
+      const inSubshell = piped || part.separator === "|" || part.separator === "&";
       const unconditional =
         firstSegment || incomingSeparator === ";" || incomingSeparator === "\n" || incomingSeparator === "&";
-      const runsInParent = unconditional && part.separator !== "|" && part.separator !== "&";
-      if (runsInParent) {
-        for (let i = 0; i < args.length - 1; i += 1) {
-          if (args[i] === "-o" && args[i + 1] === "pipefail") pipefail = true;
-          else if (args[i] === "+o" && args[i + 1] === "pipefail") pipefail = false;
+      const inParent = !inSubshell && unconditional;
+      for (let i = 0; i < args.length - 1; i += 1) {
+        if (args[i + 1] !== "pipefail") continue;
+        if (args[i] === "-o") {
+          if (inParent) pipefail = true;
+        } else if (args[i] === "+o") {
+          // An unconditional parent set disables it; a conditional one may have disabled it, so an earlier
+          // enabled state cannot be trusted either way. A subshell cannot change the parent at all.
+          if (!inSubshell) pipefail = false;
         }
       }
       continue;

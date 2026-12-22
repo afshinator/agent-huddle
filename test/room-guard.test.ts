@@ -120,6 +120,7 @@ describe("the tool rule in a bash command", () => {
       "true | set -o pipefail; bun test 2>&1 | rg pass",
       "false && set -o pipefail; bun test 2>&1 | rg pass",
       "false || set -o pipefail; bun test 2>&1 | rg pass",
+      "set -o pipefail; true && set +o pipefail; bun test 2>&1 | rg pass",
     ]) {
       expect(bashViolation(command)).toContain("pipeline reports its last step's status");
     }
