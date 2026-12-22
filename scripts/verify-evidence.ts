@@ -84,15 +84,80 @@ function requiredRunPaths(command: string): string[] | null {
 	return [...new Set(explicit)];
 }
 
-function hasRipgrepSegment(command: string): boolean {
-	return command
-		.split(/&&|\|\||[;|]/)
-		.some((segment) => /^[\s(]*(?:[A-Z_][A-Z0-9_]*=\S+\s+)*rg\b/.test(segment));
+function splitOutsideQuotes(command: string, operators: readonly string[]): string[] {
+	const parts: string[] = [];
+	let start = 0;
+	let quote: string | null = null;
+	for (let i = 0; i < command.length; i += 1) {
+		const c = command[i]!;
+		if (quote !== null) {
+			if (c === "\\" && quote === '"') i += 1;
+			else if (c === quote) quote = null;
+			continue;
+		}
+		if (c === "\\") {
+			i += 1;
+			continue;
+		}
+		if (c === "'" || c === '"') {
+			quote = c;
+			continue;
+		}
+		const op = operators.find((candidate) => command.startsWith(candidate, i));
+		if (op !== undefined) {
+			parts.push(command.slice(start, i).trim());
+			start = i + op.length;
+			i = start - 1;
+		}
+	}
+	parts.push(command.slice(start).trim());
+	return parts.filter((part) => part !== "");
+}
+
+function commandName(segment: string): string {
+	let text = segment.trim();
+	while (text.startsWith("(")) text = text.slice(1).trim();
+	text = text.replace(/^(?:[A-Za-z_][A-Za-z0-9_]*=\S+\s+)+/, "");
+	return (text.split(/\s+/)[0] ?? "").replace(/^.*\//, "");
+}
+
+/** True only when the failing exit 1 is ripgrep's own `no matches`, not an earlier pipeline failure. */
+function isSilentRipgrepNoMatch(command: string, pipestatus: readonly number[]): boolean {
+	const statements = splitOutsideQuotes(command, [";", "\n"]);
+	const chain = splitOutsideQuotes(statements.at(-1) ?? "", ["&&", "||"]);
+	const earlier = chain.slice(0, -1);
+	if (earlier.some((segment) => commandName(segment) !== "cd")) return false;
+	const pipeline = splitOutsideQuotes(chain.at(-1) ?? "", ["|"]);
+	if (pipeline.length === 0 || pipestatus.length !== pipeline.length) return false;
+	return pipeline.every((segment, index) => pipestatus[index] === 0 || commandName(segment) === "rg");
+}
+
+const PIPESTATUS_MARKER = "__VERIFY_EVIDENCE_PIPESTATUS__=";
+
+function stripPipestatus(stderr: string): { stderr: string; statuses: number[] } {
+	const at = stderr.lastIndexOf(PIPESTATUS_MARKER);
+	if (at === -1) return { stderr, statuses: [] };
+	const end = stderr.indexOf("\n", at);
+	const raw = stderr.slice(at + PIPESTATUS_MARKER.length, end === -1 ? undefined : end).trim();
+	const before = stderr.slice(0, at).replace(/\n$/, "");
+	return {
+		stderr: before,
+		statuses: raw === "" ? [] : raw.split(/\s+/).map(Number).filter((value) => Number.isFinite(value)),
+	};
 }
 
 function runCommand(command: string, cwd: string): { ok: true; output: string } | { ok: false; reason: string } {
+	const script = [
+		"set -o pipefail",
+		command,
+		'__verify_ps=("${PIPESTATUS[@]}")',
+		`printf '\\n${PIPESTATUS_MARKER}%s\\n' "\${__verify_ps[*]}" >&2`,
+		"__verify_exit=0",
+		'for __verify_s in "${__verify_ps[@]}"; do if [ "$__verify_s" -ne 0 ]; then __verify_exit=$__verify_s; fi; done',
+		'exit "$__verify_exit"',
+	].join("\n");
 	try {
-		const output = execFileSync("/bin/bash", ["-c", `set -o pipefail\n${command}`], {
+		const output = execFileSync("/bin/bash", ["-c", script], {
 			cwd,
 			encoding: "utf8",
 			stdio: ["ignore", "pipe", "pipe"],
@@ -104,9 +169,15 @@ function runCommand(command: string, cwd: string): { ok: true; output: string } 
 		const err = error as { status?: number | null; signal?: string | null; stdout?: string | Buffer; stderr?: string | Buffer };
 		if (err.signal === "SIGTERM") return { ok: false, reason: "timed out after 120s" };
 		const stdout = Buffer.isBuffer(err.stdout) ? err.stdout.toString("utf8") : (err.stdout ?? "");
-		const stderr = Buffer.isBuffer(err.stderr) ? err.stderr.toString("utf8") : (err.stderr ?? "");
+		const rawStderr = Buffer.isBuffer(err.stderr) ? err.stderr.toString("utf8") : (err.stderr ?? "");
+		const { stderr, statuses } = stripPipestatus(rawStderr);
 		// `rg` exits 1 on no match; only that silent rg exit is a figure of 0.
-		if (err.status === 1 && stdout.trim() === "" && stderr.trim() === "" && hasRipgrepSegment(command)) {
+		if (
+			err.status === 1 &&
+			stdout.trim() === "" &&
+			stderr.trim() === "" &&
+			isSilentRipgrepNoMatch(command, statuses)
+		) {
 			return { ok: true, output: "0" };
 		}
 		const first = stderr.split("\n").find((line) => line.trim() !== "");

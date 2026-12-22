@@ -128,6 +128,24 @@ describe("evidence replay", () => {
 		}
 	});
 
+	test("reports a failed upstream pipeline command as unrunnable even when rg exits 1 too", () => {
+		const root = fixture();
+		try {
+			writeEvidence(root, "321-fixture", "false | rg definitely-absent", "0");
+			const result = verifyEvidence(root);
+			expect(result.problems).toEqual([
+				{
+					file: join("docs", "runs", "2026-12-21-321-fixture.md"),
+					line: 3,
+					kind: "unrunnable",
+					detail: "command exited 1",
+				},
+			]);
+		} finally {
+			cleanup(root);
+		}
+	});
+
 	test("keeps ripgrep exit 1 with no matches as a zero", () => {
 		const root = fixture();
 		try {
