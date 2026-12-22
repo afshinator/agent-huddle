@@ -110,6 +110,35 @@ describe("evidence replay", () => {
 		}
 	});
 
+	test("reports a non-rg exit 1 as unrunnable instead of a zero", () => {
+		const root = fixture();
+		try {
+			writeEvidence(root, "321-fixture", "false", "0");
+			const result = verifyEvidence(root);
+			expect(result.problems).toEqual([
+				{
+					file: join("docs", "runs", "2026-12-21-321-fixture.md"),
+					line: 3,
+					kind: "unrunnable",
+					detail: "command exited 1",
+				},
+			]);
+		} finally {
+			cleanup(root);
+		}
+	});
+
+	test("keeps ripgrep exit 1 with no matches as a zero", () => {
+		const root = fixture();
+		try {
+			writeFileSync(join(root, "sample.txt"), "alpha\n");
+			writeEvidence(root, "321-fixture", "cd ~/Documents/dev/agent-huddle && rg definitely-absent sample.txt", "0");
+			expect(verifyEvidence(root)).toEqual({ problems: [], skips: [] });
+		} finally {
+			cleanup(root);
+		}
+	});
+
 	test("skips a _run-root command that reads a missing sibling run directory", () => {
 		const root = fixture();
 		try {

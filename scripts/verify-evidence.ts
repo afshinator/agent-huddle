@@ -84,6 +84,12 @@ function requiredRunPaths(command: string): string[] | null {
 	return [...new Set(explicit)];
 }
 
+function hasRipgrepSegment(command: string): boolean {
+	return command
+		.split(/&&|\|\||[;|]/)
+		.some((segment) => /^[\s(]*(?:[A-Z_][A-Z0-9_]*=\S+\s+)*rg\b/.test(segment));
+}
+
 function runCommand(command: string, cwd: string): { ok: true; output: string } | { ok: false; reason: string } {
 	try {
 		const output = execFileSync("/bin/bash", ["-c", `set -o pipefail\n${command}`], {
@@ -95,11 +101,14 @@ function runCommand(command: string, cwd: string): { ok: true; output: string } 
 		});
 		return { ok: true, output };
 	} catch (error) {
-		const err = error as { status?: number | null; signal?: string | null; stderr?: string | Buffer };
+		const err = error as { status?: number | null; signal?: string | null; stdout?: string | Buffer; stderr?: string | Buffer };
 		if (err.signal === "SIGTERM") return { ok: false, reason: "timed out after 120s" };
-		// `rg` exits 1 on no match; that is a figure of 0, not a failed command.
-		if (err.status === 1) return { ok: true, output: "0" };
+		const stdout = Buffer.isBuffer(err.stdout) ? err.stdout.toString("utf8") : (err.stdout ?? "");
 		const stderr = Buffer.isBuffer(err.stderr) ? err.stderr.toString("utf8") : (err.stderr ?? "");
+		// `rg` exits 1 on no match; only that silent rg exit is a figure of 0.
+		if (err.status === 1 && stdout.trim() === "" && stderr.trim() === "" && hasRipgrepSegment(command)) {
+			return { ok: true, output: "0" };
+		}
 		const first = stderr.split("\n").find((line) => line.trim() !== "");
 		return {
 			ok: false,
