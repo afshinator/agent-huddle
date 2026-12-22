@@ -1,0 +1,178 @@
+/**
+ * One room review readout for a `_run/<dir>`: message counts and user lines, reminders,
+ * doubled replies, provider errors, guard refusals, and the spend readout from timings.
+ */
+import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { join } from "node:path";
+import { formatRun, readRun, turnTimings, type TurnTiming } from "./timings";
+
+type Json = Record<string, unknown>;
+
+function readLines(path: string): string[] | null {
+  if (!existsSync(path)) return null;
+  return readFileSync(path, "utf8")
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line !== "");
+}
+
+function readJsonLines(path: string): Json[] | null {
+  const lines = readLines(path);
+  if (lines === null) return null;
+  const out: Json[] = [];
+  for (const line of lines) {
+    try {
+      const parsed = JSON.parse(line) as unknown;
+      if (typeof parsed === "object" && parsed !== null) out.push(parsed as Json);
+    } catch {
+      // a half-written record is skipped, not a reason to fail the readout
+    }
+  }
+  return out;
+}
+
+function agentIds(runDir: string): string[] {
+  const dir = join(runDir, "agents");
+  if (!existsSync(dir)) return [];
+  return readdirSync(dir)
+    .filter((name) => existsSync(join(dir, name, "sessions")))
+    .sort();
+}
+
+function sectionMessages(runDir: string, out: string[]): void {
+  const messages = readJsonLines(join(runDir, "messages.jsonl"));
+  if (messages === null) {
+    out.push("messages: skipped (messages.jsonl not found)");
+    return;
+  }
+  const counts: Record<string, number> = {};
+  const users: Json[] = [];
+  for (const message of messages) {
+    const kind = typeof message.kind === "string" ? message.kind : "unknown";
+    counts[kind] = (counts[kind] ?? 0) + 1;
+    if (kind === "user") users.push(message);
+  }
+  out.push(`messages (from messages.jsonl): ${JSON.stringify(counts)}`);
+  out.push(`user lines ${users.length}`);
+  for (const user of users) {
+    const ts = String(user.ts ?? "").slice(11, 19);
+    const text = String(user.text ?? "").replace(/\s+/g, " ").slice(0, 70);
+    out.push(`  ${ts} ${JSON.stringify(text)}`);
+  }
+}
+
+function sectionReminders(runDir: string, out: string[]): void {
+  const agents = agentIds(runDir);
+  if (agents.length === 0) {
+    out.push("reminders: skipped (agents/*/sessions not found)");
+    return;
+  }
+  const counts: Record<string, number> = {};
+  for (const agent of agents) {
+    const sessionsDir = join(runDir, "agents", agent, "sessions");
+    let count = 0;
+    for (const name of readdirSync(sessionsDir).filter((file) => file.endsWith(".jsonl")).sort()) {
+      const records = readJsonLines(join(sessionsDir, name)) ?? [];
+      for (const record of records) {
+        if (record.type === "custom_message" && record.customType === "room-mention-reminder") count += 1;
+      }
+    }
+    counts[agent] = count;
+  }
+  out.push(`reminders (from agents/*/sessions): ${JSON.stringify(counts)}`);
+}
+
+function sectionDoubled(roomLog: string[] | null, runDir: string, out: string[]): void {
+  if (roomLog === null) {
+    out.push("doubled replies: skipped (room.log not found)");
+    return;
+  }
+  const counts: Record<string, number> = {};
+  for (const agent of agentIds(runDir)) counts[agent] = 0;
+  for (const line of roomLog) {
+    if (!/\[room\]/.test(line) || !/repeated its previous reply/.test(line)) continue;
+    const match = /@([A-Za-z0-9_-]+)\s+repeated its previous reply/.exec(line);
+    if (match === null) continue;
+    counts[match[1]!] = (counts[match[1]!] ?? 0) + 1;
+  }
+  out.push(`doubled replies (from room.log): ${JSON.stringify(counts)}`);
+}
+
+function sectionProviderErrors(runDir: string, roomLog: string[] | null, out: string[]): void {
+  if (roomLog !== null) {
+    const hits = roomLog.filter((line) => /provider error/i.test(line));
+    out.push(`provider errors (from room.log): ${hits.length}`);
+    for (const hit of hits) out.push(`  ${hit.slice(0, 160)}`);
+    return;
+  }
+  const messages = readJsonLines(join(runDir, "messages.jsonl"));
+  if (messages === null) {
+    out.push("provider errors: skipped (room.log and messages.jsonl not found)");
+    return;
+  }
+  const hits = messages
+    .filter((message) => /provider error/i.test(String(message.text ?? "")))
+    .map((message) => `${String(message.ts ?? "").slice(11, 19)} ${String(message.text ?? "")}`);
+  out.push(`provider errors (from messages.jsonl): ${hits.length}`);
+  for (const hit of hits) out.push(`  ${hit.slice(0, 160)}`);
+}
+
+function sectionGuardRefusals(runDir: string, out: string[]): void {
+  const records = readJsonLines(join(runDir, "telemetry.jsonl"));
+  if (records === null) {
+    out.push("guard refusals: skipped (telemetry.jsonl not found)");
+    return;
+  }
+  const byAgent: Record<string, number> = {};
+  const byRule: Record<string, number> = {};
+  for (const record of records) {
+    if (record.kind !== "log" || record.level !== "error") continue;
+    const attributes = (record.attributes ?? {}) as Json;
+    const error = String(attributes.error ?? "");
+    if (!error.startsWith("Operator tool rule") && !error.startsWith("Bash is closed")) continue;
+    const agent = String(attributes.agentId ?? "?");
+    byAgent[agent] = (byAgent[agent] ?? 0) + 1;
+    const rule = error.startsWith("Bash is closed") ? "closed" : (error.split(":")[1]?.split(";")[0]?.trim() ?? error);
+    byRule[rule] = (byRule[rule] ?? 0) + 1;
+  }
+  out.push(`guard refusals (from telemetry.jsonl): ${JSON.stringify(byAgent)} ${JSON.stringify(byRule)}`);
+}
+
+function sectionSpend(runDir: string, out: string[]): void {
+  const logs = readRun(runDir);
+  if (logs.size === 0) {
+    out.push("spend: skipped (no agent logs under agents/)");
+    return;
+  }
+  const timings = new Map<string, TurnTiming[]>();
+  for (const [agent, lines] of logs) timings.set(agent, turnTimings(agent, lines));
+  out.push("spend (from src/timings.ts):");
+  const formatted = formatRun(timings);
+  if (formatted !== "") out.push(formatted);
+}
+
+/** Render the whole review for one run directory; absent sources become skip lines. */
+export function reviewRun(runDir: string): string {
+  const roomLog = readLines(join(runDir, "room.log"));
+  const out: string[] = [];
+  sectionMessages(runDir, out);
+  sectionReminders(runDir, out);
+  sectionDoubled(roomLog, runDir, out);
+  sectionProviderErrors(runDir, roomLog, out);
+  sectionGuardRefusals(runDir, out);
+  sectionSpend(runDir, out);
+  return out.join("\n");
+}
+
+if (import.meta.path === Bun.main) {
+  const runDir = process.argv[2];
+  if (runDir === undefined) {
+    console.error("usage: bun src/room-review.ts <run-dir>");
+    process.exit(2);
+  }
+  if (!existsSync(runDir)) {
+    console.error(`no run directory ${runDir}`);
+    process.exit(2);
+  }
+  process.stdout.write(`${reviewRun(runDir)}\n`);
+}
