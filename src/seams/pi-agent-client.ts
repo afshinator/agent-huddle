@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import type { AgentSpec } from "../config";
-import { awaitSettle, childExitedMessage, settledResult, steersInFlight } from "./turn";
+import { awaitSettle, childExitedMessage, continuedReply, settledResult, steersInFlight } from "./turn";
 
 export interface SpawnOptions {
   cwd: string;
@@ -154,6 +154,10 @@ interface FakeAgent {
   shutdown: boolean;
   script: ScriptedTurn[];
   lastText: string | null;
+  /** Text streamed on the pending turn, so a continuation can keep its pre-reminder reply (#184). */
+  streamed: string;
+  preReminder: string;
+  continued: boolean;
   /** How the turn that settled last stopped, so a caller asking again gets the same record. */
   lastAborted: boolean;
   stopReason?: string;
@@ -220,6 +224,9 @@ export class FakePiAgentClient implements PiAgentClient {
     a.lastAborted = false;
     a.stopReason = undefined;
     a.errorMessage = undefined;
+    a.streamed = "";
+    a.preReminder = "";
+    a.continued = false;
 
     let resolveSettle!: (r: SettledResult) => void;
     let rejectSettle!: (e: Error) => void;
@@ -241,14 +248,20 @@ export class FakePiAgentClient implements PiAgentClient {
         this.bus.emit(agentId, { type: "tool", name: tool.name, args: tool.args });
       }
       for (const delta of turn.deltas ?? []) {
+        a.streamed += delta;
         this.bus.emit(agentId, { type: "stream", delta });
       }
       // A held turn means the settle never arrives, not that the model said nothing:
       // production streams deltas before it settles, so the fake must too (#63).
       if (turn.hold) return;
+      const baseText = turn.lastText ?? null;
+      const lastText = a.continued ? continuedReply(a.preReminder, baseText) : baseText;
+      a.streamed = "";
+      a.preReminder = "";
+      a.continued = false;
       const result = settledResult({
         aborted: turn.aborted ?? false,
-        lastText: turn.lastText ?? null,
+        lastText,
         stopReason: turn.stopReason,
         errorMessage: turn.errorMessage,
       });
@@ -275,12 +288,16 @@ export class FakePiAgentClient implements PiAgentClient {
     if (!a.settle) return;
     const settle = a.settle;
     a.settle = null;
-    a.lastText = lastText;
+    const resolved = a.continued ? continuedReply(a.preReminder, lastText) : lastText;
+    a.streamed = "";
+    a.preReminder = "";
+    a.continued = false;
+    a.lastText = resolved;
     // A released turn carries no verdict: the script never said how it stopped.
     a.lastAborted = false;
     a.stopReason = undefined;
     a.errorMessage = undefined;
-    const result = settledResult({ aborted: false, lastText });
+    const result = settledResult({ aborted: false, lastText: resolved });
     settle.resolve(result);
     this.bus.emit(agentId, { type: "settled", result });
   }
@@ -348,6 +365,7 @@ export class FakePiAgentClient implements PiAgentClient {
   streamDelta(agentId: string, delta: string): void {
     const a = this.requireAgent(agentId);
     if (!a.settle) return;
+    a.streamed += delta;
     this.bus.emit(agentId, { type: "stream", delta });
   }
 
@@ -355,6 +373,9 @@ export class FakePiAgentClient implements PiAgentClient {
   continuation(agentId: string): void {
     const a = this.requireAgent(agentId);
     if (!a.settle) return;
+    if (a.preReminder === "" && a.streamed.trim() !== "") a.preReminder = a.streamed;
+    a.streamed = "";
+    a.continued = true;
     this.bus.emit(agentId, { type: "continuation" });
   }
 
@@ -419,7 +440,17 @@ export class FakePiAgentClient implements PiAgentClient {
   private ensure(agentId: string): FakeAgent {
     let a = this.agents.get(agentId);
     if (!a) {
-      a = { spawned: false, shutdown: false, script: [], lastText: null, lastAborted: false, settle: null };
+      a = {
+        spawned: false,
+        shutdown: false,
+        script: [],
+        lastText: null,
+        streamed: "",
+        preReminder: "",
+        continued: false,
+        lastAborted: false,
+        settle: null,
+      };
       this.agents.set(agentId, a);
     }
     return a;

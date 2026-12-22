@@ -694,6 +694,42 @@ describe("TurnLoop", () => {
     );
   }, 20_000);
 
+  test("a guard continuation that settles empty keeps the addressed pre-reminder report (#184)", async () => {
+    await harness(async ({ loop, pi, msgs }) => {
+      pi.script("dev1", [{ hold: true }]);
+      pi.script("lead", [{ lastText: "ok\nDONE" }]);
+      const running = loop.submit("@dev1 go", "user");
+      await waitUntil(() => pi.calls.some((c) => c.op === "prompt" && c.agentId === "dev1"), 2000);
+      pi.streamDelta("dev1", "@lead report from before the reminder");
+      pi.continuation("dev1");
+      pi.release("dev1", null);
+      const result = await running;
+      expect(result.status).toBe("completed");
+      const m = await msgs();
+      const replies = m.filter((x) => x.kind === "agent" && x.from === "dev1");
+      expect(replies.map((x) => x.text)).toEqual(["@lead report from before the reminder"]);
+      expect(m.some((x) => x.text.includes("no report from") || x.kind === "hop_limit_reached")).toBe(false);
+      expect(pi.calls.filter((c) => c.op === "prompt").map((c) => c.agentId)).toEqual(["dev1", "lead"]);
+    });
+  }, 20_000);
+
+  test("a handle-less continuation after an addressed pre-reminder still dispatches the addressed report (#184)", async () => {
+    await harness(async ({ loop, pi, msgs }) => {
+      pi.script("dev1", [{ hold: true }]);
+      pi.script("lead", [{ lastText: "ok\nDONE" }]);
+      const running = loop.submit("@dev1 go", "user");
+      await waitUntil(() => pi.calls.some((c) => c.op === "prompt" && c.agentId === "dev1"), 2000);
+      pi.streamDelta("dev1", "@lead report from before the reminder");
+      pi.continuation("dev1");
+      pi.release("dev1", "Waiting on lead's verdict.");
+      const result = await running;
+      expect(result.status).toBe("completed");
+      const replies = (await msgs()).filter((x) => x.kind === "agent" && x.from === "dev1");
+      expect(replies.map((x) => x.text)).toEqual(["@lead report from before the reminder"]);
+      expect(pi.calls.filter((c) => c.op === "prompt").map((c) => c.agentId)).toEqual(["dev1", "lead"]);
+    });
+  }, 20_000);
+
   test("a turn timeout is reported as a timeout, not a failure", async () => {
     await harness(async ({ loop, pi, msgs }) => {
       pi.failOn("waitForSettled", new Error("settle timeout after 5s"), 2);

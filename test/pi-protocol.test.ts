@@ -67,7 +67,7 @@ describe("RealPiAgentClient (stub pi, protocol level)", () => {
     }
   }, 20_000);
 
-  test("a guard reminder with no reply after it does not fall back to the stale text (#168)", async () => {
+  test("a guard reminder with no reply after it does not fall back to the session's stale text (#168)", async () => {
     const dir = await mkdtemp(join(tmpdir(), "ah-stub-continuation-empty-"));
     const stub = join(dir, "fake-pi");
     const stale = "@dev2 stale blocking defect";
@@ -81,8 +81,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   if (cmd.type === "prompt") {
     out({ id: cmd.id, type: "response", command: "prompt", success: true, data: { disposition: "started" } });
     out({ type: "agent_start" });
-    out({ type: "message_update", assistantMessageEvent: { type: "text_delta", delta: ${JSON.stringify(stale)} } });
-    out({ type: "message_end", message: { role: "custom", customType: "room-mention-reminder" } });
+    out({ type: "entry_appended", entry: { type: "custom_message", customType: "room-mention-reminder" } });
     out({ type: "agent_start" });
     out({ type: "agent_settled", aborted: false });
     return;
@@ -106,6 +105,127 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       expect(settled.lastText ?? "").not.toContain("@dev2");
     } finally {
       await client.shutdown("dev2").catch(() => undefined);
+      await rm(dir, { recursive: true, force: true });
+    }
+  }, 20_000);
+
+  test("a guard continuation with no reply keeps the addressed pre-reminder report (#184)", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "ah-stub-continuation-keep-empty-"));
+    const stub = join(dir, "fake-pi");
+    const proposal = "@dev2 Ticket #184 design proposal";
+    await writeFile(
+      stub,
+      `#!/usr/bin/env bun
+import { createInterface } from "node:readline";
+const out = (o) => process.stdout.write(JSON.stringify(o) + "\\n");
+createInterface({ input: process.stdin }).on("line", (line) => {
+  const cmd = JSON.parse(line);
+  if (cmd.type === "prompt") {
+    out({ id: cmd.id, type: "response", command: "prompt", success: true, data: { disposition: "started" } });
+    out({ type: "agent_start" });
+    out({ type: "message_update", assistantMessageEvent: { type: "text_delta", delta: ${JSON.stringify(proposal)} } });
+    out({ type: "entry_appended", entry: { type: "custom_message", customType: "room-mention-reminder" } });
+    out({ type: "agent_start" });
+    out({ type: "agent_settled", aborted: false });
+    return;
+  }
+  if (cmd.id) out({ id: cmd.id, type: "response", success: true, data: {} });
+});
+`,
+      "utf8",
+    );
+    await chmod(stub, 0o755);
+    const client = new RealPiAgentClient({ roomDir: dir, piBin: stub, stderr: { write: () => {} } });
+    try {
+      await client.spawn({ id: "dev1", handle: "@dev1", role: "dev" }, { cwd: dir });
+      await client.prompt("dev1", { message: "go", streamingBehavior: "followUp" });
+      const settled = await client.waitForSettled("dev1", 10_000);
+      expect(settled.lastText).toBe(proposal);
+    } finally {
+      await client.shutdown("dev1").catch(() => undefined);
+      await rm(dir, { recursive: true, force: true });
+    }
+  }, 20_000);
+
+  test("a handle-less continuation after an addressed pre-reminder keeps the addressed report (#184)", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "ah-stub-continuation-keep-status-"));
+    const stub = join(dir, "fake-pi");
+    const proposal = "@dev2 Ticket #184 design proposal";
+    const status = "Waiting on dev2's design verdict.";
+    await writeFile(
+      stub,
+      `#!/usr/bin/env bun
+import { createInterface } from "node:readline";
+const out = (o) => process.stdout.write(JSON.stringify(o) + "\\n");
+createInterface({ input: process.stdin }).on("line", (line) => {
+  const cmd = JSON.parse(line);
+  if (cmd.type === "prompt") {
+    out({ id: cmd.id, type: "response", command: "prompt", success: true, data: { disposition: "started" } });
+    out({ type: "agent_start" });
+    out({ type: "message_update", assistantMessageEvent: { type: "text_delta", delta: ${JSON.stringify(proposal)} } });
+    out({ type: "entry_appended", entry: { type: "custom_message", customType: "room-mention-reminder" } });
+    out({ type: "agent_start" });
+    out({ type: "message_update", assistantMessageEvent: { type: "text_delta", delta: ${JSON.stringify(status)} } });
+    out({ type: "agent_settled", aborted: false });
+    return;
+  }
+  if (cmd.id) out({ id: cmd.id, type: "response", success: true, data: {} });
+});
+`,
+      "utf8",
+    );
+    await chmod(stub, 0o755);
+    const client = new RealPiAgentClient({ roomDir: dir, piBin: stub, stderr: { write: () => {} } });
+    try {
+      await client.spawn({ id: "dev1", handle: "@dev1", role: "dev" }, { cwd: dir });
+      await client.prompt("dev1", { message: "go", streamingBehavior: "followUp" });
+      const settled = await client.waitForSettled("dev1", 10_000);
+      expect(settled.lastText).toBe(proposal);
+      expect(settled.lastText ?? "").not.toContain(status);
+    } finally {
+      await client.shutdown("dev1").catch(() => undefined);
+      await rm(dir, { recursive: true, force: true });
+    }
+  }, 20_000);
+
+  test("a later reminder boundary does not overwrite the first addressed pre-reminder report (#184)", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "ah-stub-continuation-first-"));
+    const stub = join(dir, "fake-pi");
+    const proposal = "@dev2 Ticket #184 design proposal";
+    const status = "Waiting on dev2's design verdict.";
+    await writeFile(
+      stub,
+      `#!/usr/bin/env bun
+import { createInterface } from "node:readline";
+const out = (o) => process.stdout.write(JSON.stringify(o) + "\\n");
+createInterface({ input: process.stdin }).on("line", (line) => {
+  const cmd = JSON.parse(line);
+  if (cmd.type === "prompt") {
+    out({ id: cmd.id, type: "response", command: "prompt", success: true, data: { disposition: "started" } });
+    out({ type: "agent_start" });
+    out({ type: "message_update", assistantMessageEvent: { type: "text_delta", delta: ${JSON.stringify(proposal)} } });
+    out({ type: "entry_appended", entry: { type: "custom_message", customType: "room-mention-reminder" } });
+    out({ type: "agent_start" });
+    out({ type: "message_update", assistantMessageEvent: { type: "text_delta", delta: ${JSON.stringify(status)} } });
+    out({ type: "entry_appended", entry: { type: "custom_message", customType: "room-mention-reminder" } });
+    out({ type: "agent_start" });
+    out({ type: "agent_settled", aborted: false });
+    return;
+  }
+  if (cmd.id) out({ id: cmd.id, type: "response", success: true, data: {} });
+});
+`,
+      "utf8",
+    );
+    await chmod(stub, 0o755);
+    const client = new RealPiAgentClient({ roomDir: dir, piBin: stub, stderr: { write: () => {} } });
+    try {
+      await client.spawn({ id: "dev1", handle: "@dev1", role: "dev" }, { cwd: dir });
+      await client.prompt("dev1", { message: "go", streamingBehavior: "followUp" });
+      const settled = await client.waitForSettled("dev1", 10_000);
+      expect(settled.lastText).toBe(proposal);
+    } finally {
+      await client.shutdown("dev1").catch(() => undefined);
       await rm(dir, { recursive: true, force: true });
     }
   }, 20_000);

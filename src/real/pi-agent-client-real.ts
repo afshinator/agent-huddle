@@ -15,7 +15,7 @@ import type {
   SpawnOptions,
 } from "../seams/pi-agent-client";
 import { AgentListeners, requireAgentEntry } from "../seams/pi-agent-client";
-import { awaitSettle, childExitedMessage, settledResult, steersInFlight } from "../seams/turn";
+import { awaitSettle, childExitedMessage, continuedReply, settledResult, steersInFlight } from "../seams/turn";
 import { agentEnv, providerEnvNames } from "../agent-env";
 import { linkOperatorTools } from "../tool-availability";
 import { roomHandlesFromConfig } from "../room-guard";
@@ -41,6 +41,8 @@ interface RealAgent {
   turnMessages: string[];
   /** A guard reminder continued this turn; the session fallback must not return pre-reminder text (#168). */
   continued: boolean;
+  /** First non-empty reply before a reminder boundary, kept when the continuation is empty or handle-less (#184). */
+  preReminder: string;
   lastText: string | null;
   /** How the turn that settled last stopped, so a caller asking again reads the same record (#88). */
   lastAborted?: boolean;
@@ -300,6 +302,7 @@ export class RealPiAgentClient implements PiAgentClient {
       agent.textBuffer = "";
       agent.turnMessages = [];
       agent.continued = false;
+      agent.preReminder = "";
       agent.stopReason = undefined;
       agent.providerError = undefined;
 
@@ -431,6 +434,7 @@ export class RealPiAgentClient implements PiAgentClient {
       textBuffer: "",
       turnMessages: [],
       continued: false,
+      preReminder: "",
       lastText: null,
       pendingSettle: null,
       exited: false,
@@ -559,10 +563,7 @@ export class RealPiAgentClient implements PiAgentClient {
     if (rec.type === "entry_appended") {
       const entry = rec.entry;
       if (entry?.type === "custom_message" && entry.customType === "room-mention-reminder") {
-        agent.turnMessages = [];
-        agent.textBuffer = "";
-        agent.continued = true;
-        this.bus.emit(agentId, { type: "continuation" });
+        this.continueAfterReminder(agentId, agent);
       }
       return;
     }
@@ -572,10 +573,7 @@ export class RealPiAgentClient implements PiAgentClient {
       // #168: a guard reminder continued the turn. Assistant text streamed before the reminder was the reply
       // the guard discarded, so clear both accumulators and tell the room to reset its timeout partial too.
       if (message?.role === "custom" && message.customType === "room-mention-reminder") {
-        agent.turnMessages = [];
-        agent.textBuffer = "";
-        agent.continued = true;
-        this.bus.emit(agentId, { type: "continuation" });
+        this.continueAfterReminder(agentId, agent);
         return;
       }
       if (message?.role === "assistant") {
@@ -643,6 +641,16 @@ export class RealPiAgentClient implements PiAgentClient {
     // agent_end, bash_execution_update, queue_update, etc. are ignored.
   }
 
+  /** Save the first non-empty pre-reminder reply, then clear the accumulators at the boundary (#168, #184). */
+  private continueAfterReminder(agentId: string, agent: RealAgent): void {
+    const previous = [...agent.turnMessages, agent.textBuffer].filter((m) => m.trim() !== "").join("\n");
+    if (agent.preReminder === "" && previous.trim() !== "") agent.preReminder = previous;
+    agent.turnMessages = [];
+    agent.textBuffer = "";
+    agent.continued = true;
+    this.bus.emit(agentId, { type: "continuation" });
+  }
+
   /** The provider's verdict on this turn, as the seam carries it (#81). */
   private verdict(agent: RealAgent): { stopReason?: string; errorMessage?: string } {
     return {
@@ -661,16 +669,17 @@ export class RealPiAgentClient implements PiAgentClient {
    */
   private async settleText(agent: RealAgent): Promise<string | null> {
     const turn = [...agent.turnMessages, agent.textBuffer].filter((m) => m.trim() !== "");
+    if (agent.continued) {
+      const text = continuedReply(agent.preReminder, turn.length > 0 ? turn.join("\n") : null);
+      agent.turnMessages = [];
+      agent.textBuffer = "";
+      agent.continued = false;
+      agent.preReminder = "";
+      return text;
+    }
     if (turn.length > 0) {
       agent.turnMessages = [];
-      agent.continued = false;
       return turn.join("\n");
-    }
-    // #168: after a guard reminder, the session's last assistant text is the reply the guard discarded; no
-    // text after the boundary means the turn has no report, not a return of the stale reply.
-    if (agent.continued) {
-      agent.continued = false;
-      return null;
     }
     const data = await this.command(agent, { type: "get_last_assistant_text" });
     const text = (data as { text?: unknown } | undefined)?.text;

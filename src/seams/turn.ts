@@ -16,6 +16,27 @@ export function steersInFlight(behavior: StreamingBehavior | undefined, hasPendi
   return behavior === "steer" && hasPendingSettle;
 }
 
+/** Router-visible handle token: excludes email tails and scoped package names. */
+const HANDLE_TOKEN = /(?<![A-Za-z0-9_.-])@[A-Za-z0-9_-]+/g;
+
+function carriesHandle(text: string): boolean {
+  for (const match of text.matchAll(HANDLE_TOKEN)) {
+    if (text[(match.index ?? 0) + match[0].length] !== "/") return true;
+  }
+  return false;
+}
+
+/**
+ * What a guard-continued turn reports: the corrected continuation, or the pre-reminder reply when the
+ * continuation is empty or handle-less while the pre-reminder reply addressed someone (#184).
+ */
+export function continuedReply(previous: string, continuation: string | null): string | null {
+  if (previous.trim() === "") return continuation;
+  if (continuation === null || continuation.trim() === "") return previous;
+  if (carriesHandle(previous) && !carriesHandle(continuation)) return previous;
+  return continuation;
+}
+
 /**
  * Wait for a turn's settle under the turn's own budget.
  *
