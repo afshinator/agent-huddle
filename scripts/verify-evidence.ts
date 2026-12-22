@@ -196,10 +196,21 @@ function bunScriptPath(segment: string): string | null {
 }
 
 function missingRelativePath(command: string, root: string): string | null {
-	// Only a script handed to `bun` is an input file; matched text inside quotes is data.
+	// Only a script handed to `bun` is an input file; resolve it against the segment's cwd.
+	let cwd = root;
 	for (const segment of splitOutsideQuotes(command, ["&&", "||", ";", "\n", "|"])) {
+		const words = shellWords(segment);
+		while (words[0] !== undefined && /^[A-Za-z_][A-Za-z0-9_]*=/.test(words[0])) words.shift();
+		if ((words[0] ?? "").replace(/^.*\//, "") === "cd") {
+			const target = words[1];
+			if (target !== undefined) {
+				const resolved = target.startsWith("/") ? target : join(cwd, target);
+				if (existsSync(resolved)) cwd = resolved;
+			}
+			continue;
+		}
 		const path = bunScriptPath(segment);
-		if (path !== null && !existsSync(join(root, path))) return path;
+		if (path !== null && !existsSync(join(cwd, path))) return path;
 	}
 	return null;
 }
@@ -297,7 +308,8 @@ export function verifyEvidence(root = process.cwd()): Verification {
 					continue;
 				}
 			}
-			const missingInput = missingRelativePath(entry.command, root);
+			const command = rewriteCommand(entry.command, root);
+			const missingInput = missingRelativePath(command, root);
 			if (missingInput !== null) {
 				skips.push({
 					file: rel,
@@ -306,7 +318,7 @@ export function verifyEvidence(root = process.cwd()): Verification {
 				});
 				continue;
 			}
-			const result = runCommand(rewriteCommand(entry.command, root), root);
+			const result = runCommand(command, root);
 			if (!result.ok) {
 				problems.push({ file: rel, line: entry.line, kind: "unrunnable", detail: result.reason });
 				continue;

@@ -188,6 +188,18 @@ describe("evidence replay", () => {
 		}
 	});
 
+	test("resolves a bun script relative to the command's cd target", () => {
+		const root = fixture();
+		try {
+			mkdirSync(join(root, "_run", "321-fixture"), { recursive: true });
+			writeFileSync(join(root, "_run", "321-fixture", "probe.ts"), `console.log("probe-ok");\n`);
+			writeEvidence(root, "321-fixture", "cd ~/Documents/dev/agent-huddle/_run/321-fixture && bun run ./probe.ts", "probe-ok");
+			expect(verifyEvidence(root)).toEqual({ problems: [], skips: [] });
+		} finally {
+			cleanup(root);
+		}
+	});
+
 	test("skips a command whose referenced relative script is not present", () => {
 		const root = fixture();
 		try {
