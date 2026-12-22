@@ -188,8 +188,11 @@ function bunScriptPath(segment: string): string | null {
 	while (words[0] !== undefined && /^[A-Za-z_][A-Za-z0-9_]*=/.test(words[0])) words.shift();
 	if ((words[0] ?? "").replace(/^.*\//, "") !== "bun") return null;
 	const args = words.slice(1);
-	const index = args[0] === "run" ? 1 : 0;
-	return args.slice(index).find((arg) => /^\.\.?\//.test(arg)) ?? null;
+	if (args[0] === "run") {
+		const script = args.slice(1).find((arg) => !arg.startsWith("-"));
+		return script !== undefined && /^\.\.?\//.test(script) ? script : null;
+	}
+	return args[0] !== undefined && /^\.\.?\//.test(args[0]) ? args[0] : null;
 }
 
 function missingRelativePath(command: string, root: string): string | null {

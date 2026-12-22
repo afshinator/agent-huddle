@@ -178,6 +178,16 @@ describe("evidence replay", () => {
 		}
 	});
 
+	test("does not treat a relative argument after bun -e as a script", () => {
+		const root = fixture();
+		try {
+			writeEvidence(root, "321-fixture", `bun -e 'console.log("ok")' ./missing-probe.ts`, "ok");
+			expect(verifyEvidence(root)).toEqual({ problems: [], skips: [] });
+		} finally {
+			cleanup(root);
+		}
+	});
+
 	test("skips a command whose referenced relative script is not present", () => {
 		const root = fixture();
 		try {
