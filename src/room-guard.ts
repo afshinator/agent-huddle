@@ -54,19 +54,34 @@ export const BASH_CLOSED_NOTE =
 /** Producers whose output is only read, so capping it can hide nothing but lines (#175). */
 const READ_ONLY_BINS = new Set(["rg", "fd", "ls", "wc", "grep", "echo", "true"]);
 const READ_ONLY_GIT = new Set(["log", "show", "diff", "status", "grep"]);
+const READ_ONLY_GH = new Set(["issue view", "issue list", "pr view", "pr list"]);
+const READ_ONLY_BRANCH_FLAGS = new Set([
+  "-a", "-r", "-v", "-vv", "--list", "--show-current", "--no-color", "--no-abbrev", "--no-column",
+]);
 
 /** A step whose exit status is the answer; piping one hides the status the rule exists to protect (#175). */
 function isGateStep(bin: string, args: readonly string[]): boolean {
   const sub = args[0] ?? "";
   if (bin === "bun") return sub === "test" || sub === "run" || sub === "build";
   if (bin === "npm" || bin === "pnpm" || bin === "yarn") return sub === "test" || sub === "run";
-  if (bin === "gh") return sub === "pr";
+  if (bin === "gh") return sub === "pr" && args[1] === "checks";
   if (bin === "cargo" || bin === "go") return sub === "test";
   return bin === "tsc" || bin === "vitest" || bin === "pytest" || bin === "make";
 }
 
 function isReadOnlyStep(bin: string, args: readonly string[]): boolean {
-  if (bin === "git") return READ_ONLY_GIT.has(args[0] ?? "");
+  if (bin === "git") {
+    const sub = args[0] ?? "";
+    if (sub === "branch") {
+      return args.slice(1).every(
+        (arg) =>
+          READ_ONLY_BRANCH_FLAGS.has(arg) ||
+          /^--(?:sort|format|contains|points-at|merged|no-merged|color)=/.test(arg),
+      );
+    }
+    return READ_ONLY_GIT.has(sub);
+  }
+  if (bin === "gh") return READ_ONLY_GH.has(`${args[0] ?? ""} ${args[1] ?? ""}`);
   return READ_ONLY_BINS.has(bin);
 }
 

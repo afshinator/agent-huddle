@@ -86,6 +86,32 @@ describe("the tool rule in a bash command", () => {
     }
   });
 
+  test("gh viewers and branch listings are read-only producers, while branch mutations stay refused (#185)", () => {
+    for (const command of [
+      "gh issue view 162 --json state,comments,closedAt | head -40",
+      "gh issue list --state open | tail -20",
+      "gh pr view 42 --json body | head -20",
+      "gh pr list | head -20",
+      "git branch | tail -10",
+      "git branch -r | head -20",
+      "git branch -vv | head -20",
+      "git branch --sort=-committerdate | head -10",
+      "git branch --show-current | head -1",
+    ]) {
+      expect(bashViolation(command)).toBeNull();
+    }
+    for (const command of [
+      "git branch pwn | head -20",
+      "git branch --track origin/main x | head -5",
+      "git branch -df topic | head -5",
+      "git branch -D topic | head -5",
+      "git branch -r -D topic | head -5",
+      "gh pr merge 1 | head -5",
+    ]) {
+      expect(bashViolation(command)).toContain("pipeline reports its last step's status");
+    }
+  });
+
   test("a pipe on a gate step stays refused, and set -o pipefail is the way through (#175)", () => {
     for (const command of [
       "bun test 2>&1 | tail -20",
@@ -95,6 +121,7 @@ describe("the tool rule in a bash command", () => {
       "tsc --noEmit | tail -5",
       "vitest run | tail -5",
       "gh pr checks | tail -3",
+      "gh pr checks | head -5",
       "make test | tail -5",
     ]) {
       expect(bashViolation(command)).toContain("pipeline reports its last step's status");
