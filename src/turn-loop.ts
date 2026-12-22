@@ -127,6 +127,17 @@ interface PendingTurn {
   ackRequired: boolean;
   /** When this message was said, so merged messages can be read in order (T17). */
   at: string;
+  /** D68: stable pre-merge identity of the messages a merged wave answers (#182). */
+  incomingKey?: string;
+}
+
+/**
+ * Stable identity of the messages a turn answers (#182). A merged wave's rendered text carries room labels
+ * and timestamps, so the echo rule keys on this instead. JSON escaping keeps from/text boundaries
+ * unambiguous, so two different message multisets can never collide.
+ */
+export function echoKey(items: ReadonlyArray<{ from: string; text: string }>): string {
+  return JSON.stringify(items.map((i) => JSON.stringify([i.from, i.text])).sort());
 }
 
 /**
@@ -252,8 +263,8 @@ export class TurnLoop {
   private readonly onChainState?: (state: ChainState | null) => Promise<void> | void;
   private readonly onDispatch?: (agentId: string) => void;
   private readonly headShaHook?: () => string | null;
-  /** D68: the last reply each agent gave in a chain, for spotting an echo of the same text. */
-  private readonly lastReplies = new Map<string, Map<string, string>>();
+  /** D68: each agent's last reply in a chain and the messages it answered with that text (#182). */
+  private readonly lastReplies = new Map<string, Map<string, { last: string; answers: Map<string, string> }>>();
   private readonly isStoppingHook?: () => boolean;
 
   constructor(deps: TurnLoopDeps) {
@@ -602,7 +613,13 @@ export class TurnLoop {
             await this.settleOrphanTurns();
             return this.finish(chain, this.isStopping() ? "cancelled" : "halted");
           }
-          const { next, done, reply } = await this.routeReply(chain, item.agentId, item.ackRequired, result);
+          const { next, done, reply } = await this.routeReply(
+            chain,
+            item.agentId,
+            item.ackRequired,
+            result,
+            item.incomingKey ?? item.text,
+          );
           replies.push(reply);
           if (done) signedOff = true;
           else if (!signedOff) pending.push(...next);
@@ -650,6 +667,7 @@ export class TurnLoop {
               text: mergeReplies(items, (id) => this.handleById.get(id) ?? id),
               // If any of the merged messages was a direct address, the merged one is too.
               ackRequired: items.some((i) => i.ackRequired),
+              incomingKey: echoKey(items),
             },
       );
       // The ceiling cuts the wave: the agents that do not fit were named by a message the room had already
@@ -669,7 +687,13 @@ export class TurnLoop {
       for (const [index, item] of dispatchedWave.entries()) {
         const settled = settledWave[index] ?? null;
         if (settled === null) return this.finish(chain, this.isStopping() ? "cancelled" : "halted");
-        const { next, done, reply } = await this.routeReply(chain, item.agentId, item.ackRequired, settled);
+        const { next, done, reply } = await this.routeReply(
+          chain,
+          item.agentId,
+          item.ackRequired,
+          settled,
+          item.incomingKey ?? item.text,
+        );
         replies.push(reply);
         if (done) finished = true;
         else if (!finished) pending.push(...next);
@@ -721,6 +745,7 @@ export class TurnLoop {
     agentId: string,
     ackRequired: boolean,
     settled: SettledResult,
+    incomingKey: string,
   ): Promise<{ next: PendingTurn[]; done: boolean; reply: string }> {
     const reply = settled.lastText ?? "";
     // #94: a reply whose only content is mentions carries no report. Under `dispatch_scope: lead` every
@@ -782,13 +807,20 @@ export class TurnLoop {
       at: this.now(),
     }));
     // D68: an agent repeating its own last reply byte for byte is an echo, not a new report. During the
-    // provider outage in run `003-seo` the retried turns re-emitted the same text, its mention dispatched the
-    // peer, and the two seats ping-ponged identical messages until the hop cap (4 rounds between dev1 and
-    // dev3). The message stays in the record; its mentions do not dispatch the same target again.
-    const seen = this.lastReplies.get(chain.chainId) ?? new Map<string, string>();
+    // provider outage in run `003-seo` the retried turns re-emitted the same text to the same message, its
+    // mention dispatched the peer, and the two seats ping-ponged identical messages until the hop cap (4
+    // rounds between dev1 and dev3). A repeated verdict answering a fresh message (run `002-monday-2`: the
+    // same `design holds` after a revised design) is not that echo. The message stays in the record; its
+    // mentions do not dispatch the same target again when it answers a message it has already answered
+    // with the same text.
+    const seen = this.lastReplies.get(chain.chainId) ?? new Map<string, { last: string; answers: Map<string, string> }>();
     this.lastReplies.set(chain.chainId, seen);
-    const echo = next.length > 0 && seen.get(agentId) === reply;
-    seen.set(agentId, reply);
+    const previous = seen.get(agentId);
+    const record = previous ?? { last: "", answers: new Map<string, string>() };
+    const echo = next.length > 0 && previous !== undefined && previous.last === reply && previous.answers.get(incomingKey) === reply;
+    record.last = reply;
+    record.answers.set(incomingKey, reply);
+    seen.set(agentId, record);
     let routed = next;
     if (echo) {
       const handle = this.cfg.agentById.get(agentId)?.handle ?? agentId;

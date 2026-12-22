@@ -1986,3 +1986,14 @@ the re-dispatch is what has to stop.
 **Cost.** An agent that legitimately repeats its exact text with a mention inside the same chain starts nobody;
 it gets the notice and can say it again in other words. The last-reply map holds an entry per agent per chain and
 is never cleared: chains are many, agents few, and the process is short-lived.
+
+**Amendment (#182).** In run `002-monday-2-agent-huddle` dev3 answered a design handoff with `design holds`,
+dev1 sent a revised design, and dev3 answered `design holds` again; the echo rule silenced the second verdict.
+A repeat is now an echo only when the reply repeats the agent's previous reply and the agent has already
+answered that same incoming message with that same reply text in the chain. Merged waves key on the stable
+pre-merge `from|text` multiset serialized as JSON tuples, because the rendered merge embeds fresh room labels
+and timestamps; the key is order-independent and injective, so distinct message sets cannot collide. The
+003-seo ping-pong still stops: each seat re-answers the peer's repeated text with its own repeated text, and the
+second identical answer to the same incoming key is suppressed. Rejected: changing the prompt verdict to carry
+a per-handoff token such as ticket id or reviewed sha — the same ticket can be revised and a design handoff has
+no sha, so the prompt could still repeat within one ticket and die on every prompt remembering the token.

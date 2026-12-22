@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { TurnLoop, wrapUpPrompt, CONCLUDE_PROMPT, NUDGE_PROMPT, TIMEOUT_RETRY_PROMPT, hasDoneSignal, hasAck, mergeReplies, roomLabel } from "../src/turn-loop";
+import { TurnLoop, wrapUpPrompt, CONCLUDE_PROMPT, NUDGE_PROMPT, TIMEOUT_RETRY_PROMPT, hasDoneSignal, hasAck, mergeReplies, roomLabel, echoKey } from "../src/turn-loop";
 import { frameMessage, messageText } from "../src/input-buffer";
 import { stampOf } from "../src/stamp";
 import { RoomStore } from "../src/store";
@@ -74,6 +74,8 @@ async function harness(
     stallMs?: number;
     /** D67: the worktree HEAD the dispatch label carries; absent leaves the bare stamp. */
     headSha?: () => string | null;
+    /** Fixed clock for tests that need the room labels to change between waves (#182). */
+    now?: () => string;
   },
 ): Promise<void> {
   const dir = await mkdtemp(join(tmpdir(), "ah-loop-"));
@@ -104,6 +106,7 @@ async function harness(
       ...(opts?.workNoticeMs !== undefined ? { workNoticeMs: opts.workNoticeMs } : {}),
       ...(opts?.stallMs !== undefined ? { stallMs: opts.stallMs } : {}),
       ...(opts?.headSha !== undefined ? { headSha: opts.headSha } : {}),
+      ...(opts?.now !== undefined ? { now: opts.now } : {}),
     });
 
     for (const a of config.allAgents) await pi.spawn(a, { cwd: dir });
@@ -2328,42 +2331,123 @@ describe("a turn the provider cut, and a turn that stops moving (#119)", () => {
 describe("an echo of an agent's own last reply does not dispatch again (D68)", () => {
   const pair = [dev1, dev2];
 
-  test("the same text repeated in one chain is recorded but starts nobody, with one notice", async () => {
+  test("an identical verdict answering a fresh design handoff still dispatches (#182)", async () => {
+    await harness(
+      async ({ loop, pi, msgs }) => {
+        pi.script("dev1", [
+          { lastText: "@dev3 design one" },
+          { lastText: "@dev3 revised design one" },
+          { lastText: "landing" },
+        ]);
+        pi.script("dev3", [
+          { lastText: "@dev1 design holds" },
+          { lastText: "@dev1 design holds" },
+        ]);
+
+        const result = await loop.submit("@dev1 start");
+
+        expect(result.status).toBe("completed");
+        const prompted = pi.calls.filter((c) => c.op === "prompt").map((c) => c.agentId);
+        // The second `design holds` answers a fresh design, so it must reach dev1 rather than be called an echo.
+        expect(prompted).toEqual(["dev1", "dev3", "dev1", "dev3", "dev1"]);
+        const messages = await msgs();
+        expect(messages.filter((m) => m.kind === "agent" && m.from === "dev3")).toHaveLength(2);
+        expect(messages.some((m) => m.kind === "notice" && m.text.includes("repeated its previous reply"))).toBe(false);
+      },
+      { agents: [dev1, dev3], leadless: true },
+    );
+  });
+
+  test("the same text repeated to the same incoming message in a ping-pong stops with one notice", async () => {
     await harness(
       async ({ loop, pi, msgs }) => {
         pi.script("dev1", [
           { lastText: "@dev2 check the parser" },
           { lastText: "@dev2 check the parser" },
         ]);
-        pi.script("dev2", [{ lastText: "@dev1 done" }]);
+        pi.script("dev2", [
+          { lastText: "@dev1 done" },
+          { lastText: "@dev1 done" },
+        ]);
 
         const result = await loop.submit("@dev1 start");
 
         expect(result.status).toBe("completed");
         const prompted = pi.calls.filter((c) => c.op === "prompt").map((c) => c.agentId);
-        // dev1, dev2, dev1 — the echoed reply starts no second dev2 turn.
-        expect(prompted).toEqual(["dev1", "dev2", "dev1"]);
+        // dev1, dev2, dev1, dev2 — dev2's second reply answers the same incoming text with the same words,
+        // so D68 suppresses its mention and the ping-pong stops.
+        expect(prompted).toEqual(["dev1", "dev2", "dev1", "dev2"]);
         const messages = await msgs();
         expect(messages.filter((m) => m.kind === "agent" && m.from === "dev1")).toHaveLength(2);
+        expect(messages.filter((m) => m.kind === "agent" && m.from === "dev2")).toHaveLength(2);
         expect(messages.some((m) => m.kind === "notice" && m.text.includes("repeated its previous reply"))).toBe(true);
       },
       { agents: pair, leadless: true },
     );
   });
 
-  test("a different second reply still dispatches, so the guard suppresses only the echo", async () => {
+  test("a repeated reply to a re-merged wave is still an echo when timestamps differ (#182)", async () => {
+    let tick = 0;
+    const now = (): string => new Date(Date.UTC(2026, 0, 1, 0, 0, tick++)).toISOString();
+    await harness(
+      async ({ loop, pi, msgs }) => {
+        pi.script("dev1", [
+          { lastText: "@dev2 check A" },
+          { lastText: "@dev2 check A" },
+        ]);
+        pi.script("dev3", [
+          { lastText: "@dev2 check A" },
+          { lastText: "@dev2 check A" },
+        ]);
+        pi.script("dev2", [
+          { lastText: "@dev1 @dev3 again" },
+          { lastText: "@dev1 @dev3 again" },
+        ]);
+
+        const result = await loop.submit("@dev1 @dev3 go");
+
+        expect(result.status).toBe("completed");
+        const prompted = pi.calls.filter((c) => c.op === "prompt").map((c) => c.agentId);
+        // The merged wave's rendered text embeds fresh timestamps each time; the stable pre-merge key
+        // still recognises dev2's repeated reply as an echo and stops the ping-pong.
+        expect(prompted.filter((id) => id === "dev2")).toHaveLength(2);
+        expect(prompted).toHaveLength(6);
+        const messages = await msgs();
+        expect(messages.some((m) => m.kind === "notice" && m.text.includes("repeated its previous reply"))).toBe(true);
+      },
+      { agents: [dev1, dev2, dev3], leadless: true, now },
+    );
+  });
+
+  test("echoKey keeps distinct message multisets distinct when text contains separators (#182)", () => {
+    const first = [
+      { from: "a", text: "x\n\nb|y" },
+      { from: "c", text: "z" },
+    ];
+    const second = [
+      { from: "a", text: "x" },
+      { from: "b", text: "y\n\nc|z" },
+    ];
+    expect(echoKey(first)).not.toBe(echoKey(second));
+    expect(echoKey(first)).toBe(echoKey([...first].reverse()));
+  });
+
+  test("a different second reply still dispatches, and a repeat to a fresh message reaches dev1 too", async () => {
     await harness(
       async ({ loop, pi }) => {
         pi.script("dev1", [
           { lastText: "@dev2 check the parser" },
           { lastText: "@dev2 check the lexer" },
+          { lastText: "landed" },
         ]);
         pi.script("dev2", [{ lastText: "@dev1 done" }, { lastText: "@dev1 done" }]);
 
         await loop.submit("@dev1 start");
 
         const prompted = pi.calls.filter((c) => c.op === "prompt").map((c) => c.agentId);
-        expect(prompted).toEqual(["dev1", "dev2", "dev1", "dev2"]);
+        // dev1's different second reply reaches dev2; dev2's repeat answers that fresh lexer message,
+        // so it is not an echo and reaches dev1 for the final turn.
+        expect(prompted).toEqual(["dev1", "dev2", "dev1", "dev2", "dev1"]);
       },
       { agents: pair, leadless: true },
     );
