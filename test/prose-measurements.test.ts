@@ -119,6 +119,7 @@ describe("prose number audit", () => {
     expect(diagnostic!.message).toContain("05:43:13");
     expect(auditNumbers("Thirty rounds passed.")[0]?.message).toContain("Thirty");
     expect(auditNumbers("A hundred files moved.")[0]?.message).toContain("hundred");
+    expect(auditNumbers("Two of the options were removed.")[0]?.message).toContain("Two");
   });
 
   test("allows Date and Dated headers, ids, shas, run names, paths, code and fenced output", () => {

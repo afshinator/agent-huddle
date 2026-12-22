@@ -13,7 +13,7 @@ export interface MeasurementDiagnostic {
 const AUDIT_NUMBER_WORD =
   "(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|million|billion|trillion|dozen|dozens|several|many|few)";
 const AUDIT_COUNT = new RegExp(
-  `\\b((?:${AUDIT_NUMBER_WORD})(?:[- ]${AUDIT_NUMBER_WORD})*)(?=\\s+[A-Za-z][\\w-]*)(?!\\s+(?:of|that|which|who|whom|whose|this|these|those|it|he|she|they|we|you|i|the|a|an|to|in|on|at|by|for|with|from|as|is|was|are|were|be|been|being|has|have|had|do|does|did|not|no|or|and|but|if|then|so|when|where|while|because|than|too|very|only|also)\\b)`,
+  `\\b((?:${AUDIT_NUMBER_WORD})(?:[- ]${AUDIT_NUMBER_WORD})*)(?=\\s+[A-Za-z][\\w-]*)(?!\\s+(?:that|which|who|whom|whose|this|these|those|it|he|she|they|we|you|i|the|a|an|to|in|on|at|by|for|with|from|as|is|was|are|were|be|been|being|has|have|had|do|does|did|not|no|or|and|but|if|then|so|when|where|while|because|than|too|very|only|also)\\b)`,
   "gi",
 );
 const AUDIT_TIMESTAMP = /\b\d{1,2}:\d{2}(?::\d{2})?\b/g;
