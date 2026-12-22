@@ -288,7 +288,8 @@ export class FakePiAgentClient implements PiAgentClient {
     if (!a.settle) return;
     const settle = a.settle;
     a.settle = null;
-    const resolved = a.continued ? continuedReply(a.preReminder, lastText) : lastText;
+    const continuation = lastText ?? (a.streamed.trim() !== "" ? a.streamed : null);
+    const resolved = a.continued ? continuedReply(a.preReminder, continuation) : lastText;
     a.streamed = "";
     a.preReminder = "";
     a.continued = false;
