@@ -157,6 +157,19 @@ describe("evidence replay", () => {
 		}
 	});
 
+	test("skips a command whose referenced relative script is not present", () => {
+		const root = fixture();
+		try {
+			writeEvidence(root, "321-fixture", "PI_TEST_INTEGRATION=1 bun run ./missing-probe.ts", "{}");
+			const result = verifyEvidence(root);
+			expect(result.problems).toEqual([]);
+			expect(result.skips).toHaveLength(1);
+			expect(result.skips[0]!.detail).toContain("./missing-probe.ts not found under checkout");
+		} finally {
+			cleanup(root);
+		}
+	});
+
 	test("skips a _run-root command that reads a missing sibling run directory", () => {
 		const root = fixture();
 		try {

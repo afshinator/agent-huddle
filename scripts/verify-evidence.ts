@@ -146,6 +146,14 @@ function stripPipestatus(stderr: string): { stderr: string; statuses: number[] }
 	};
 }
 
+function missingRelativePath(command: string, root: string): string | null {
+	for (const match of command.matchAll(/(?:^|\s)(\.\.?\/[\w./-]+)/g)) {
+		const path = match[1]!;
+		if (!existsSync(join(root, path))) return path;
+	}
+	return null;
+}
+
 function runCommand(command: string, cwd: string): { ok: true; output: string } | { ok: false; reason: string } {
 	const script = [
 		"set -o pipefail",
@@ -238,6 +246,15 @@ export function verifyEvidence(root = process.cwd()): Verification {
 					});
 					continue;
 				}
+			}
+			const missingInput = missingRelativePath(entry.command, root);
+			if (missingInput !== null) {
+				skips.push({
+					file: rel,
+					line: entry.line,
+					detail: `${missingInput} not found under checkout (historical input absent)`,
+				});
+				continue;
 			}
 			const result = runCommand(rewriteCommand(entry.command, root), root);
 			if (!result.ok) {
