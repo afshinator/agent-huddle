@@ -261,6 +261,14 @@ describe("a bare peer name with no handle", () => {
     expect(barePeerMention("No. dev1 and I have agreed on the #157 rules.", handles, "dev2")).toBeNull();
   });
 
+  test("a bare peer name inside a code span, fence or quote is evidence, not an address (#183)", () => {
+    const closing =
+      "Ticket #179 landed and closed.\n\n- Gate: `AH_ROOM_HANDLES=dev1,dev2,dev3 bun test test/` exit 0.";
+    expect(barePeerMention(closing, handles, "dev1")).toBeNull();
+    expect(barePeerMention("```\ndev3, please review\n```", handles, "dev1")).toBeNull();
+    expect(barePeerMention('The note said "dev3, please review" in quotes.', handles, "dev1")).toBeNull();
+  });
+
   test("a genuine bare-peer hand-off still produces the reminder (#157)", () => {
     for (const handoff of [
       "dev3, please review the proposal",
@@ -574,6 +582,73 @@ describe("the extension registers the two guards", () => {
       expect(result.continue).toBe(true);
       expect(result.entries[0]).toMatchObject({ type: "custom_message", customType: "room-mention-reminder" });
       expect(result.entries[0].content).toContain("@dev1");
+    } finally {
+      delete process.env.AH_AGENT_ID;
+      delete process.env.AH_AGENT_HANDLE;
+      delete process.env.AH_ROOM_HANDLES;
+    }
+  });
+
+  test("a closing report after a peer verdict gets no reply reminder (#183)", () => {
+    process.env.AH_AGENT_ID = "dev1";
+    process.env.AH_AGENT_HANDLE = "dev1";
+    process.env.AH_ROOM_HANDLES = "dev1,dev2,dev3";
+    try {
+      const { api, handlers } = fakePi();
+      roomGuard(api);
+      const settle = handlers.agent_before_settle!;
+      for (const verdict of [
+        "dev3 (14:13:03 · HEAD d66b443): @dev1 change holds on HEAD d66b443. The fix hoists the helper and bun run check passed.",
+        "dev3 (14:13:03 · HEAD d66b443): @dev1 design holds. The check passed with no fix needed.",
+        "dev3 (14:13:03 · HEAD d66b443): @dev1 blocking defect: src/a.ts:1 — fix the check.",
+      ]) {
+        handlers.before_agent_start!({});
+        const event = {
+          entries: [],
+          context: {
+            contextMessages: [
+              { role: "user", content: [{ type: "text", text: verdict }] },
+              {
+                role: "assistant",
+                content: [{ type: "text", text: "Ticket #179 landed and closed.\n\n- Gate: `bun run check` exit 0." }],
+              },
+            ],
+          },
+        };
+        expect(settle(event)).toBeUndefined();
+      }
+    } finally {
+      delete process.env.AH_AGENT_ID;
+      delete process.env.AH_AGENT_HANDLE;
+      delete process.env.AH_ROOM_HANDLES;
+    }
+  });
+
+  test("a closing report naming a peer only in a code span gets no reminder (#183)", () => {
+    process.env.AH_AGENT_ID = "dev1";
+    process.env.AH_AGENT_HANDLE = "dev1";
+    process.env.AH_ROOM_HANDLES = "dev1,dev2,dev3";
+    try {
+      const { api, handlers } = fakePi();
+      roomGuard(api);
+      const settle = handlers.agent_before_settle!;
+      const event = {
+        entries: [],
+        context: {
+          contextMessages: [
+            {
+              role: "assistant",
+              content: [
+                {
+                  type: "text",
+                  text: "Ticket #179 landed and closed.\n\n- Gate: `AH_ROOM_HANDLES=dev1,dev2,dev3 bun test test/` exit 0.",
+                },
+              ],
+            },
+          ],
+        },
+      };
+      expect(settle(event)).toBeUndefined();
     } finally {
       delete process.env.AH_AGENT_ID;
       delete process.env.AH_AGENT_HANDLE;

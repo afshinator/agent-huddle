@@ -701,6 +701,9 @@ export function lastAssistantText(messages: readonly unknown[]): string {
 /** Request cues that distinguish a peer hand-off from an acknowledgement or status reply (#163). */
 const PEER_REQUEST = /\b(?:please|review|re-review|code-review|design\s+proposal|check|verify|confirm|fix|implement|respond|reply|answer|give|send|provide|state|summari[sz]e|tell|show|look|read|decide|sign[- ]?off)\b|(?:can|could|would|will)\s+you\b/i;
 
+/** Peer verdict openers: a reply to a review handoff, not a fresh request (#183). */
+const PEER_VERDICT_OPENER = /^(?:design holds\b|change holds on HEAD\b|blocking (?:design )?defect\s*:)/i;
+
 /** The peer whose labelled request to this seat is the last user message before the reply, or null (#163). */
 function peerRequestSender(messages: readonly unknown[], handles: readonly string[], self: string | null): string | null {
   if (self === null || self === "" || handles.length === 0) return null;
@@ -713,13 +716,19 @@ function peerRequestSender(messages: readonly unknown[], handles: readonly strin
     userText = contentText(message.content);
     break;
   }
-  if (userText === null || userText.trim() === "") return null;
-  const match = /^@?([A-Za-z0-9_-]+)(?:\s+\([^)]*\))?:/.exec(userText.trimStart());
+  if (userText === null) return null;
+  const trimmed = userText.trim();
+  if (trimmed === "") return null;
+  const match = /^@?([A-Za-z0-9_-]+)(?:\s+\([^)]*\))?:/.exec(trimmed);
   if (match === null) return null;
   const sender = match[1]!;
   if (sender === "lead" || sender === "supervisor" || sender === self) return null;
-  if (!handles.includes(sender) || !mentionsHandle(userText, self)) return null;
-  const trimmed = userText.trim();
+  if (!handles.includes(sender) || !mentionsHandle(trimmed, self)) return null;
+  const body = trimmed
+    .slice(match[0].length)
+    .trimStart()
+    .replace(/^(?:@[A-Za-z0-9_-]+[\s,]*)+/, "");
+  if (PEER_VERDICT_OPENER.test(body)) return null;
   if (!PEER_REQUEST.test(trimmed) && !/\?["'”’]*$/.test(trimmed)) return null;
   return sender;
 }
@@ -881,9 +890,10 @@ function handoffMention(text: string, peer: string): boolean {
 export function barePeerMention(text: string, handles: readonly string[], self: string | null): string | null {
   if (text === "" || handles.length === 0) return null;
   if (mentionsSomeoneElse(text, handles, self)) return null;
+  const prose = quotedMask(text);
   for (const handle of handles) {
     if (handle === "" || handle === self) continue;
-    if (handoffMention(text, handle)) return handle;
+    if (handoffMention(prose, handle)) return handle;
   }
   return null;
 }
