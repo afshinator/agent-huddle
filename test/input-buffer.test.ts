@@ -87,6 +87,51 @@ describe("erase chords remove words and the current line (#162)", () => {
     expect(block.buffer).toBe("first line\n");
     expect(block.block).toBe(true);
   });
+
+  test("CSI-u Backspace and CSI Delete send the clean retyped line", () => {
+    const target = "@dev1 dev2 said design holds";
+    for (const erase of [
+      "\u001b[127;3u",
+      "\u001b[127;5u",
+      "\u001b[3~",
+      "\u001b[3;2~",
+      "\u001b[3;3~",
+      "\u001b[3;5~",
+    ]) {
+      const input = new InputBuffer();
+      let sent = "";
+      for (const chunk of ["@de", erase, target, "\r"]) {
+        for (const action of input.feed(chunk)) if (action.kind === "send") sent = action.text;
+      }
+      expect(sent).toBe(target);
+    }
+  });
+
+  test("a CSI-u erase split across reads erases when it completes, and plain Backspace deletes one character", () => {
+    const split = new InputBuffer();
+    split.feed("@de");
+    split.feed("\u001b");
+    split.feed("[127;");
+    expect(split.feed("3u")).toEqual([{ kind: "redraw" }]);
+    expect(split.buffer).toBe("");
+
+    const plain = new InputBuffer();
+    plain.feed("ab");
+    plain.feed("\u001b[127;1u");
+    expect(plain.buffer).toBe("a");
+  });
+
+  test("CSI-u Ctrl-U and Ctrl-W erase the line and the previous word", () => {
+    const line = new InputBuffer();
+    line.feed("@de");
+    line.feed("\u001b[117;5u");
+    expect(line.buffer).toBe("");
+
+    const word = new InputBuffer();
+    word.feed("hello @de");
+    word.feed("\u001b[119;5u");
+    expect(word.buffer).toBe("hello ");
+  });
 });
 
 describe("a paste becomes one editable block (#115)", () => {
@@ -182,7 +227,7 @@ describe("a paste becomes one editable block (#115)", () => {
     expect(input.buffer).toBe("ab");
     // A sequence split across two reads is still swallowed as one.
     input.feed("\u001b");
-    input.feed("[3");
+    input.feed("[2");
     input.feed("~");
     expect(input.buffer).toBe("ab");
     input.feed("c");

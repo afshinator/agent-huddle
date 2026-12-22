@@ -84,6 +84,8 @@ export class InputBuffer {
 
   /** 0: no sequence. 1: an ESC was just read. 2: inside a CSI/SS3 sequence, which ends at `@`-`~`. */
   private escape = 0;
+  /** The bytes of the sequence in progress, including its `[` or `O` introducer. */
+  private sequence = "";
 
   /** One key. Null when the key only changed the buffer and owes no action of its own. */
   private one(ch: string): Action | null {
@@ -91,7 +93,12 @@ export class InputBuffer {
     // them: without this they would be pasted into the message as raw control bytes. A CSI (`ESC [ ...`) or SS3
     // (`ESC O x`) sequence ends at its first byte in `@`-`~`; anything else after ESC is an Alt chord.
     if (this.escape === 2) {
-      if (ch >= "@" && ch <= "~") this.escape = 0;
+      if (ch >= "@" && ch <= "~") {
+        this.escape = 0;
+        this.applySequence(this.sequence + ch);
+        return null;
+      }
+      this.sequence += ch;
       return null;
     }
     if (this.escape === 1) {
@@ -100,7 +107,12 @@ export class InputBuffer {
         this.buffer = eraseWord(this.buffer);
         return null;
       }
-      this.escape = ch === "[" || ch === "O" ? 2 : 0;
+      if (ch === "[" || ch === "O") {
+        this.escape = 2;
+        this.sequence = ch;
+        return null;
+      }
+      this.escape = 0;
       return null;
     }
     if (ch === ESC) {
@@ -138,6 +150,33 @@ export class InputBuffer {
     if (IGNORED.has(ch)) return null;
     this.buffer += ch;
     return null;
+  }
+
+  /**
+   * Decode the erase keys that arrive in CSI form; every other sequence is swallowed (#162).
+   *
+   * CSI-u Backspace (`ESC [ 127 ; mods u`) carries its modifier, so alt/ctrl erase a word while plain Backspace
+   * still deletes one character. CSI `3~` Delete has no cursor to act forward on and the reopened reproduction
+   * feeds it where a word erase is expected, so every `3;<mods>~` erases the previous word.
+   */
+  private applySequence(seq: string): void {
+    if (!seq.startsWith("[")) return;
+    const final = seq[seq.length - 1];
+    const params = seq.slice(1, -1).split(";");
+    if (final === "u") {
+      const code = Number(params[0]);
+      const mods = Number(params[1] ?? "1");
+      const word = ((mods - 1) & 6) !== 0;
+      if (code === 127 || code === 8) {
+        this.buffer = word ? eraseWord(this.buffer) : this.buffer.slice(0, -1);
+      } else if (code === 117 && ((mods - 1) & 4) !== 0) {
+        this.buffer = eraseLine(this.buffer);
+      } else if (code === 119 && ((mods - 1) & 4) !== 0) {
+        this.buffer = eraseWord(this.buffer);
+      }
+      return;
+    }
+    if (final === "~" && Number(params[0]) === 3) this.buffer = eraseWord(this.buffer);
   }
 
   /**
