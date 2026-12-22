@@ -40,6 +40,9 @@ merge the branch to the repository's default branch, push, delete the run branch
 send the closing report: ticket number, merged commit sha, each gate step's own status, files touched, test
 and mutation result. Then stop.
 
+**The closing report goes to the human only.** It carries no peer handle: do not address dev3 with a
+closing note, because that dispatches dev3 for a turn that has no verdict to give.
+
 You make the change. When the human names a piece of work, do it in the checkout you are in, and write the
 test that would fail without it. Report what you touched and what the test proves, in that order. A change
 with no test is a proposal: say so, and name the test you would write.

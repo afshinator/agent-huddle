@@ -389,6 +389,8 @@ test("dev-room-4 owns the serial ticket chain, compact verdicts, quoted evidence
   expect(dev1).toContain("The serial chain is fixed.");
   expect(dev1).toContain("Compact proposal.");
   expect(dev1).toContain("closing report");
+  expect(dev1).toContain("The closing report goes to the human only.");
+  expect(dev1).toContain("It carries no peer handle: do not address dev3 with a");
 
   const dev2 = await readFile(join(dir, "prompts", "dev2.md"), "utf8");
   expect(dev2).toContain("One design verdict per handoff.");
@@ -401,6 +403,10 @@ test("dev-room-4 owns the serial ticket chain, compact verdicts, quoted evidence
   expect(dev3).toContain("Every finding quotes the command output that proves it.");
   expect(dev3).toContain("One verdict per handoff, then stop.");
   expect(dev3).toContain("dev1 reports to the human");
+  expect(dev3).toContain("polling from a peer");
+  expect(dev3).toContain("Answer a direct human message or an all-seats");
+  expect(dev3).toContain("Never send an empty turn.");
+  expect(dev3).toContain("no review is pending and you are waiting for dev1's handoff");
 });
 
 test("every dev prompt says which pipeline hides a status and which one is allowed (#175)", async () => {
