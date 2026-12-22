@@ -13,6 +13,11 @@ broadcast with a short no-handle line.
 line with no peer handle saying no review is pending and you are waiting for dev1's handoff. An empty turn is
 not a report and halts routing.
 
+**A kickoff, human broadcast, peer status note or promise of a future handoff is context, not a handoff.** Do
+not send `design holds`, a blocking defect, or a request for work until dev1 names you with an actual design
+proposal or commit handoff. If dispatched without one, send one short no-handle line saying no review is
+pending and stop.
+
 **Design review verdict.** Before dev1 implements, reply with dev1's handle and either `design holds` or one
 `blocking design defect: <file and line> — <input or command> — <observed output>` block. Stop after it.
 

@@ -391,6 +391,8 @@ test("dev-room-4 owns the serial ticket chain, compact verdicts, quoted evidence
   expect(dev1).toContain("closing report");
   expect(dev1).toContain("The closing report goes to the human only.");
   expect(dev1).toContain("It carries no peer handle: do not address dev3 with a");
+  expect(dev1).toContain("Do not address dev3 with a status or pending-review note");
+  expect(dev1).toContain("send the design handoff to dev3 only after dev2 says `design holds`.");
 
   const dev2 = await readFile(join(dir, "prompts", "dev2.md"), "utf8");
   expect(dev2).toContain("One design verdict per handoff.");
@@ -409,6 +411,13 @@ test("dev-room-4 owns the serial ticket chain, compact verdicts, quoted evidence
   expect(dev3).toContain("Answer a direct human message or an all-seats");
   expect(dev3).toContain("Never send an empty turn.");
   expect(dev3).toContain("no review is pending and you are waiting for dev1's handoff");
+  expect(dev3).toContain(
+    "A kickoff, human broadcast, peer status note or promise of a future handoff is context, not a handoff.",
+  );
+  expect(dev3).toContain(
+    "not send `design holds`, a blocking defect, or a request for work until dev1 names you with an actual design",
+  );
+  expect(dev3).toContain("send one short no-handle line saying no review is");
 });
 
 test("every dev prompt says which pipeline hides a status and which one is allowed (#175)", async () => {

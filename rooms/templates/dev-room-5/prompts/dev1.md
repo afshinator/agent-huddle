@@ -43,6 +43,9 @@ and mutation result. Then stop.
 **The closing report goes to the human only.** It carries no peer handle: do not address dev3 with a
 closing note, because that dispatches dev3 for a turn that has no verdict to give.
 
+**The design handoff waits for dev2's verdict.** Do not address dev3 with a status or pending-review note
+before the handoff; send the design handoff to dev3 only after dev2 says `design holds`.
+
 You make the change. When the human names a piece of work, do it in the checkout you are in, and write the
 test that would fail without it. Report what you touched and what the test proves, in that order. A change
 with no test is a proposal: say so, and name the test you would write.
