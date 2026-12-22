@@ -66,7 +66,7 @@ describe("room review", () => {
           JSON.stringify({ kind: "log", level: "error", attributes: { agentId: "dev2", error: "Bash is closed for the rest of this turn: repeated" } }),
         ].join("\n"),
       );
-      write(root, "summary.json", JSON.stringify([{ agentId: "dev1", tokens: 100, cost: 0.25 }]));
+      write(root, "summary.json", JSON.stringify([{ agentId: "dev1", handle: "@dev1", tokens: 100, cost: 0.25 }]));
       const output = reviewRun(root);
       expect(output).toContain('messages (from messages.jsonl): {"user":1,"agent":1,"notice":1}');
       expect(output).toContain("user lines 1");
@@ -76,6 +76,20 @@ describe("room review", () => {
       expect(output).toContain('guard refusals (from telemetry.jsonl): {"dev1":1,"dev2":1}');
       expect(output).toContain("spend (from src/timings.ts):");
       expect(output).toContain("100 tokens");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("maps room.log handles to agent ids from summary.json", () => {
+    const root = fixture();
+    try {
+      write(root, "agents/agent-2/sessions/s1.jsonl", "");
+      write(root, "summary.json", JSON.stringify([{ agentId: "agent-2", handle: "@dev2" }]));
+      write(root, "room.log", "19:13:24 [room] · @dev2 repeated its previous reply — its mentions were not dispatched");
+      const output = reviewRun(root);
+      const doubled = output.split("\n").find((line) => line.startsWith("doubled replies"));
+      expect(doubled).toBe('doubled replies (from room.log): {"agent-2":1}');
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

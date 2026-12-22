@@ -39,6 +39,25 @@ function agentIds(runDir: string): string[] {
     .sort();
 }
 
+/** `summary.json` names each agent's id and handle; room.log records the handle. */
+function summaryAgents(runDir: string): Array<{ id: string; handle: string | null }> {
+  const path = join(runDir, "summary.json");
+  if (!existsSync(path)) return [];
+  try {
+    const parsed = JSON.parse(readFileSync(path, "utf8")) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed.flatMap((entry) => {
+      if (typeof entry !== "object" || entry === null) return [];
+      const record = entry as Json;
+      if (typeof record.agentId !== "string") return [];
+      const handle = typeof record.handle === "string" ? record.handle.replace(/^@/, "") : null;
+      return [{ id: record.agentId, handle }];
+    });
+  } catch {
+    return [];
+  }
+}
+
 function sectionMessages(runDir: string, out: string[]): void {
   const messages = readJsonLines(join(runDir, "messages.jsonl"));
   if (messages === null) {
@@ -88,12 +107,22 @@ function sectionDoubled(roomLog: string[] | null, runDir: string, out: string[])
     return;
   }
   const counts: Record<string, number> = {};
-  for (const agent of agentIds(runDir)) counts[agent] = 0;
+  const summary = summaryAgents(runDir);
+  const handleToId = new Map<string, string>();
+  for (const agent of summary) {
+    counts[agent.id] = 0;
+    if (agent.handle !== null) handleToId.set(agent.handle, agent.id);
+  }
+  if (summary.length === 0) {
+    for (const agent of agentIds(runDir)) counts[agent] = 0;
+  }
   for (const line of roomLog) {
     if (!/\[room\]/.test(line) || !/repeated its previous reply/.test(line)) continue;
     const match = /@([A-Za-z0-9_-]+)\s+repeated its previous reply/.exec(line);
     if (match === null) continue;
-    counts[match[1]!] = (counts[match[1]!] ?? 0) + 1;
+    const handle = match[1]!;
+    const key = handleToId.get(handle) ?? handle;
+    counts[key] = (counts[key] ?? 0) + 1;
   }
   out.push(`doubled replies (from room.log): ${JSON.stringify(counts)}`);
 }
