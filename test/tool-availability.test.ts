@@ -21,6 +21,10 @@ const dev1: AgentSpec = { id: "dev1", handle: "@dev1", role: "dev" };
 // written once and reused.
 const RG_EXHAUSTED = "ripgrep (rg) is not available and could not be downloaded";
 const FD_EXHAUSTED = "fd is not available and could not be downloaded";
+// A PATH whose entries do not exist, for the cases that need a tool the agent cannot resolve. It used to be
+// `/usr/bin:/bin`, which made those cases depend on the host: on a runner that ships ripgrep the tool resolves
+// and the clause is correctly withheld, so the assertion fails (#186's CI run went red for exactly that).
+const BARE_PATH = "/nonexistent:/also-absent";
 
 /** A fixture operator `bin` with executable files in it, and one that is not executable. */
 async function operatorBin(names: readonly string[]): Promise<string> {
@@ -133,7 +137,7 @@ describe("the clause the room adds when a managed tool is missing", () => {
       result: RG_EXHAUSTED,
       tool: "ripgrep (rg)",
       agentDir,
-      path: "/usr/bin:/bin",
+      path: BARE_PATH,
       operatorBinDir,
       offline: true,
     });
@@ -149,7 +153,7 @@ describe("the clause the room adds when a managed tool is missing", () => {
       result: FD_EXHAUSTED,
       tool: "fd",
       agentDir,
-      path: "/usr/bin:/bin",
+      path: BARE_PATH,
       operatorBinDir,
       offline: false,
     });
@@ -229,7 +233,7 @@ describe("the clause the room adds when a managed tool is missing", () => {
       result: RG_EXHAUSTED,
       tool: "grep",
       agentDir,
-      path: "/usr/bin:/bin",
+      path: BARE_PATH,
       operatorBinDir,
       offline: false,
     });
