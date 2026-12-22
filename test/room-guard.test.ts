@@ -107,6 +107,30 @@ describe("the tool rule in a bash command", () => {
     }
   });
 
+  test("a gate piped into any consumer is refused, and pipefail only covers later pipelines (#181)", () => {
+    for (const command of [
+      "bun test 2>&1 | rg pass",
+      "bun test 2>&1 | grep pass",
+      "bun test 2>&1 | tee log",
+      "bun test 2>&1 | tail -5",
+      "bun test 2>&1 | rg pass; set -o pipefail",
+      "bun test 2>&1 | tee log && set -o pipefail",
+      "bun test 2>&1 | head -5; set -o pipefail",
+    ]) {
+      expect(bashViolation(command)).toContain("pipeline reports its last step's status");
+    }
+    for (const command of [
+      "set -o pipefail; bun test 2>&1 | rg pass",
+      "set -o pipefail; bun test 2>&1 | tail -20",
+      "set -o pipefail && bun run check | head -20",
+      "set -o pipefail; bun test 2>&1 | tee log",
+      "rg foo | head -5",
+      "git log | tail -20",
+    ]) {
+      expect(bashViolation(command)).toBeNull();
+    }
+  });
+
   test("a producer the guard cannot place is still refused (#175)", () => {
     for (const command of ["nl -ba file | tail -35", "mytool --x | head -5", "bun -e 'console.log(1)' | head -3"]) {
       expect(bashViolation(command)).toContain("pipeline reports its last step's status");

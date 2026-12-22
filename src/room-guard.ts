@@ -76,9 +76,15 @@ function binaryOf(token: string): string {
   return base[base.length - 1] ?? token;
 }
 
-/** The command cut at separators that stand outside quotes, so `echo "a; b"` stays one segment. */
-export function segments(command: string): string[] {
-  const out: string[] = [];
+interface SegmentPart {
+  text: string;
+  /** The separator ending this part (`;`, `|`, `||`, `&`, `&&`, `\n`, or `""` at the end). */
+  separator: string;
+}
+
+/** Split at separators outside quotes, keeping the separator so a pipeline is told from `;`, `&&` and `||`. */
+function splitSegments(command: string): SegmentPart[] {
+  const out: SegmentPart[] = [];
   let quote: "'" | '"' | null = null;
   let start = 0;
   for (let i = 0; i < command.length; i += 1) {
@@ -98,12 +104,19 @@ export function segments(command: string): string[] {
     }
     if (ch === "&" && command[i - 1] === ">") continue; // `2>&1` is a redirect, not a list separator
     if (ch === ";" || ch === "|" || ch === "&" || ch === "\n") {
-      out.push(command.slice(start, i));
+      const pair = (ch === "|" || ch === "&") && command[i + 1] === ch;
+      out.push({ text: command.slice(start, i), separator: pair ? ch + ch : ch });
+      if (pair) i += 1;
       start = i + 1;
     }
   }
-  out.push(command.slice(start));
+  out.push({ text: command.slice(start), separator: "" });
   return out;
+}
+
+/** The command cut at separators that stand outside quotes, so `echo "a; b"` stays one segment. */
+export function segments(command: string): string[] {
+  return splitSegments(command).map((part) => part.text);
 }
 
 /** The segment with everything inside quotes blanked out, for tests on flags and redirects. */
@@ -613,19 +626,33 @@ export function bashViolation(command: string): string | null {
     if (inner !== null) return inner;
   }
   // `set -o pipefail` makes the pipeline's status the first failing step's, which is the hazard the
-  // pipe rule protects; a gate step run that way may be trimmed (#175).
-  const pipefail = /\bset\s+-o\s+pipefail\b/.test(command);
-  const parts = segments(command);
+  // pipe rule protects; a gate step run that way may be trimmed (#175). It is tracked per segment so a
+  // later `set -o pipefail` cannot excuse an earlier unprotected pipeline (#181).
+  let pipefail = false;
   let previous: string | null = null;
-  for (const raw of parts) {
-    const segment = raw.trim();
+  let nextSeparator = "";
+  for (const part of splitSegments(command)) {
+    const segment = part.text.trim();
     if (segment === "") continue;
     const producer = previous === null ? null : head(previous);
+    const piped = nextSeparator === "|";
+    nextSeparator = part.separator;
     previous = segment;
+    // A single `|` from a gate or build step hides its status whatever the consumer is (#181).
+    if (piped && !pipefail && producer !== null && isGateStep(producer.bin, producer.args)) {
+      return `${REASON_PREFIX}${PIPE_RULE}`;
+    }
     const flat = masked(segment);
     const first = head(segment);
     if (first === null) continue;
     const { bin, args } = first;
+    if (bin === "set") {
+      for (let i = 0; i < args.length - 1; i += 1) {
+        if (args[i] === "-o" && args[i + 1] === "pipefail") pipefail = true;
+        else if (args[i] === "+o" && args[i + 1] === "pipefail") pipefail = false;
+      }
+      continue;
+    }
     if (bin === "cat") {
       // A redirect writes; a heredoc body is quoted data and is not inspected.
       if (!flat.includes(">") && !flat.includes("<<")) return `${REASON_PREFIX}${READ_RULE}${readHint(firstFile(args))}`;
