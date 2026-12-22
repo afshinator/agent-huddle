@@ -15,7 +15,7 @@ import { FakePiAgentClient } from "../src/seams/pi-agent-client";
 import { FakeHerdrPaneManager } from "../src/seams/herdr-pane-manager";
 import { createShutdown } from "../src/shutdown";
 import { AgentStream } from "../src/agent-stream";
-import { gitRepo, waitForMessage, waitForText, waitUntil } from "./helpers";
+import { gitRepo, resolvesWithin, waitForMessage, waitForText, waitUntil } from "./helpers";
 import type { AgentSpec, LoadedConfig } from "../src/config";
 import type { ChainState } from "../src/state";
 import { ERASE } from "../src/typing-line";
@@ -230,18 +230,24 @@ describe("Coordinator chat stream (#63)", () => {
       pi.script("lead", [{ deltas: ["Got it: start\n", "@dev1 check the footer\n"], lastText: "Got it: start\n@dev1 check the footer" }]);
       pi.script("dev1", [{ deltas: ["Got it: checking\n", "the footer now\n"], hold: true }]);
 
+      // One chain only: the boot task's lead turn hands off to dev1. A second submit alongside boot prompts dev1
+      // too and overwrites the held settle, so release settles nothing and the chain waits forever (#190).
       const boot = coordinator.boot();
-      const run = coordinator.submit("@dev1 check the footer");
-      await waitUntil(() => pi.calls.some((call) => call.op === "prompt" && call.agentId === "dev1"), 10_000);
+      await waitUntil(
+        () => pi.calls.some((call) => call.op === "prompt" && call.agentId === "dev1"),
+        10_000,
+        "dev1's prompt",
+      );
 
       expect(out.join("")).not.toContain("the footer now");
       expect(out.join("")).not.toContain("Got it: checking");
 
-      // Released before shutdown, or the room waits on a turn that never ends and the case times out.
-      pi.release("dev1", "checked it");
-      await run.catch(() => undefined);
+      // A release that lands on no pending turn is a no-op and leaves the chain waiting on a turn that never
+      // ends; assert it settled one, then bound the drain so a regression fails on a message, not the 20 s ceiling.
+      expect(pi.release("dev1", "checked it")).toBe(true);
+      await resolvesWithin(boot, "the boot chain to drain after dev1's release");
+      expect(out.join("")).toContain("checked it");
       await coordinator.shutdown();
-      await boot.catch(() => undefined);
     });
   }, 20_000);
 

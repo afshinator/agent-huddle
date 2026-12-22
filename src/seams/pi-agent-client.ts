@@ -283,9 +283,10 @@ export class FakePiAgentClient implements PiAgentClient {
    * `hold` exists so a test can look at a room with two turns in flight at once; without a release the
    * only way out of a held turn is a timeout, which is a different test.
    */
-  release(agentId: string, lastText: string | null = null): void {
+  release(agentId: string, lastText: string | null = null): boolean {
     const a = this.requireAgent(agentId);
-    if (!a.settle) return;
+    // False tells the caller a release settled nothing, which is how a test names the stalled side (#190).
+    if (!a.settle) return false;
     const settle = a.settle;
     a.settle = null;
     const continuation = lastText ?? (a.streamed.trim() !== "" ? a.streamed : null);
@@ -301,6 +302,7 @@ export class FakePiAgentClient implements PiAgentClient {
     const result = settledResult({ aborted: false, lastText: resolved });
     settle.resolve(result);
     this.bus.emit(agentId, { type: "settled", result });
+    return true;
   }
 
   /** Emit a tool start on a turn already in flight (T16). */

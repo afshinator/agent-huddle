@@ -19,11 +19,28 @@ export async function gitRepo(): Promise<string> {
  * Poll a condition. Used instead of a fixed sleep: a sleep either wastes time or
  * fails on a loaded machine, and this repo has already paid for that once.
  */
-export async function waitUntil(ok: () => boolean, timeoutMs = 2000): Promise<void> {
+export async function waitUntil(ok: () => boolean, timeoutMs = 2000, what = "condition"): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   while (!ok()) {
-    if (Date.now() > deadline) throw new Error("condition never became true");
+    if (Date.now() > deadline) throw new Error(`${what} never became true within ${timeoutMs}ms`);
     await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+}
+
+/**
+ * Await a promise's completion, failing with `what` instead of the test's 20 s ceiling (#190).
+ */
+export async function resolvesWithin<T>(promise: Promise<T>, what: string, timeoutMs = 2000): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`${what} did not finish within ${timeoutMs}ms`)), timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
   }
 }
 
