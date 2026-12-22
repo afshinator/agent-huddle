@@ -92,6 +92,24 @@ describe("evidence replay", () => {
 		}
 	});
 
+	test("replays a multiline evidence command until its output marker", () => {
+		const root = fixture();
+		try {
+			mkdirSync(join(root, "_run", "321-fixture"), { recursive: true });
+			writeFileSync(join(root, "_run", "321-fixture", "sample.txt"), "alpha\n");
+			const command = [
+				"cd ~/Documents/dev/agent-huddle/_run/321-fixture && bun -e '",
+				'const fs = require("fs");',
+				'console.log(fs.readFileSync("sample.txt", "utf8").trim());',
+				"'",
+			].join("\n");
+			writeEvidence(root, "321-fixture", command, "alpha");
+			expect(verifyEvidence(root)).toEqual({ problems: [], skips: [] });
+		} finally {
+			cleanup(root);
+		}
+	});
+
 	test("skips a _run-root command that reads a missing sibling run directory", () => {
 		const root = fixture();
 		try {

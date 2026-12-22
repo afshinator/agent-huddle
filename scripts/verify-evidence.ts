@@ -9,11 +9,34 @@ import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import process from "node:process";
-import { figures, multiset } from "../src/vendor/measure-check";
+import { multiset } from "../src/vendor/measure-check";
 
 export type Problem = { kind: "drift" | "unrunnable"; file: string; line: number; detail: string };
 export type Skip = { file: string; line: number; detail: string };
 export type Verification = { problems: Problem[]; skips: Skip[] };
+
+type Evidence = { line: number; command: string; output: string };
+
+const EVIDENCE_FENCE = /```evidence\n([\s\S]*?)\n```/g;
+
+/**
+ * The vendored figures() reads only the first `command:` line, but evidence commands can
+ * span lines (a `bun -e '` script). Parse the fence here until the `output:` marker.
+ */
+function evidenceEntries(text: string): Evidence[] {
+	const entries: Evidence[] = [];
+	for (const match of text.matchAll(EVIDENCE_FENCE)) {
+		const lines = (match[1] ?? "").split("\n");
+		const commandAt = lines.findIndex((line) => line.startsWith("command:"));
+		const outputAt = lines.findIndex((line) => /^output:[ \t]*$/.test(line));
+		if (commandAt === -1 || outputAt === -1 || outputAt <= commandAt) continue;
+		const first = lines[commandAt]!.slice("command:".length).trim();
+		const command = [first, ...lines.slice(commandAt + 1, outputAt)].join("\n").trim();
+		const output = lines.slice(outputAt + 1).join("\n").trimEnd();
+		entries.push({ line: text.slice(0, match.index ?? 0).split("\n").length, command, output });
+	}
+	return entries;
+}
 
 const REPO_PREFIX = /(?:~|\/Users\/[^/\s]+)\/Documents\/dev\/agent-huddle/g;
 
@@ -123,7 +146,7 @@ export function verifyEvidence(root = process.cwd()): Verification {
 		const file = join(runsDir, name);
 		const rel = relative(root, file);
 		const text = readFileSync(file, "utf8");
-		for (const entry of figures(text, rel)) {
+		for (const entry of evidenceEntries(text)) {
 			const needed = requiredRunPaths(entry.command);
 			if (needed !== null) {
 				const missing = needed.filter((path) => !existsSync(join(root, path)));
