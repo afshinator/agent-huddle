@@ -635,7 +635,9 @@ export function bashViolation(command: string): string | null {
     const segment = part.text.trim();
     if (segment === "") continue;
     const producer = previous === null ? null : head(previous);
-    const piped = nextSeparator === "|";
+    const firstSegment = previous === null;
+    const incomingSeparator = nextSeparator;
+    const piped = incomingSeparator === "|";
     nextSeparator = part.separator;
     previous = segment;
     // A single `|` from a gate or build step hides its status whatever the consumer is (#181).
@@ -647,9 +649,12 @@ export function bashViolation(command: string): string | null {
     if (first === null) continue;
     const { bin, args } = first;
     if (bin === "set") {
-      // A `set` that is itself a pipeline or background step runs in a subshell and cannot change the
-      // option for later commands (#181).
-      if (!piped && part.separator !== "|" && part.separator !== "&") {
+      // A `set` runs in the parent shell only when it is not inside a pipeline or background step and
+      // when nothing conditional precedes it: `false && set -o pipefail` may never run (#181).
+      const unconditional =
+        firstSegment || incomingSeparator === ";" || incomingSeparator === "\n" || incomingSeparator === "&";
+      const runsInParent = unconditional && part.separator !== "|" && part.separator !== "&";
+      if (runsInParent) {
         for (let i = 0; i < args.length - 1; i += 1) {
           if (args[i] === "-o" && args[i + 1] === "pipefail") pipefail = true;
           else if (args[i] === "+o" && args[i + 1] === "pipefail") pipefail = false;
