@@ -95,6 +95,37 @@ describe("room review", () => {
     }
   });
 
+  test("keeps session agent ids when summary.json is partial", () => {
+    const root = fixture();
+    try {
+      write(root, "agents/agent-2/sessions/s1.jsonl", "");
+      write(root, "agents/dev1/sessions/s1.jsonl", "");
+      write(root, "summary.json", JSON.stringify([{ agentId: "dev1", handle: "@dev1" }]));
+      write(root, "room.log", "19:13:24 [room] · @dev2 repeated its previous reply — its mentions were not dispatched");
+      const doubled = reviewRun(root)
+        .split("\n")
+        .find((line) => line.startsWith("doubled replies"));
+      expect(doubled).toBe('doubled replies (from room.log): {"agent-2":1,"dev1":0}');
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("maps handles from run.resolved.yaml when the id has no numeric suffix", () => {
+    const root = fixture();
+    try {
+      write(root, "agents/worker-x/sessions/s1.jsonl", "");
+      write(root, "run.resolved.yaml", 'agents:\n  - id: worker-x\n    handle: "@dev2"\n');
+      write(root, "room.log", "19:13:24 [room] · @dev2 repeated its previous reply — its mentions were not dispatched");
+      const doubled = reviewRun(root)
+        .split("\n")
+        .find((line) => line.startsWith("doubled replies"));
+      expect(doubled).toBe('doubled replies (from room.log): {"worker-x":1}');
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   test("falls back to messages.jsonl for provider errors and skips missing sources", () => {
     const root = fixture();
     try {

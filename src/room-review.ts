@@ -4,6 +4,7 @@
  */
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
+import { parse as parseYaml } from "yaml";
 import { formatRun, readRun, turnTimings, type TurnTiming } from "./timings";
 
 type Json = Record<string, unknown>;
@@ -58,6 +59,32 @@ function summaryAgents(runDir: string): Array<{ id: string; handle: string | nul
   }
 }
 
+/** The run's resolved config is the complete id/handle map; summary.json may be partial. */
+function configAgents(runDir: string): Array<{ id: string; handle: string }> {
+  for (const name of ["run.resolved.yaml", "run.yaml"]) {
+    const path = join(runDir, name);
+    if (!existsSync(path)) continue;
+    try {
+      const parsed = parseYaml(readFileSync(path, "utf8")) as unknown;
+      if (typeof parsed !== "object" || parsed === null) continue;
+      const root = parsed as { lead?: unknown; agents?: unknown };
+      const entries = [...(Array.isArray(root.agents) ? root.agents : []), root.lead];
+      const out: Array<{ id: string; handle: string }> = [];
+      for (const entry of entries) {
+        if (typeof entry !== "object" || entry === null) continue;
+        const record = entry as Json;
+        if (typeof record.id === "string" && typeof record.handle === "string") {
+          out.push({ id: record.id, handle: record.handle.replace(/^@/, "") });
+        }
+      }
+      if (out.length > 0) return out;
+    } catch {
+      // fall through to the next config spelling
+    }
+  }
+  return [];
+}
+
 function sectionMessages(runDir: string, out: string[]): void {
   const messages = readJsonLines(join(runDir, "messages.jsonl"));
   if (messages === null) {
@@ -106,22 +133,36 @@ function sectionDoubled(roomLog: string[] | null, runDir: string, out: string[])
     out.push("doubled replies: skipped (room.log not found)");
     return;
   }
-  const counts: Record<string, number> = {};
-  const summary = summaryAgents(runDir);
+  const ids = new Set<string>(agentIds(runDir));
   const handleToId = new Map<string, string>();
-  for (const agent of summary) {
-    counts[agent.id] = 0;
+  for (const agent of summaryAgents(runDir)) {
+    ids.add(agent.id);
     if (agent.handle !== null) handleToId.set(agent.handle, agent.id);
   }
-  if (summary.length === 0) {
-    for (const agent of agentIds(runDir)) counts[agent] = 0;
+  for (const agent of configAgents(runDir)) {
+    ids.add(agent.id);
+    handleToId.set(agent.handle, agent.id);
   }
+  for (const id of ids) {
+    if (!handleToId.has(id) && ids.has(id)) handleToId.set(id, id);
+  }
+  const counts: Record<string, number> = {};
+  for (const id of [...ids].sort()) counts[id] = 0;
+  const resolveId = (handle: string): string => {
+    const known = handleToId.get(handle);
+    if (known !== undefined) return known;
+    const suffix = /(\d+)$/.exec(handle)?.[1];
+    if (suffix !== undefined) {
+      const matches = [...ids].filter((id) => id.endsWith(suffix));
+      if (matches.length === 1) return matches[0]!;
+    }
+    return handle;
+  };
   for (const line of roomLog) {
     if (!/\[room\]/.test(line) || !/repeated its previous reply/.test(line)) continue;
     const match = /@([A-Za-z0-9_-]+)\s+repeated its previous reply/.exec(line);
     if (match === null) continue;
-    const handle = match[1]!;
-    const key = handleToId.get(handle) ?? handle;
+    const key = resolveId(match[1]!);
     counts[key] = (counts[key] ?? 0) + 1;
   }
   out.push(`doubled replies (from room.log): ${JSON.stringify(counts)}`);
