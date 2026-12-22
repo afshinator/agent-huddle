@@ -3,7 +3,7 @@ import { realpathSync } from "node:fs";
 import { chmod, mkdir, readFile, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { checkMeasurements } from "../src/prose-measurements";
+import { auditNumbers, checkMeasurements } from "../src/prose-measurements";
 
 const clean = (text: string) => expect(checkMeasurements(text)).toEqual([]);
 const flagged = (text: string) => expect(checkMeasurements(text).length).toBeGreaterThan(0);
@@ -111,6 +111,27 @@ describe("copied measurements in Markdown", () => {
   });
 });
 
+describe("prose number audit", () => {
+  test("flags prose timestamps and count words", () => {
+    const [diagnostic] = auditNumbers("The room worked in three rounds after 05:43:13.");
+    expect(diagnostic).toMatchObject({ line: 1 });
+    expect(diagnostic!.message).toContain("three");
+    expect(diagnostic!.message).toContain("05:43:13");
+  });
+
+  test("allows Date and Dated headers, ids, shas, run names, paths, code and fenced output", () => {
+    const text = [
+      "Date: 2026-12-08 · one agent, one turn",
+      "Dated: 2026-12-21 · six runs",
+      "Ticket #186 and #187 fixed at 47f6b93 in run/005-monday-dec-22-01 and 021-saturday1.",
+      "See `docs/runs/2026-12-21-004-monday-night-05.md` and `const expectedFiles = 123;`.",
+      "```evidence\nrevision: " + "a".repeat(40) + "\nobserved: 2026-12-21\ncommand: echo 123\noutput:\n123 files\n```",
+      "```bash\necho 123\n```",
+    ].join("\n");
+    expect(auditNumbers(text)).toEqual([]);
+  });
+});
+
 describe("measurement-check CLI", () => {
   test("clean, violating and unreadable inputs have distinct exit codes and never change inputs", async () => {
     const dir = await mkdtemp(join(tmpdir(), "measurement-cli-"));
@@ -197,6 +218,41 @@ describe("measurement-check reads the body that gets filed", () => {
       const good = runCli(["--stdin"], dir, clean);
       expect(good.exitCode).toBe(0);
       expect(good.stdout).toBe("stdin: clean\n");
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("--audit --stdin reports candidates, and skips allowed tokens", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "measurement-audit-"));
+    try {
+      const dirty = runCli(["--stdin", "--audit"], dir, "The room worked in three rounds after 05:43:13.\n");
+      expect(dirty.exitCode).toBe(1);
+      expect(dirty.stderr).toContain("stdin:1");
+      expect(dirty.stderr).toContain("three");
+      expect(dirty.stderr).toContain("05:43:13");
+      const clean = runCli(
+        ["--stdin", "--audit"],
+        dir,
+        "Dated: 2026-12-21 · one agent\nTicket #186 fixed at 47f6b93 in run/005-monday-dec-22-01.\n",
+      );
+      expect(clean.exitCode).toBe(0);
+      expect(clean.stdout).toBe("stdin: clean\n");
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("--audit with no paths scans docs/runs and docs/chat-room-issues.md", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "measurement-audit-default-"));
+    try {
+      await mkdir(join(dir, "docs", "runs"), { recursive: true });
+      await writeFile(join(dir, "docs", "runs", "2026-12-21-001-test.md"), "The room worked in three rounds.\n");
+      await writeFile(join(dir, "docs", "chat-room-issues.md"), "Two runs closed.\n");
+      const run = runCli(["--audit"], dir);
+      expect(run.exitCode).toBe(1);
+      expect(run.stderr).toContain("docs/runs/2026-12-21-001-test.md:1");
+      expect(run.stderr).toContain("docs/chat-room-issues.md:1");
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
