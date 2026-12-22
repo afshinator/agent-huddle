@@ -293,7 +293,20 @@ export function reportMoved(worktree: string, base: string, deps: LaunchDeps): v
   const counted = git(["rev-list", "--count", `${base}..${head}`]);
   const parsed = Number.parseInt(counted, 10);
   const line = movedReport({ base, head, branch, count: Number.isNaN(parsed) ? null : parsed });
-  if (line !== null) deps.write(line);
+  if (line === null) return;
+  // A clean worktree whose HEAD is already on the repository's default branch has landed its work (#169):
+  // a dev room that merged and deleted its run branch leaves the linked worktree detached there. That
+  // is not a warning; an unmerged or dirty moved worktree still gets the line.
+  const defaultRef =
+    git(["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"]) ||
+    (git(["rev-parse", "--verify", "--quiet", "refs/heads/main"]) !== "" ? "refs/heads/main" : "refs/heads/master");
+  const status = deps.exec("git", ["-C", worktree, "status", "--porcelain"], worktree);
+  const clean = status.status === 0 && status.stdout.trim() === "";
+  const reachable =
+    defaultRef !== "" &&
+    deps.exec("git", ["-C", worktree, "merge-base", "--is-ancestor", head, defaultRef], worktree).status === 0;
+  if (clean && reachable) return;
+  deps.write(line);
 }
 
 /** Perform a plan. Returns the exit status the launcher exits with. */

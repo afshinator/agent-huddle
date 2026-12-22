@@ -1312,6 +1312,8 @@ describe("the launch as a value (#78)", () => {
       git(["init", "-q", "-b", "main"]);
       git(["-c", "user.name=t", "-c", "user.email=t@e.com", "commit", "-q", "--allow-empty", "-m", "base"]);
       const base = git(["rev-parse", "HEAD"]).trim();
+      // The room commits on its own unmerged branch, so the moved-worktree warning still applies (#169).
+      git(["checkout", "-q", "-b", "run/004-ticket-75"]);
 
       const runFile = join(dir, "run.yaml");
       await writeFile(runFile, "template: x\n");
@@ -1535,6 +1537,85 @@ describe("the launch as a value (#78)", () => {
   });
 });
 
+describe("a landed worktree after merge is not a warning (#169)", () => {
+  const wrote = (worktree: string, base: string): string[] => {
+    const writes: string[] = [];
+    const deps = { ...defaultDeps(), write: (line: string) => void writes.push(line) } as LaunchDeps;
+    reportMoved(worktree, base, deps);
+    return writes;
+  };
+  const repo = async (prefix: string): Promise<{ dir: string; git: (args: string[]) => string }> => {
+    const dir = await mkdtemp(join(tmpdir(), prefix));
+    const git = (args: string[]): string => spawnSync("git", ["-C", dir, ...args], { encoding: "utf8" }).stdout ?? "";
+    git(["init", "-q", "-b", "main"]);
+    git(["-c", "user.name=t", "-c", "user.email=t@e.com", "commit", "-q", "--allow-empty", "-m", "base"]);
+    return { dir, git };
+  };
+  const commit = (git: (args: string[]) => string, message: string): void => {
+    git(["-c", "user.name=t", "-c", "user.email=t@e.com", "commit", "-q", "--allow-empty", "-m", message]);
+  };
+
+  test("a clean detached HEAD at the merged default-branch commit emits no warning", async () => {
+    const { dir, git } = await repo("ah-landed-");
+    try {
+      const base = git(["rev-parse", "HEAD"]).trim();
+      git(["checkout", "-q", "-b", "run/room"]);
+      commit(git, "room one");
+      commit(git, "room two");
+      git(["checkout", "-q", "main"]);
+      git(["merge", "-q", "--ff-only", "run/room"]);
+      git(["checkout", "-q", "--detach", "main"]);
+      git(["branch", "-d", "run/room"]);
+      expect(git(["rev-parse", "--abbrev-ref", "HEAD"]).trim()).toBe("HEAD");
+      expect(wrote(dir, base)).toEqual([]);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("an unmerged moved worktree still gets the warning, and a dirty moved worktree does too", async () => {
+    const unmerged = await repo("ah-unmerged-");
+    try {
+      const base = unmerged.git(["rev-parse", "HEAD"]).trim();
+      unmerged.git(["checkout", "-q", "-b", "run/room"]);
+      commit(unmerged.git, "room");
+      unmerged.git(["checkout", "-q", "--detach", "HEAD"]);
+      const lines = wrote(unmerged.dir, base);
+      expect(lines).toHaveLength(1);
+      expect(lines[0]).toContain("the worktree moved");
+    } finally {
+      await rm(unmerged.dir, { recursive: true, force: true });
+    }
+
+    const dirty = await repo("ah-dirty-");
+    try {
+      const base = dirty.git(["rev-parse", "HEAD"]).trim();
+      dirty.git(["checkout", "-q", "-b", "run/room"]);
+      commit(dirty.git, "room");
+      dirty.git(["checkout", "-q", "main"]);
+      dirty.git(["merge", "-q", "--ff-only", "run/room"]);
+      dirty.git(["checkout", "-q", "--detach", "main"]);
+      dirty.git(["branch", "-d", "run/room"]);
+      await writeFile(join(dirty.dir, "dirty.txt"), "uncommitted\n");
+      const lines = wrote(dirty.dir, base);
+      expect(lines).toHaveLength(1);
+      expect(lines[0]).toContain("the worktree moved");
+    } finally {
+      await rm(dirty.dir, { recursive: true, force: true });
+    }
+  });
+
+  test("a no-commit room still reports nothing", async () => {
+    const { dir, git } = await repo("ah-nocommit-");
+    try {
+      const base = git(["rev-parse", "HEAD"]).trim();
+      expect(wrote(dir, base)).toEqual([]);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+});
+
 describe("a worktree that is gone when the launcher looks (#146)", () => {
   test("a spawn whose working directory is missing is a failed call, not a throw", () => {
     // Measured: `Bun.spawnSync` with a missing `cwd` throws `ENOENT … posix_spawn 'git'` before it ever looks for
@@ -1567,6 +1648,8 @@ describe("a worktree that is gone when the launcher looks (#146)", () => {
       git(["init", "-q", "-b", "main"]);
       git(["-c", "user.name=t", "-c", "user.email=t@e.com", "commit", "-q", "--allow-empty", "-m", "base"]);
       const base = git(["rev-parse", "HEAD"]).trim();
+      // A clean but unmerged moved worktree still warns (#169).
+      git(["checkout", "-q", "-b", "run/room"]);
       git(["-c", "user.name=t", "-c", "user.email=t@e.com", "commit", "-q", "--allow-empty", "-m", "room"]);
 
       const writes: string[] = [];
