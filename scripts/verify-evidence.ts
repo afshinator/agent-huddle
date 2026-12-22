@@ -146,11 +146,57 @@ function stripPipestatus(stderr: string): { stderr: string; statuses: number[] }
 	};
 }
 
+function shellWords(segment: string): string[] {
+	const words: string[] = [];
+	let current = "";
+	let hasToken = false;
+	let quote: string | null = null;
+	for (let i = 0; i < segment.length; i += 1) {
+		const c = segment[i]!;
+		if (quote !== null) {
+			if (c === quote) quote = null;
+			else current += c;
+			hasToken = true;
+			continue;
+		}
+		if (c === "\\" && i + 1 < segment.length) {
+			current += segment[i + 1]!;
+			hasToken = true;
+			i += 1;
+			continue;
+		}
+		if (c === "'" || c === '"') {
+			quote = c;
+			hasToken = true;
+			continue;
+		}
+		if (/\s/.test(c)) {
+			if (hasToken) words.push(current);
+			current = "";
+			hasToken = false;
+			continue;
+		}
+		current += c;
+		hasToken = true;
+	}
+	if (hasToken) words.push(current);
+	return words;
+}
+
+function bunScriptPath(segment: string): string | null {
+	const words = shellWords(segment);
+	while (words[0] !== undefined && /^[A-Za-z_][A-Za-z0-9_]*=/.test(words[0])) words.shift();
+	if ((words[0] ?? "").replace(/^.*\//, "") !== "bun") return null;
+	const args = words.slice(1);
+	const index = args[0] === "run" ? 1 : 0;
+	return args.slice(index).find((arg) => /^\.\.?\//.test(arg)) ?? null;
+}
+
 function missingRelativePath(command: string, root: string): string | null {
-	// Only a script handed to `bun` is an input file; `./needle` in an rg pattern is data.
-	for (const match of command.matchAll(/\bbun(?:\s+run)?\s+(\.\.?\/[\w./-]+)/g)) {
-		const path = match[1]!;
-		if (!existsSync(join(root, path))) return path;
+	// Only a script handed to `bun` is an input file; matched text inside quotes is data.
+	for (const segment of splitOutsideQuotes(command, ["&&", "||", ";", "\n", "|"])) {
+		const path = bunScriptPath(segment);
+		if (path !== null && !existsSync(join(root, path))) return path;
 	}
 	return null;
 }

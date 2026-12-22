@@ -168,6 +168,16 @@ describe("evidence replay", () => {
 		}
 	});
 
+	test("does not skip quoted output that looks like a missing bun script", () => {
+		const root = fixture();
+		try {
+			writeEvidence(root, "321-fixture", "printf 'bun run ./missing-probe.ts'", "bun run ./missing-probe.ts");
+			expect(verifyEvidence(root)).toEqual({ problems: [], skips: [] });
+		} finally {
+			cleanup(root);
+		}
+	});
+
 	test("skips a command whose referenced relative script is not present", () => {
 		const root = fixture();
 		try {
