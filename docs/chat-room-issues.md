@@ -10,9 +10,9 @@ each run review.
 - The `dev-room-5` run `004-monday-night-05` ([run note](runs/2026-12-21-004-monday-night-05.md)) landed and
   closed #162, #185, #184. It booted on the previous run's fixes and validated #170, #172, #180 and #183
   live; #181 and #182 booted with the fix but their trigger shapes did not occur. #184 reproduced live
-  during its own design review and was fixed later in the run. New observation: a provider-error retry
-  ran with the unsent reply in the session and posted handle-less status, leaving dev2 waiting until the
-  human nudged; not filed.
+  during its own design review and was fixed later in the run. New fixed observation: a recovered
+  mid-turn provider error stayed on the turn verdict, so the room retried a completed proposal and the
+  retry replied handle-less status until the human nudged; fixed in `src/real/pi-agent-client-real.ts`.
 - The `dev-room-5` run on current `main` ([run note](runs/2026-12-21-003-monday-ag-4.md)) landed and closed
   #170, #182, #183, #181, #180, #172, #169. The #168 continuation reset held live: reminders no longer
   duplicate room messages. #162 recurred and was mis-closed as already fixed; it is reopened. New from the
@@ -61,7 +61,7 @@ each run review.
 ## Open findings after the monday-night-05 run
 
 No open findings: #162, #184 and #185 were landed and closed by the monday-night-05 run. The provider-error
-retry observation from that run is recorded below without a ticket action.
+observation from that run is recorded below; its root cause was fixed directly.
 
 ## Observed behavior without a ticket action
 
@@ -74,7 +74,7 @@ retry observation from that run is recorded below without a ticket action.
 | Ticket quality: #169 offered default-branch inference as its fix, which no local repo without `origin/HEAD` can answer | [monday1 run note](runs/2026-12-21-001-monday1.md) | No code change | Each design was killed by a reproduced probe; the run reached design only |
 | The implementer closed tickets over an unexplained reviewer gate failure | [monday1 run note](runs/2026-12-21-001-monday1.md) | Cause found in #179 | Fixed and landed in the monday-2 run; reviewer gate green after |
 | dev-room-5 model switches (dev1 Flash Fast, dev2 glm-5.3-flashx) | [monday-2 run note](runs/2026-12-21-002-monday-2-agent-huddle.md) | No code change | Tokens lower on every seat; dev2 still found blocking defects |
-| Provider error after a seat wrote its reply: the retry runs with the unsent reply still in the session, answers with handle-less status, and the handoff waits for a human nudge | [monday-night-05 run note](runs/2026-12-21-004-monday-night-05.md) | No ticket action taken; recorded for a decision | New observation, unfiled |
+| Recovered mid-turn provider error stayed on the turn verdict: pi removed the failed message and completed the reply, the client kept the error, the room retried a completed proposal, and the retry replied handle-less status | [monday-night-05 run note](runs/2026-12-21-004-monday-night-05.md) | Fixed in `src/real/pi-agent-client-real.ts`: each assistant `message_end` sets the turn's provider error, so a later successful message clears an earlier error; regression test in `test/pi-protocol.test.ts` | Fixed; gate green |
 
 ## Validation pending
 
