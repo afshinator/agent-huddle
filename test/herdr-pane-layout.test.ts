@@ -71,7 +71,7 @@ out({ id: "cli:ok", result: {} });
 `;
 
 async function withStub(
-  fn: (h: { manager: HerdrPaneManagerReal; log: () => Promise<string[][]> }) => Promise<void>,
+  fn: (h: { manager: HerdrPaneManagerReal; log: () => Promise<string[][]>; stub: string; dir: string }) => Promise<void>,
   chatHeight = "25",
   onNotice?: (text: string) => void,
   size: { width: number; height: number; inputStrip?: boolean } = { width: 176, height: 49 },
@@ -97,8 +97,10 @@ async function withStub(
   );
   await chmod(stub, 0o755);
   await writeFile(log, "", "utf8");
+  const prevPaneId = process.env.HERDR_PANE_ID;
   process.env.STUB_LOG = log;
   process.env.STUB_COUNTER = counter;
+  process.env.HERDR_PANE_ID = "chat";
   const manager = new HerdrPaneManagerReal({
     herdrBin: stub,
     cwd: dir,
@@ -108,6 +110,8 @@ async function withStub(
   try {
     await fn({
       manager,
+      stub,
+      dir,
       log: async () =>
         (await readFile(log, "utf8"))
           .split("\n")
@@ -117,6 +121,8 @@ async function withStub(
   } finally {
     delete process.env.STUB_LOG;
     delete process.env.STUB_COUNTER;
+    if (prevPaneId === undefined) delete process.env.HERDR_PANE_ID;
+    else process.env.HERDR_PANE_ID = prevPaneId;
     await rm(dir, { recursive: true, force: true });
   }
 }
@@ -303,6 +309,25 @@ describe("HerdrPaneManagerReal layout", () => {
       const agent = (await log()).find((c) => c[0] === "pane" && c[1] === "split");
       expect(agent).toContain("--no-focus");
     }, "49");
+  }, 20_000);
+
+  test("missing HERDR_PANE_ID refuses instead of splitting the focused pane (#173)", async () => {
+    await withStub(async ({ manager, log, stub, dir }) => {
+      const prev = process.env.HERDR_PANE_ID;
+      delete process.env.HERDR_PANE_ID;
+      const noPane = new HerdrPaneManagerReal({ herdrBin: stub, cwd: dir });
+      try {
+        await expect(
+          noPane.openAgentPane({ id: "a", title: "@a", slot: 1, slots: 1 }),
+        ).rejects.toThrow(/HERDR_PANE_ID/);
+      } finally {
+        if (prev === undefined) delete process.env.HERDR_PANE_ID;
+        else process.env.HERDR_PANE_ID = prev;
+      }
+      const calls = await log();
+      expect(calls.some((c) => c.includes("--current"))).toBe(false);
+      expect(calls.some((c) => c[0] === "pane" && c[1] === "split")).toBe(false);
+    });
   }, 20_000);
 });
 

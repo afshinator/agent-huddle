@@ -34,10 +34,12 @@ async function main(): Promise<void> {
   const telemetry = new JsonlTelemetry(join(config.config.room_dir, "telemetry.jsonl"));
   const pi = new RealPiAgentClient({ roomDir: config.config.room_dir, debug });
   // The strip is only planned when one will actually be opened: a TTY in a herdr pane, where the human's
-  // keystrokes have a pane of their own to live in (#108).
-  const wantsInputStrip = process.stdin.isTTY === true && (process.env.HERDR_PANE_ID ?? "") !== "";
+  // keystrokes have a pane of their own to live in (#108). Without HERDR_PANE_ID there is no safe pane to
+  // split — falling back to the focused tab would mutate another room (#173).
+  const ownPaneId = (process.env.HERDR_PANE_ID ?? "") !== "";
+  const wantsInputStrip = process.stdin.isTTY === true && ownPaneId;
   const panes =
-    process.env.HERDR_ENV === "1"
+    process.env.HERDR_ENV === "1" && ownPaneId
       ? new HerdrPaneManagerReal({
           cwd: process.cwd(),
           inputStrip: wantsInputStrip,
@@ -52,11 +54,11 @@ async function main(): Promise<void> {
   // whose stdin is not one boots, draws its panes and closes again with nothing typed, which reads as the room
   // simply not working. Say which of the two it is, once, before the room starts (ab7bc45).
   const noStripBecause =
-    panes !== null && !wantsInputStrip
-      ? process.stdin.isTTY === true
-        ? "no HERDR_PANE_ID in this pane, so the room has no strip of its own"
-        : "stdin is not a terminal, so there is nowhere to type"
-      : null;
+    process.env.HERDR_ENV === "1" && !ownPaneId
+      ? "no HERDR_PANE_ID in this pane; running headless so the focused herdr tab is not split"
+      : panes !== null && !wantsInputStrip
+        ? "stdin is not a terminal, so there is nowhere to type"
+        : null;
   // Typing moved to the input strip, so this pane is output only: its echo is what printed the human's
   // line a second time (#108). Restored on every exit path, including the Ctrl-C one, because a terminal
   // left silent is a terminal whose next command nobody can see.
