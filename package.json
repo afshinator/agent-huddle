@@ -6,9 +6,9 @@
   "scripts": {
     "test": "bun test",
     "typecheck": "tsc --noEmit",
-    "check": "bun run typecheck && bun test",
+    "check": "bun run typecheck && bun run lint && bun test",
     "verify:evidence": "bun scripts/verify-evidence.ts",
-    "lint": "biome check .",
+    "lint": "biome lint .",
     "format": "biome format --write .",
     "health": "fallow dead-code",
     "test:live": "PI_TEST_INTEGRATION=1 bun test"
