@@ -1070,6 +1070,20 @@ describe("Coordinator (fakes)", () => {
     });
   });
 
+  test("a leadless wrap-up with every dispatched agent reported completes and persists idle (#198)", async () => {
+    await harness({ leadless: true, debate: true, maxHops: 2 }, async ({ coordinator, store, pi }) => {
+      pi.script("dev1", [{ lastText: "@dev2 go" }, { lastText: "dev1 report" }]);
+      pi.script("dev2", [{ lastText: "@dev1 ok" }, { lastText: "dev2 report" }]);
+
+      const result = await coordinator.submit("@dev1 @dev2 start");
+
+      expect(result.status).toBe("completed");
+      expect((await store.readState())!.status).toBe("idle");
+      const msgs = (await store.readMessages()).messages;
+      expect(msgs.some((m) => m.kind === "hop_limit_reached")).toBe(false);
+    });
+  });
+
   test("submit routes a user message and persists state", async () => {
     await harness({ task: undefined }, async ({ coordinator, store, pi }) => {
       await coordinator.boot();

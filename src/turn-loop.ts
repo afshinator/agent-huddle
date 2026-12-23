@@ -683,7 +683,7 @@ export class TurnLoop {
       // One rule for both paths (#134): `interject` cuts a mid-wave line by this same budget.
       const left = this.budget(chain);
       if (left !== null && left <= 0) return this.ceilingReached(chain, ceiling!);
-      if (left === null) return this.wrapUp(chain);
+      if (left === null) return this.wrapUp(chain, pending);
       const budget = left;
       const byAgent = new Map<string, PendingTurn[]>();
       for (const item of pending) {
@@ -996,7 +996,7 @@ export class TurnLoop {
   }
 
   /** Lead wrap-up, then one concluding turn per previously dispatched agent. */
-  private async wrapUp(chain: ChainState): Promise<SubmitResult> {
+  private async wrapUp(chain: ChainState, pending: readonly PendingTurn[]): Promise<SubmitResult> {
     chain.nudgeIssued = true;
     chain.status = "wrap_up";
     await this.notifyChainState(chain);
@@ -1028,6 +1028,15 @@ export class TurnLoop {
     }
 
     if (chain.unreportedAgentIds.length > 0) return this.haltUnreported(chain);
+    // #198: with no lead the wrap-up wave is the whole sign-off, provided nothing queued was left undispatched.
+    if (
+      leadId === null &&
+      !pending.some((turn) => !chain.dispatchedAgentIds.includes(turn.agentId)) &&
+      this.pendingInput.length === 0 &&
+      this.midWaveTurns.length === 0
+    ) {
+      return this.finish(chain, "completed");
+    }
     return this.halt(chain);
   }
 
@@ -1203,11 +1212,13 @@ export class TurnLoop {
   }
 
   private async halt(chain: ChainState): Promise<SubmitResult> {
+    // #198: a leadless room answers to the human, whose DONE closes it (D48).
+    const authority = leadIdOrNull(this.cfg.config) === null ? "the human" : "the lead";
     await this.append(
       chain,
       "hop_limit_reached",
       "room",
-      `Hop limit reached (max_hops=${this.cfg.config.max_hops}) without the lead signalling DONE. ` +
+      `Hop limit reached (max_hops=${this.cfg.config.max_hops}) without ${authority} signalling DONE. ` +
         "Automatic routing has stopped; waiting for human input.",
       chain.hopCount,
     );

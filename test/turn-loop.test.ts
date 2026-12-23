@@ -549,6 +549,20 @@ describe("TurnLoop", () => {
     );
   });
 
+  test("a lead room's hop-cap notice names the lead's DONE (#198)", async () => {
+    await harness(async ({ loop, pi, msgs }) => {
+      pi.script("lead", [{ lastText: "@dev1 go" }, { lastText: "still working" }]);
+
+      const result = await loop.submit("@lead start");
+
+      expect(result.status).toBe("halted");
+      const halt = (await msgs()).find((x) => x.kind === "hop_limit_reached");
+      expect(halt?.text).toBe(
+        "Hop limit reached (max_hops=1) without the lead signalling DONE. Automatic routing has stopped; waiting for human input.",
+      );
+    }, { maxHops: 1 });
+  });
+
   test("a lead DONE in a wave with a silent peer does not complete (#94)", async () => {
     await harness(
       async ({ loop, pi, msgs }) => {
@@ -1385,7 +1399,7 @@ describe("a room with no lead (#98)", () => {
 
   test("the hop cap spends no wrap-up turn on a lead that does not exist", async () => {
     await harness(
-      async ({ loop, pi }) => {
+      async ({ loop, pi, msgs }) => {
         pi.script("dev1", [{ lastText: "@dev2 take it" }, { lastText: "nothing decided yet" }]);
 
         const result = await loop.submit("@dev1 start");
@@ -1400,11 +1414,33 @@ describe("a room with no lead (#98)", () => {
         expect(prompts[0]).toMatch(/^dev1:lead \(\d\d:\d\d:\d\d\): @dev1 start$/);
         expect(prompts[1]).toBe(`dev1:${CONCLUDE_PROMPT}`);
         expect(prompts.some((p) => p.includes(wrapUpPrompt(1)))).toBe(false);
-        // The cap still halts, as it does with a lead: the wrap-up nudge is what a leadless room
-        // spends nothing on, and waiting for the human is the halt's whole purpose (D6, #98).
+        // #198: dev2 was named but never dispatched, so the cap still halts and names the human's DONE (D48).
         expect(result.status).toBe("halted");
+        const halt = (await msgs()).find((x) => x.kind === "hop_limit_reached");
+        expect(halt?.text).toBe(
+          "Hop limit reached (max_hops=1) without the human signalling DONE. Automatic routing has stopped; waiting for human input.",
+        );
       },
       { agents: devs, maxHops: 1, leadless: true },
+    );
+  });
+
+  test("a leadless wrap-up whose every dispatched agent reported completes (#198)", async () => {
+    await harness(
+      async ({ loop, pi, msgs }) => {
+        // Both agents are dispatched in the wave; the queued mentions only target already-dispatched agents,
+        // so the concluding turns cover everyone the room dispatched.
+        pi.script("dev1", [{ lastText: "@dev2 go" }, { lastText: "dev1 report" }]);
+        pi.script("dev2", [{ lastText: "@dev1 ok" }, { lastText: "dev2 report" }]);
+
+        const result = await loop.submit("@dev1 @dev2 start");
+
+        expect(result.status).toBe("completed");
+        expect((await msgs()).some((x) => x.kind === "hop_limit_reached")).toBe(false);
+        const prompts = pi.calls.filter((c) => c.op === "prompt").map((c) => `${c.agentId}:${(c.payload as { message: string }).message}`);
+        expect(prompts.filter((p) => p.endsWith(CONCLUDE_PROMPT)).map((p) => p.split(":")[0])).toEqual(["dev1", "dev2"]);
+      },
+      { agents: devs, maxHops: 2, leadless: true },
     );
   });
 });
