@@ -386,9 +386,13 @@ test("every landing prompt reads the check run before closing the ticket", async
     const lines = text.split("\n").filter((line) => line.includes("gh run list --commit"));
     expect(lines).toHaveLength(1);
     expect(lines[0]).toContain(
-      `gh run list --commit "$(git rev-parse HEAD)" --limit 1 --json conclusion -q '.[0].conclusion'`,
+      `gh run list --commit "$(git rev-parse HEAD)" --limit 1 --json conclusion,databaseId,headSha -q '.[0]'`,
     );
-    expect(lines[0]).toContain("close only when it prints `success`");
+    expect(lines[0]).toContain("close only when that object's `conclusion` is `success`");
+    expect(lines[0]).toContain("landing evidence in the same turn");
+    expect(lines[0]).toContain(`gh issue close <n> --comment "Landed at <headSha>; check run <databaseId>: <conclusion>."`);
+    expect(lines[0]).toContain("merged sha");
+    expect(lines[0]).toContain("check-run id and conclusion");
     expect(lines[0]).toContain("keeps the ticket open");
     expect(lines[0]).toContain("closing report names the run");
   }
