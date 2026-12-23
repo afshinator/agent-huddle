@@ -321,6 +321,13 @@ function fdHint(args: readonly string[]): string {
       i += 1;
       continue;
     }
+    if (arg === "-maxdepth" || arg === "-mindepth") {
+      if (args[i + 1] !== undefined) {
+        extras.push(arg === "-maxdepth" ? "--max-depth" : "--min-depth", args[i + 1]!);
+        i += 1;
+      }
+      continue;
+    }
     if (arg.startsWith("-")) {
       extras.push(arg);
       continue;

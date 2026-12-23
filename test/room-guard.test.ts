@@ -203,6 +203,7 @@ describe("the tool rule in a bash command", () => {
   test("find is refused and fd is not", () => {
     expect(bashViolation("find app -name '*.tsx'")).toContain("`fd`");
     expect(bashViolation("find app -name '*.tsx'")).toContain("; run `fd -e tsx app`");
+    expect(bashViolation("find app -maxdepth 1 -name '*.tsx'")).toContain("; run `fd --max-depth 1 -e tsx app`");
     expect(bashViolation("fd -e tsx app")).toBeNull();
   });
 
