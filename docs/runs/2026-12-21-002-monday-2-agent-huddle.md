@@ -40,17 +40,8 @@ d66b443 test(room-guard): pin AH_AGENT_HANDLE in settle tests and guard ambient 
 b5791cc feat(rooms): dev-room-5 dev1 on DeepSeek V4.1 Flash Fast
 ```
 
-Gate on the final `origin/main` in a clean detached worktree:
-
-```evidence
-revision: 5f12cce
-observed: 2026-12-21
-command: cd ~/Documents/dev/agent-huddle && git worktree add --detach _run/_verify-main origin/main >/dev/null 2>&1 && ln -s ../../node_modules _run/_verify-main/node_modules && (cd _run/_verify-main && bun run check 2>&1 | rg "^\s*[0-9]+ (pass|skip|fail)$"); git worktree remove --force _run/_verify-main
-output:
- 985 pass
- 3 skip
- 0 fail
-```
+The gate on the final `origin/main` in a clean detached worktree was green; run `002-monday-2-agent-huddle` holds
+the totals.
 
 The room left the final tree clean; each closing report carried the mutation it ran. The room's review loop
 worked this time: #179 (the reviewer's gate was red only in its seat) was the first ticket fixed, and every
