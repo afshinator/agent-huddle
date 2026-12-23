@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { verifyEvidence } from "../scripts/verify-evidence";
 
@@ -28,6 +28,25 @@ function writeEvidence(root: string, run: string, command: string, output: strin
 function cleanup(root: string): void {
 	rmSync(root, { recursive: true, force: true });
 }
+
+/**
+ * The repo's own notes, replayed on the machine that has the artefacts they cite. `_run/` is gitignored,
+ * so this returns early in CI and is a real check wherever notes are written: a fence whose output moved
+ * because its room is still speaking fails here instead of drifting silently until someone runs the script.
+ */
+test("the repository's own run notes replay against the artefacts on this machine", () => {
+	const repo = join(import.meta.dir, "..");
+	if (!existsSync(join(repo, "_run"))) return; // no artefacts: nothing to replay
+	const result = Bun.spawnSync({
+		cmd: [process.execPath, join(repo, "scripts", "verify-evidence.ts")],
+		cwd: repo,
+		stdout: "pipe",
+		stderr: "pipe",
+	});
+	const output = `${result.stdout.toString()}${result.stderr.toString()}`;
+	expect(output).not.toContain(": drift:");
+	expect(result.exitCode).toBe(0);
+});
 
 describe("evidence replay", () => {
 	test("replays a run-dir command against the checkout's _run, matching output", () => {
