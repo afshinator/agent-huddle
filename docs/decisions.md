@@ -2071,3 +2071,26 @@ letting it fire first.
 **Cost.** A chain that ignores the ceiling can now spend up to 50 dispatches before the hard stop, and a room
 that sets `unattended_turns` above `max_hops` meets the cap with no resumable stop at all. The figure is
 measured on one chain whose tickets overlapped, so it errs high — the safe direction for a backstop.
+
+## D72 — The ceiling is sized from a per-run measurement, not from memory
+
+**Context.** D71 sized `max_hops` from one chain's closes and left `unattended_turns: 35`. Run 008 then spent
+35 hops on four tickets and stopped one step before its last close, as run 007 had stopped at its cap: the
+brake, not the work, decided when a four-ticket chain ended. The numbers are now one command per run —
+`bun src/room-review.ts _run/<run>` prints `hops a ticket` from the ask and the highest hop — and across runs
+005, 006, 007 and 008 it prints 8.8, 3.3, 7 and 8.8. The 3.3 is a run whose four tickets each got their own
+chain, so it understates a chained run; the chained runs agree at 7–8.8.
+
+**Decision.** `rooms/templates/dev-room-5/template.yaml` and `dev-room-4` set `unattended_turns: 60` and
+`max_hops: 70`: 60 covers six tickets at the measured 8.8 plus wrap-up waves, and 70 keeps the hop cap above the
+ceiling in every case, which is what D71 required and what a larger ceiling alone would have broken.
+
+**Rejected.** Sizing per ticket class (docs versus code tickets): the measurement that matters is hops a ticket
+in the run being launched, which is not knowable before the room starts, and a table of classes would be a guess
+with a second column. Also rejected: leaving 35 and warning in the ask — the warning would print on every
+four-ticket chain and change nothing about when the room stops.
+
+**Cost.** A runaway chain now spends up to 60 dispatches before the human is asked, roughly eleven million
+tokens more than the old ceiling in the worst measured case (`_run/008-tickets-198-201`: 31.5M tokens over 35
+hops). The per-run figure is printed, not inferred, so the next sizing is a measurement rather than an
+impression.

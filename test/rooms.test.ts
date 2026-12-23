@@ -401,7 +401,8 @@ test("every landing prompt reads the check run before closing the ticket", async
 test("dev-room-4 owns the serial ticket chain, compact verdicts, quoted evidence and a raised ceiling", async () => {
   const dir = join(templatesDir, "dev-room-4");
   const loaded = await loadConfig(join(dir, "template.yaml"), process.cwd());
-  expect(loaded.config.unattended_turns).toBe(35);
+  // D72: sized from `bun src/room-review.ts _run/<run>` hops a ticket (8.8 worst measured), covering six tickets.
+  expect(loaded.config.unattended_turns).toBe(60);
   expect(loaded.config.max_hops).toBeGreaterThanOrEqual(loaded.config.unattended_turns ?? 0);
   expect(loaded.allAgents.find((agent) => agent.id === "dev3")?.tools).not.toContain("write");
   expect(loaded.allAgents.find((agent) => agent.id === "dev3")?.tools).not.toContain("edit");

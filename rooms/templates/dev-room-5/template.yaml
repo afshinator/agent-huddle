@@ -5,10 +5,10 @@ name: dev-room-5
 dispatch_scope: anyone
 ack_scope: off
 interject: on
-unattended_turns: 35
-# Derived in D71: closes fell at hops 8/18/28/32 in run 007, ~9 hops a ticket, so five tickets need ~45.
-# 50 puts the backstop above that and leaves unattended_turns as the brake that fires, reports and resumes.
-max_hops: 50
+unattended_turns: 60
+# Derived in D72: `bun src/room-review.ts _run/<run>` prints hops a ticket — 8.8 in runs 005 and 008, 7 in
+# 007, 3.3 in 006 — so 60 covers six tickets and 70 keeps the backstop above the brake that reports.
+max_hops: 70
 turn_timeout_ms: 900000
 launch_guard: warn
 agents:

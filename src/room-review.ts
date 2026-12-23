@@ -5,6 +5,7 @@
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { parse as parseYaml } from "yaml";
+import { ticketChainFromAsk } from "./turn-loop";
 import { formatRun, readRun, turnTimings, type TurnTiming } from "./timings";
 
 type Json = Record<string, unknown>;
@@ -169,8 +170,10 @@ function sectionDoubled(roomLog: string[] | null, runDir: string, out: string[])
 }
 
 function sectionProviderErrors(runDir: string, roomLog: string[] | null, out: string[]): void {
+  // The shape, not the phrase: a run whose subject is this sentence quotes it in prose, and a matcher on
+  // the words counted the design discussion as transport failures (run 008 reported 8, all prose).
   if (roomLog !== null) {
-    const hits = roomLog.filter((line) => /turn ended on a provider error/i.test(line));
+    const hits = roomLog.filter((line) => ROOM_PROVIDER_ERROR.test(line));
     out.push(`provider errors (from room.log): ${hits.length}`);
     for (const hit of hits) out.push(`  ${hit.slice(0, 160)}`);
     return;
@@ -181,10 +184,91 @@ function sectionProviderErrors(runDir: string, roomLog: string[] | null, out: st
     return;
   }
   const hits = messages
-    .filter((message) => /turn ended on a provider error/i.test(String(message.text ?? "")))
+    .filter((message) => message.kind === "notice" && NOTICE_PROVIDER_ERROR.test(String(message.text ?? "")))
     .map((message) => `${String(message.ts ?? "").slice(11, 19)} ${String(message.text ?? "")}`);
   out.push(`provider errors (from messages.jsonl): ${hits.length}`);
   for (const hit of hits) out.push(`  ${hit.slice(0, 160)}`);
+}
+
+/** `13:02:48 [room] · agent dev2: turn ended on a provider error: …`, and the notice it is appended from. */
+const ROOM_PROVIDER_ERROR = /^\d{1,2}:\d{2}:\d{2} \[room\] · agent \S+: turn ended on a provider error/;
+const NOTICE_PROVIDER_ERROR = /^agent \S+: turn ended on a provider error/;
+
+/** What stopped the room, and on which hop: the two brakes are different promises, so they are counted apart. */
+function sectionBrakes(runDir: string, out: string[]): void {
+  const messages = readJsonLines(join(runDir, "messages.jsonl"));
+  if (messages === null) {
+    out.push("brakes: skipped (messages.jsonl not found)");
+    return;
+  }
+  const ceiling = messages.filter(
+    (message) => message.kind === "notice" && /^\d+ turns since you last spoke/.test(String(message.text ?? "")),
+  );
+  const hopCap = messages.filter((message) => message.kind === "hop_limit_reached");
+  const hops = messages.map((message) => Number(message.hop ?? 0)).filter((hop) => Number.isFinite(hop));
+  out.push(
+    `brakes: ceiling ${ceiling.length} (hops ${ceiling.map((m) => String(m.hop ?? "?")).join(",") || "-"}),` +
+      ` hop cap ${hopCap.length} (hops ${hopCap.map((m) => String(m.hop ?? "?")).join(",") || "-"}),` +
+      ` highest hop ${hops.length === 0 ? "-" : Math.max(...hops)}`,
+  );
+}
+
+/** Hops at each closing report, which is what sizes a chain against the ceiling. */
+function sectionChain(runDir: string, out: string[]): void {
+  const messages = readJsonLines(join(runDir, "messages.jsonl"));
+  if (messages === null) {
+    out.push("chain: skipped (messages.jsonl not found)");
+    return;
+  }
+  const ask = messages.find((message) => message.kind === "user" && /in this order:/i.test(String(message.text ?? "")));
+  const tickets = ask === undefined ? null : ticketChainFromAsk(String(ask.text ?? ""));
+  const hops = messages.map((message) => Number(message.hop ?? 0)).filter((hop) => Number.isFinite(hop));
+  const highest = hops.length === 0 ? 0 : Math.max(...hops);
+  if (tickets === null) {
+    out.push(`chain: no ordered ask in the transcript; highest hop ${highest === 0 ? "-" : highest}`);
+    return;
+  }
+  const named = new Set(tickets);
+  const closes = messages
+    .filter((message) => named.has(Number(/#(\d+)\s+landed\s+and\s+closed/i.exec(String(message.text ?? ""))?.[1])))
+    .map((message) => Number(/#(\d+)\s+landed\s+and\s+closed/i.exec(String(message.text ?? ""))![1]));
+  const perTicket = highest === 0 ? 0 : Math.round((highest / tickets.length) * 10) / 10;
+  out.push(
+    `chain: ask names ${tickets.length} ticket(s) (${tickets.map((ticket) => `#${ticket}`).join(",")});` +
+      ` highest hop ${highest}, ${perTicket} hops a ticket; closing reports seen for ${closes.length === 0 ? "none" : [...new Set(closes)].map((ticket) => `#${ticket}`).join(",")}`,
+  );
+}
+
+/** Half of a run's notices were progress ticks; the share is what a heartbeat change is measured against. */
+function sectionNotices(runDir: string, out: string[]): void {
+  const messages = readJsonLines(join(runDir, "messages.jsonl"));
+  if (messages === null) {
+    out.push("notices: skipped (messages.jsonl not found)");
+    return;
+  }
+  const notices = messages.filter((message) => message.kind === "notice");
+  const working = notices.filter((message) => /^agent \S+: working —/.test(String(message.text ?? "")));
+  out.push(`notices: ${notices.length}, of which progress ticks ${working.length}`);
+}
+
+/** Which seat found the defects, so a seat that never finds one is visible rather than assumed. */
+function sectionDefects(runDir: string, out: string[]): void {
+  const messages = readJsonLines(join(runDir, "messages.jsonl"));
+  if (messages === null) {
+    out.push("blocking defects: skipped (messages.jsonl not found)");
+    return;
+  }
+  const agents = new Set<string>(agentIds(runDir));
+  for (const message of messages) if (typeof message.from === "string" && message.kind === "agent") agents.add(message.from);
+  const counts: Record<string, number> = {};
+  for (const id of [...agents].sort()) counts[id] = 0;
+  for (const message of messages) {
+    if (message.kind !== "agent") continue;
+    if (!/(^|\n)\s*@?\S+\s+blocking defect/i.test(String(message.text ?? ""))) continue;
+    const from = String(message.from ?? "?");
+    counts[from] = (counts[from] ?? 0) + 1;
+  }
+  out.push(`blocking defects named (from messages.jsonl): ${JSON.stringify(counts)}`);
 }
 
 function sectionGuardRefusals(runDir: string, out: string[]): void {
@@ -230,6 +314,10 @@ export function reviewRun(runDir: string): string {
   sectionDoubled(roomLog, runDir, out);
   sectionProviderErrors(runDir, roomLog, out);
   sectionGuardRefusals(runDir, out);
+  sectionBrakes(runDir, out);
+  sectionChain(runDir, out);
+  sectionNotices(runDir, out);
+  sectionDefects(runDir, out);
   sectionSpend(runDir, out);
   return out.join("\n");
 }

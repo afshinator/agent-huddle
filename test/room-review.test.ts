@@ -151,6 +151,7 @@ describe("room review", () => {
   test("counts the real provider-error notice, not prose quoting the phrase (#200)", () => {
     const root = fixture();
     const proseOnly = fixture();
+    const quoting = fixture();
     try {
       write(
         root,
@@ -164,9 +165,47 @@ describe("room review", () => {
 
       write(proseOnly, "room.log", "12:00:00 [room] · agent dev2: review: provider errors 0/doubled replies/reminders");
       expect(reviewRun(proseOnly)).toContain("provider errors (from room.log): 0");
+
+      // Run 008 quoted the notice while fixing the matcher; the shape tells a notice from a quotation.
+      write(
+        quoting,
+        "room.log",
+        [
+          "    **Cause.** both matchers use `/provider error/i` over a line reading `· agent dev2: turn ended on a provider error`",
+          "12:00:01 [room] · agent dev1: review handoff — turn ended on a provider error is the phrase to anchor on",
+        ].join("\n"),
+      );
+      expect(reviewRun(quoting)).toContain("provider errors (from room.log): 0");
     } finally {
       rmSync(root, { recursive: true, force: true });
       rmSync(proseOnly, { recursive: true, force: true });
+      rmSync(quoting, { recursive: true, force: true });
+    }
+  });
+
+  test("sizes the chain and counts the brakes apart", () => {
+    const root = fixture();
+    try {
+      write(
+        root,
+        "messages.jsonl",
+        [
+          { kind: "user", from: "supervisor", text: "@all Work the ticket chain in this order: #11, #12.", hop: 0 },
+          { kind: "agent", from: "dev1", text: "#11 landed and closed.", hop: 8 },
+          { kind: "agent", from: "dev1", text: "#12 landed and closed.", hop: 16 },
+          { kind: "notice", from: "room", text: "agent dev1: working — 60s, 3 tool calls, no text yet", hop: 16 },
+          { kind: "notice", from: "room", text: "35 turns since you last spoke (unattended_turns=35) — waiting for you", hop: 16 },
+          { kind: "hop_limit_reached", from: "room", text: "Hop limit reached (max_hops=50)", hop: 17 },
+        ]
+          .map((record) => JSON.stringify(record))
+          .join("\n"),
+      );
+      const output = reviewRun(root);
+      expect(output).toContain("chain: ask names 2 ticket(s) (#11,#12); highest hop 17, 8.5 hops a ticket; closing reports seen for #11,#12");
+      expect(output).toContain("brakes: ceiling 1 (hops 16), hop cap 1 (hops 17), highest hop 17");
+      expect(output).toContain("notices: 2, of which progress ticks 1");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
     }
   });
 });

@@ -121,7 +121,7 @@ function lineNotDispatched(handles: readonly string[], lines: readonly string[])
 }
 
 /** The ordered ticket numbers a supervisor or startup ask names, or null when it names no chain (#197). */
-function ticketChainFromAsk(text: string): number[] | null {
+export function ticketChainFromAsk(text: string): number[] | null {
   const match = /\bin this order:\s*((?:#\d+[\s,]*)+)/i.exec(text);
   if (match === null) return null;
   const tickets = [...match[1]!.matchAll(/#(\d+)/g)].map((m) => Number(m[1]));
