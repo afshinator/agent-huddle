@@ -186,6 +186,8 @@ export class Coordinator {
   private stopping = false;
   /** The boot-time chain, so a stop during boot waits for it like a supervisor turn. */
   private bootRun: Promise<unknown> = Promise.resolve();
+  /** Set when boot failed, so a line queued behind it never runs against an unbooted room (#194). */
+  private bootFailure: unknown = null;
   /** Chains and boot runs currently running, for a test that ends before its room does. */
   private inFlight = 0;
   /** The pane the human types in, when the room opened one (#108). Null means type in the transcript. */
@@ -343,6 +345,10 @@ export class Coordinator {
           await this.abortBoot(e);
           throw e;
         }
+      })
+      .catch((error: unknown) => {
+        this.bootFailure = error;
+        throw error;
       })
       .finally(() => {
         // The counter comes back to zero inside the promise the caller awaits: a caller that
@@ -622,6 +628,8 @@ export class Coordinator {
       this.noteInput(`queued behind ${waiting} run${waiting === 1 ? "" : "s"}`);
     }
     const run = this.submitQueue.then(async () => {
+      // A launch refusal or a failed boot must not let a queued line run against an unbooted room (#194).
+      if (this.bootFailure !== null) throw this.bootFailure;
       // #117: a room that lost its directory holds every line until it is back. The same notice again, once
       // per line rather than once per turn, and nothing dispatched in between.
       if (this.cwdFault !== null) {

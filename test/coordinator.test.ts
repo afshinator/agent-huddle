@@ -1180,6 +1180,25 @@ describe("Coordinator (fakes)", () => {
     }
   });
 
+  test("a line queued during a refused boot writes nothing and dispatches nothing (#194)", async () => {
+    const repo = await gitRepo();
+    try {
+      await harness({ task: undefined, cwd: repo, launchGuard: "refuse" }, async ({ dir, coordinator, pi, panes }) => {
+        const boot = coordinator.boot();
+        const queued = coordinator.submit("@dev1 queued after launch refusal");
+        const refused = /is the git repository root \(branch (main|master)\)/;
+        await expect(boot).rejects.toThrow(refused);
+        await expect(queued).rejects.toThrow(refused);
+        expect(pi.calls.filter((c) => c.op === "spawn" || c.op === "prompt")).toEqual([]);
+        expect(panes.calls).toEqual([]);
+        expect(await readFile(join(dir, "state.json"), "utf8").catch(() => null)).toBeNull();
+        expect(await readFile(join(dir, "telemetry.jsonl"), "utf8").catch(() => null)).toBeNull();
+      });
+    } finally {
+      await rm(repo, { recursive: true, force: true });
+    }
+  });
+
   test("the default launch_guard warns once, names the directory, and starts", async () => {
     const repo = await gitRepo();
     try {
