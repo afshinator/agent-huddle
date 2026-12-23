@@ -143,6 +143,8 @@ interface PendingTurn {
   at: string;
   /** D68: stable pre-merge identity of the messages a merged wave answers (#182). */
   incomingKey?: string;
+  /** #197: the next ticket this continuation dispatches; cleared from the loop once handed to `dispatch`. */
+  chainTicket?: number;
 }
 
 /**
@@ -267,6 +269,8 @@ export class TurnLoop {
   private currentChain: ChainState | null = null;
   /** #197: the ordered ticket chain the ask named and the index of the next ticket to dispatch. */
   private ticketChain: { tickets: number[]; nextIndex: number } | null = null;
+  /** #197: a next-ticket turn a ceiling stop left undelivered, resumed on the human's next line. */
+  private pendingChainTurn: { agentId: string; ticket: number } | null = null;
   /** Agents that already spent their one no-text settle-timeout retry, per chain (#176). */
   private readonly timeoutRetries = new Map<string, Set<string>>();
   /** Dispatched turns since the human last spoke (#101). Reset where a supervisor message is written. */
@@ -594,6 +598,18 @@ export class TurnLoop {
         at: this.now(),
       }),
     );
+    // #197: a ceiling stop drops the undelivered Next-ticket turn; the human's next line resumes it.
+    if (this.pendingChainTurn !== null) {
+      const { agentId, ticket } = this.pendingChainTurn;
+      pending.push({
+        agentId,
+        text: `Next ticket: #${ticket}`,
+        from: "room",
+        ackRequired: false,
+        at: this.now(),
+        chainTicket: ticket,
+      });
+    }
     await this.syncContext(chain, text, pending.map((t) => t.agentId));
 
     if (pending.length === 0) {
@@ -680,19 +696,28 @@ export class TurnLoop {
       const wave: PendingTurn[] = [...byAgent.values()].map((items) =>
         items.length === 1
           ? items[0]!
-          : {
-              ...items[0]!,
-              text: mergeReplies(items, (id) => this.handleById.get(id) ?? id),
-              // If any of the merged messages was a direct address, the merged one is too.
-              ackRequired: items.some((i) => i.ackRequired),
-              incomingKey: echoKey(items),
-            },
+          : (() => {
+              const chainItem = items.find((i) => i.chainTicket !== undefined);
+              return {
+                ...items[0]!,
+                text: mergeReplies(items, (id) => this.handleById.get(id) ?? id),
+                // If any of the merged messages was a direct address, the merged one is too.
+                ackRequired: items.some((i) => i.ackRequired),
+                incomingKey: echoKey(items),
+                ...(chainItem !== undefined ? { chainTicket: chainItem.chainTicket } : {}),
+              };
+            })(),
       );
       // The ceiling cuts the wave: the agents that do not fit were named by a message the room had already
       // accepted, and they are dropped rather than dispatched, so nothing is owed an acknowledgement or a
       // report for a turn that never ran (#105).
       const dispatchedWave = wave.slice(0, budget);
       const cut = dispatchedWave.length < wave.length;
+      for (const item of dispatchedWave) {
+        if (item.chainTicket !== undefined && this.pendingChainTurn?.ticket === item.chainTicket) {
+          this.pendingChainTurn = null;
+        }
+      }
 
       const settledWave = await Promise.all(
         dispatchedWave.map((item) => this.dispatch(chain, item.agentId, item.text, true, { from: item.from, at: item.at })),
@@ -858,6 +883,7 @@ export class TurnLoop {
         const nextTicket = ticketChain.tickets[ticketChain.nextIndex];
         if (nextTicket !== undefined) {
           ticketChain.nextIndex += 1;
+          this.pendingChainTurn = { agentId, ticket: nextTicket };
           routed = [
             ...routed,
             {
@@ -866,6 +892,7 @@ export class TurnLoop {
               from: "room",
               ackRequired: false,
               at: this.now(),
+              chainTicket: nextTicket,
             },
           ];
         }
@@ -1225,7 +1252,10 @@ export class TurnLoop {
   /** #197: remember an ordered ticket chain when a supervisor or startup ask names one. */
   private noteTicketChain(text: string): void {
     const tickets = ticketChainFromAsk(text);
-    if (tickets !== null) this.ticketChain = { tickets, nextIndex: 1 };
+    if (tickets !== null) {
+      this.ticketChain = { tickets, nextIndex: 1 };
+      this.pendingChainTurn = null;
+    }
   }
 
   private async notifyChainState(state: ChainState | null): Promise<void> {

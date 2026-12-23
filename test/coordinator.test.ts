@@ -278,6 +278,31 @@ describe("Coordinator chat stream (#63)", () => {
     );
   }, 20_000);
 
+  test("a ceiling stop preserves the pending ticket and the human line resumes it (#197)", async () => {
+    await harness(
+      { task: "@dev1 Work the ticket chain in this order: #190, #191", leadless: true, unattendedTurns: 1 },
+      async ({ coordinator, pi }) => {
+        pi.script("dev1", [{ hold: true }, { hold: true }]);
+        const boot = coordinator.boot();
+        const prompts = () => pi.calls.filter((call) => call.op === "prompt" && call.agentId === "dev1");
+        await waitUntil(() => prompts().length >= 1, 2000, "dev1's first ticket prompt");
+
+        expect(pi.release("dev1", "Ticket #190 landed and closed.\n\n- Gate: exit 0.")).toBe(true);
+        const stopped = await resolvesWithin(boot, "the ceiling stop");
+        expect(stopped?.ceiling).toEqual({ turns: 1, lastSpeakerId: "dev1" });
+        expect(prompts()).toHaveLength(1);
+
+        const resume = coordinator.submit("@dev1 continue");
+        await waitUntil(() => prompts().length >= 2, 2000, "dev1's resumed ticket prompt");
+        const second = prompts()[1]?.payload as { message?: string } | undefined;
+        expect(second?.message).toContain("#191");
+        pi.release("dev1", "Ticket #191 landed and closed.\n\n- Gate: exit 0.");
+        await resolvesWithin(resume, "the resumed chain to finish");
+        await coordinator.shutdown();
+      },
+    );
+  }, 20_000);
+
   test("the settled text is not printed a second time", async () => {
     await harness({ task: "do the work" }, async ({ coordinator, pi, out }) => {
       pi.script("lead", [
