@@ -6,7 +6,9 @@ dispatch_scope: anyone
 ack_scope: off
 interject: on
 unattended_turns: 35
-max_hops: 35
+# Derived in D71: closes fell at hops 8/18/28/32 in run 007, ~9 hops a ticket, so five tickets need ~45.
+# 50 puts the backstop above that and leaves unattended_turns as the brake that fires, reports and resumes.
+max_hops: 50
 turn_timeout_ms: 900000
 launch_guard: warn
 agents:

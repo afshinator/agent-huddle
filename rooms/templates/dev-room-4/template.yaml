@@ -7,7 +7,7 @@ dispatch_scope: anyone
 ack_scope: off
 interject: on
 unattended_turns: 35
-max_hops: 35
+max_hops: 50
 turn_timeout_ms: 900000
 launch_guard: warn
 agents:

@@ -2046,3 +2046,28 @@ both through the existing `submitQueue` is the smaller change and fixes the queu
 **Cost, accepted.** A line typed during boot waits for the whole boot and its startup chain instead of
 running beside it; under a slow provider the human sees their line queued until the startup task finishes.
 A launch refusal still writes nothing, and a queued line runs after a boot that fails.
+
+## D71 — `max_hops` sits above the chain, so the ceiling is the brake that fires
+
+**Context.** Run `007-tickets-192-197` carried five tickets in `dev-room-5`, whose `max_hops` and
+`unattended_turns` were both 35. Its closes fell at hops 8, 18, 28 and 32 for the first four tickets — about
+nine hops a ticket, derived by matching each ticket's `closed_at` to the last message before it in
+`_run/007-tickets-192-197/messages.jsonl` — so a five-ticket chain needs roughly 45 hops. Both brakes were due
+within a few dispatches of each other, and the hop cap fired at hop 35: it stops with the `hop_limit_reached`
+notice and no resume, where the ceiling prints `N turns since you last spoke` and keeps `pendingChainTurn`, so
+the human's next line re-dispatches the ticket in flight (#197, `5efecbd`).
+
+**Decision.** `rooms/templates/dev-room-5/template.yaml` sets `max_hops: 50`, five tickets at the measured
+nine hops plus the wrap-up waves, and leaves `unattended_turns: 35`. The announced, resumable brake fires
+first; the hop cap is a backstop for a chain that ignores it. `rooms/templates/dev-room-4/template.yaml`
+moves with it, because `test/rooms.test.ts` pins dev-room-5 to be dev-room-4 with two seats' models changed and
+nothing else.
+
+**Rejected.** A launcher refusal sized on the ticket count: `rooms/launch.sh` picks a template from the issue
+body and cannot know a chain's hop cost, so the refusal would be a guess printed with the authority of a gate.
+Also rejected: raising `unattended_turns` with it, which removes the stop the human chose (#101) instead of
+letting it fire first.
+
+**Cost.** A chain that ignores the ceiling can now spend up to 50 dispatches before the hard stop, and a room
+that sets `unattended_turns` above `max_hops` meets the cap with no resumable stop at all. The figure is
+measured on one chain whose tickets overlapped, so it errs high — the safe direction for a backstop.
