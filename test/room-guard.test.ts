@@ -161,12 +161,15 @@ describe("the tool rule in a bash command", () => {
     ]) {
       expect(bashViolation(command)).toBeNull();
     }
+    expect(bashViolation("bun run check | head -20")).toContain("; run `bun run check` bare, or with `set -o pipefail` before the pipe");
+    expect(bashViolation("bun test 2>&1 | tail -20")).toContain("; run `bun test 2>&1` bare");
   });
 
   test("a producer the guard cannot place is still refused (#175)", () => {
     for (const command of ["nl -ba file | tail -35", "mytool --x | head -5", "bun -e 'console.log(1)' | head -3"]) {
       expect(bashViolation(command)).toContain("pipeline reports its last step's status");
     }
+    expect(bashViolation("nl -ba file | tail -35")).toContain("; run `nl -ba file` without the pipe");
   });
 
   test("head and tail file slices keep the read-tool reason (#161)", () => {
@@ -191,18 +194,25 @@ describe("the tool rule in a bash command", () => {
   test("grep -r is refused, a plain grep and rg are not", () => {
     expect(bashViolation("grep -r foo src")).toContain("`rg`");
     expect(bashViolation("grep -rn foo src")).toContain("`rg`");
+    expect(bashViolation("grep -r foo src")).toContain("; run `rg foo src`");
+    expect(bashViolation("grep -rn foo src")).toContain("; run `rg -n foo src`");
     expect(bashViolation("grep foo file.ts")).toBeNull();
     expect(bashViolation("rg foo src")).toBeNull();
   });
 
   test("find is refused and fd is not", () => {
     expect(bashViolation("find app -name '*.tsx'")).toContain("`fd`");
+    expect(bashViolation("find app -name '*.tsx'")).toContain("; run `fd -e tsx app`");
     expect(bashViolation("fd -e tsx app")).toBeNull();
   });
 
   test("node -e and npx tsx name the bun spelling", () => {
     expect(bashViolation("node -e 'console.log(1)'")).toContain("`bun -e`");
+    expect(bashViolation("node -e 'console.log(1)'")).toContain("; run `bun -e 'console.log(1)'`");
+    expect(bashViolation("node -p '1+1'")).toContain("; run `bun -p 1+1`");
+    expect(bashViolation("node --print '1+1'")).toContain("; run `bun --print 1+1`");
     expect(bashViolation("npx tsx scripts/build.ts")).toContain("`bun <file>`");
+    expect(bashViolation("npx tsx scripts/build.ts")).toContain("; run `bun scripts/build.ts`");
     expect(bashViolation("bun -e 'console.log(1)'")).toBeNull();
     expect(bashViolation("node scripts/run.js")).toBeNull();
   });

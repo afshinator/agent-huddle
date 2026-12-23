@@ -19,6 +19,8 @@
  * file slice cites the read rule (#161). Upgrade by a sandbox or an AST-level shell parser if that matters.
  */
 
+import { shellWord } from "./shell";
+
 /** What a `tool_call` block says for the read-a-file rules. */
 const READ_RULE = "use the `read` tool for file contents and slices, not `cat`, `head`, `tail` or `sed -n`";
 const PIPE_RULE =
@@ -266,6 +268,80 @@ function readHint(path: string | null, offset?: string, limit?: string): string 
   if (offset !== undefined) args.push(`offset=${offset}`);
   if (limit !== undefined) args.push(`limit=${limit}`);
   return `; call \`read\` with ${args.join(", ")}`;
+}
+
+/** One shell word, quoted through the shared rule only when it needs it, for a suggested replacement call. */
+function shellArg(arg: string): string {
+  return /^[A-Za-z0-9_./:@%+,-]+$/.test(arg) ? arg : shellWord(arg);
+}
+
+/** The exact call behind a refused pipeline: the gate run bare, or the producer with the pipe removed. */
+function pipelineHint(producer: string | null, gate: boolean): string {
+  if (producer === null) return "";
+  return gate
+    ? `; run \`${producer}\` bare, or with \`set -o pipefail\` before the pipe`
+    : `; run \`${producer}\` without the pipe, or cap its output with its own flags`;
+}
+
+/** The `rg` call matching a refused `grep -r`. */
+function rgHint(args: readonly string[]): string {
+  const kept: string[] = [];
+  for (const arg of args) {
+    if (arg === "--recursive" || arg === "--dereference-recursive") continue;
+    if (/^-[A-Za-z]+$/.test(arg) && /[rR]/.test(arg)) {
+      const flags = arg.slice(1).replace(/[rR]/g, "");
+      if (flags !== "") kept.push(`-${flags}`);
+      continue;
+    }
+    kept.push(arg);
+  }
+  return `; run \`${["rg", ...kept].map(shellArg).join(" ")}\``;
+}
+
+/** The `fd` call matching a refused `find`. */
+function fdHint(args: readonly string[]): string {
+  const extras: string[] = [];
+  const paths: string[] = [];
+  let pattern: string | null = null;
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i]!;
+    if (arg === "-name" || arg === "-iname") {
+      const glob = args[i + 1] ?? "";
+      i += 1;
+      const ext = /^\*\.([A-Za-z0-9_-]+)$/.exec(glob);
+      if (ext !== null) extras.push("-e", ext[1]!);
+      else {
+        const regex = glob.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*");
+        pattern = `^${regex}$`;
+      }
+      continue;
+    }
+    if (arg === "-type" && args[i + 1] !== undefined) {
+      extras.push("-t", args[i + 1]!);
+      i += 1;
+      continue;
+    }
+    if (arg.startsWith("-")) {
+      extras.push(arg);
+      continue;
+    }
+    paths.push(arg);
+  }
+  const parts = ["fd", ...extras];
+  if (pattern !== null) parts.push(pattern);
+  parts.push(...paths);
+  return `; run \`${parts.map(shellArg).join(" ")}\``;
+}
+
+/** The `bun` spelling of a refused `node -e`/`node -p` call, keeping the flag so print still prints. */
+function bunEvalHint(args: readonly string[]): string {
+  return `; run \`${["bun", ...args].map(shellArg).join(" ")}\``;
+}
+
+/** The `bun <file>` spelling of a refused `npx tsx` call. */
+function bunFileHint(args: readonly string[]): string {
+  const rest = args[0] === "tsx" ? args.slice(1) : args[0] === "--yes" && args[1] === "tsx" ? args.slice(2) : args;
+  return `; run \`${["bun", ...rest].map(shellArg).join(" ")}\``;
 }
 
 /** The file operands of a head/tail segment, skipping options and shell redirections (#161). */
@@ -650,6 +726,7 @@ export function bashViolation(command: string): string | null {
     const segment = part.text.trim();
     if (segment === "") continue;
     const producer = previous === null ? null : head(previous);
+    const producerText = previous === null ? null : previous.trim();
     const firstSegment = previous === null;
     const incomingSeparator = nextSeparator;
     const piped = incomingSeparator === "|";
@@ -657,7 +734,7 @@ export function bashViolation(command: string): string | null {
     previous = segment;
     // A single `|` from a gate or build step hides its status whatever the consumer is (#181).
     if (piped && !pipefail && producer !== null && isGateStep(producer.bin, producer.args)) {
-      return `${REASON_PREFIX}${PIPE_RULE}`;
+      return `${REASON_PREFIX}${PIPE_RULE}${pipelineHint(producerText, true)}`;
     }
     const flat = masked(segment);
     const first = head(segment);
@@ -699,7 +776,7 @@ export function bashViolation(command: string): string | null {
         if (isReadOnlyStep(producer.bin, producer.args)) continue;
         if (pipefail && isGateStep(producer.bin, producer.args)) continue;
       }
-      return `${REASON_PREFIX}${PIPE_RULE}`;
+      return `${REASON_PREFIX}${PIPE_RULE}${pipelineHint(producerText, false)}`;
     }
     if (bin === "sed") {
       const quiet = args.some((a) => a === "-n" || a === "--quiet" || a === "--silent");
@@ -714,14 +791,14 @@ export function bashViolation(command: string): string | null {
       continue;
     }
     if (bin === "grep" && args.some((a) => /^-[a-zA-Z]*[rR]/.test(a) || a === "--recursive" || a === "--dereference-recursive")) {
-      return `${REASON_PREFIX}${RG_RULE}`;
+      return `${REASON_PREFIX}${RG_RULE}${rgHint(args)}`;
     }
-    if (bin === "find") return `${REASON_PREFIX}${FD_RULE}`;
+    if (bin === "find") return `${REASON_PREFIX}${FD_RULE}${fdHint(args)}`;
     if (bin === "node" && args.some((a) => a === "-e" || a === "--eval" || a === "-p" || a === "--print")) {
-      return `${REASON_PREFIX}${BUN_E_RULE}`;
+      return `${REASON_PREFIX}${BUN_E_RULE}${bunEvalHint(args)}`;
     }
     if (bin === "npx" && (args[0] === "tsx" || (args[0] === "--yes" && args[1] === "tsx"))) {
-      return `${REASON_PREFIX}${BUN_FILE_RULE}`;
+      return `${REASON_PREFIX}${BUN_FILE_RULE}${bunFileHint(args)}`;
     }
   }
   return null;
