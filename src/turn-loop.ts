@@ -120,6 +120,20 @@ function lineNotDispatched(handles: readonly string[], lines: readonly string[])
   return `line not dispatched: the chain ended before ${handles.join(", ")} had a turn — ${quoted}`;
 }
 
+/** The ordered ticket numbers a supervisor or startup ask names, or null when it names no chain (#197). */
+function ticketChainFromAsk(text: string): number[] | null {
+  const match = /\bin this order:\s*((?:#\d+[\s,]*)+)/i.exec(text);
+  if (match === null) return null;
+  const tickets = [...match[1]!.matchAll(/#(\d+)/g)].map((m) => Number(m[1]));
+  return tickets.length > 1 ? tickets : null;
+}
+
+/** The ticket a closing report names (`#N landed and closed`), or null when the reply is not one (#197). */
+function closingReportTicket(reply: string): number | null {
+  const match = /#(\d+)\s+landed\s+and\s+closed/i.exec(reply);
+  return match === null ? null : Number(match[1]);
+}
+
 interface PendingTurn {
   agentId: string;
   text: string;
@@ -251,6 +265,8 @@ export class TurnLoop {
   private midWaveTurns: Array<{ item: PendingTurn; settled: Promise<SettledResult | null> }> = [];
   /** The chain a line joins when it is interjected, or null when the room is idle. */
   private currentChain: ChainState | null = null;
+  /** #197: the ordered ticket chain the ask named and the index of the next ticket to dispatch. */
+  private ticketChain: { tickets: number[]; nextIndex: number } | null = null;
   /** Agents that already spent their one no-text settle-timeout retry, per chain (#176). */
   private readonly timeoutRetries = new Map<string, Set<string>>();
   /** Dispatched turns since the human last spoke (#101). Reset where a supervisor message is written. */
@@ -377,6 +393,7 @@ export class TurnLoop {
 
   private async takeIn(chain: ChainState, text: string, targets?: readonly string[]): Promise<boolean> {
     await this.append(chain, "user", "supervisor", text, chain.hopCount);
+    this.noteTicketChain(text);
 
     const resolved = targets ?? resolveMentions(text, this.cfg).targets;
     const running = [...this.active];
@@ -555,6 +572,7 @@ export class TurnLoop {
     pinnedTargets?: readonly string[],
   ): Promise<SubmitResult> {
     await this.append(chain, kind, kind === "user" ? "supervisor" : "room", text, 0);
+    this.noteTicketChain(text);
 
     const initialResolution = resolveMentions(text, this.cfg);
     if (initialResolution.unknownHandles.length > 0) {
@@ -826,6 +844,32 @@ export class TurnLoop {
       const handle = this.cfg.agentById.get(agentId)?.handle ?? agentId;
       await this.append(chain, "notice", "room", `${handle} repeated its previous reply — its mentions were not dispatched`, chain.hopCount);
       routed = [];
+    }
+    // #197: a closing report carries no handle, so the room dispatches the next named ticket itself.
+    // The pointer lives on the loop, so a ceiling stop resumes the chain on the human's next line.
+    if (!echo) {
+      const closedTicket = closingReportTicket(reply);
+      const ticketChain = this.ticketChain;
+      if (
+        closedTicket !== null &&
+        ticketChain !== null &&
+        ticketChain.tickets[ticketChain.nextIndex - 1] === closedTicket
+      ) {
+        const nextTicket = ticketChain.tickets[ticketChain.nextIndex];
+        if (nextTicket !== undefined) {
+          ticketChain.nextIndex += 1;
+          routed = [
+            ...routed,
+            {
+              agentId,
+              text: `Next ticket: #${nextTicket}`,
+              from: "room",
+              ackRequired: false,
+              at: this.now(),
+            },
+          ];
+        }
+      }
     }
     // Why this reply started whom: without it, "the same agent ran twice" is unattributable
     // after the fact — a live run had the reviewer turn twice on one instruction (#73).
@@ -1176,6 +1220,12 @@ export class TurnLoop {
       chain.hopCount,
     );
     return this.finish(chain, "completed");
+  }
+
+  /** #197: remember an ordered ticket chain when a supervisor or startup ask names one. */
+  private noteTicketChain(text: string): void {
+    const tickets = ticketChainFromAsk(text);
+    if (tickets !== null) this.ticketChain = { tickets, nextIndex: 1 };
   }
 
   private async notifyChainState(state: ChainState | null): Promise<void> {

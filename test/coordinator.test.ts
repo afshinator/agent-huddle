@@ -251,6 +251,33 @@ describe("Coordinator chat stream (#63)", () => {
     });
   }, 20_000);
 
+  test("a chain ask dispatches the next ticket after a closing report with no handle (#197)", async () => {
+    await harness(
+      { task: "@dev1 Work the ticket chain in this order: #190, #191", leadless: true },
+      async ({ coordinator, pi, dir }) => {
+        pi.script("dev1", [{ hold: true }, { hold: true }]);
+        const boot = coordinator.boot();
+        const prompts = () => pi.calls.filter((call) => call.op === "prompt" && call.agentId === "dev1");
+        await waitUntil(() => prompts().length >= 1, 2000, "dev1's first ticket prompt");
+
+        expect(pi.release("dev1", "Ticket #190 landed and closed.\n\n- Gate: `bun run check` exit 0.")).toBe(true);
+        await waitUntil(() => prompts().length >= 2, 2000, "dev1's next ticket prompt");
+
+        const second = prompts()[1]?.payload as { message?: string } | undefined;
+        expect(second?.message).toContain("#191");
+        const messages = readFileSync(join(dir, "messages.jsonl"), "utf8")
+          .trim()
+          .split("\n")
+          .map((line) => JSON.parse(line) as { kind: string; from: string });
+        expect(messages.filter((message) => message.kind === "user" && message.from === "supervisor")).toEqual([]);
+
+        expect(pi.release("dev1", "Ticket #191 landed and closed.\n\n- Gate: `bun run check` exit 0.")).toBe(true);
+        await resolvesWithin(boot, "the chain to finish after the last closing report");
+        await coordinator.shutdown();
+      },
+    );
+  }, 20_000);
+
   test("the settled text is not printed a second time", async () => {
     await harness({ task: "do the work" }, async ({ coordinator, pi, out }) => {
       pi.script("lead", [

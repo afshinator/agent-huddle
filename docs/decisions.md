@@ -1997,3 +1997,29 @@ and timestamps; the key is order-independent and injective, so distinct message 
 second identical answer to the same incoming key is suppressed. Rejected: changing the prompt verdict to carry
 a per-handoff token such as ticket id or reviewed sha — the same ticket can be revised and a design handoff has
 no sha, so the prompt could still repeat within one ticket and die on every prompt remembering the token.
+
+## D69 — An ordered ticket chain continues at the runtime, within the unattended ceiling (#197)
+
+**Context.** Run `006-tickets-190-193` was given "Work the ticket chain in this order: #190, #191, #192, #193".
+The dev-room prompts tell dev1 to start the next ticket after each closing report, but dispatch needs a handle
+in the message text and a closing report carries none: `resolveMentions` returned no targets for the #190
+closing report, the chain finished, and the room sat idle until the human typed `@all continue`. Run
+`005-monday-dec-22-01` hit the same wall.
+
+**Decision.** The runtime reads the ordered chain from a supervisor or startup ask matching
+`in this order: #N, #M, ...` and keeps the next ticket on the turn loop. When a reply matches a closing report
+for the chain's expected ticket (`#N landed and closed`), `routeReply` routes a `Next ticket: #<next>` turn to
+the closing reporter in the same chain. No supervisor line is written: the next ticket is a new wave like any
+other, under the same hop, echo and ceiling rules.
+
+**Rejected.** Prompt-only: make the closing report carry a peer handle so dispatch fires. Run 006 shows the
+model does not reliably write one once its work is done, a handle-less report still dispatches nobody, and
+putting a peer handle in a report addressed to the human turns the closing comment into a hand-off. A config
+key or explicit chain declaration: the ask is free text, and the chain is already named there. A synthetic
+supervisor message: it would forge a human line and reset `unattended_turns` for a turn the human did not type.
+
+**Cost, accepted.** Continuation is bounded by `unattended_turns`: each ticket in run 006 used a large share
+of the template's ceiling, so a multi-ticket chain reaches the ceiling partway through, prints the waiting
+notice, and stops; the loop-level pointer survives, so the human's next line resumes the chain at the next
+ticket. It relies on the ask saying `in this order:` and on the closing report carrying `#<ticket> landed and
+closed`; a reply without that shape leaves the room waiting for the human as before.
