@@ -203,13 +203,19 @@ describe("Coordinator chat stream (#63)", () => {
       const boot = coordinator.boot();
       await waitUntil(() => pi.calls.some((c) => c.op === "prompt"), 2000);
 
+      const dev1Prompts = () => pi.calls.filter((call) => call.op === "prompt" && call.agentId === "dev1");
       const second = coordinator.submit("second line: check the footer", ["dev1"]);
       await waitUntil(() => out.join("").includes("queued behind"), 2000);
-      expect(out.join("")).toMatch(/· queued behind 1 run for @dev1: second line: check the footer/);
+      await new Promise((resolve) => setTimeout(resolve, 25));
+      // The notice is true only if the line has not dispatched while boot still holds the room (T18).
+      expect(out.join("")).toContain("queued behind 1 run for @dev1");
+      expect(dev1Prompts()).toEqual([]);
 
       pi.release("lead", "Got it: start\nDONE");
       pi.script("dev1", [{ lastText: "Got it: checked\nDONE" }]);
       await boot.catch(() => undefined);
+      await waitUntil(() => dev1Prompts().length === 1, 2000, "dev1's queued line dispatch after boot");
+      expect((dev1Prompts()[0]?.payload as { message?: string })?.message).toContain("second line: check the footer");
       await second.catch(() => undefined);
 
       // Nothing waits now: a line that can start prints no queue notice.
