@@ -132,7 +132,10 @@ describe("room review", () => {
       write(
         root,
         "messages.jsonl",
-        JSON.stringify({ ts: "2026-12-04T01:00:00.000Z", kind: "notice", text: "agent dev1: turn ended on a provider error: boom" }),
+        [
+          JSON.stringify({ ts: "2026-12-04T01:00:00.000Z", kind: "notice", text: "agent dev1: turn ended on a provider error: boom" }),
+          JSON.stringify({ ts: "2026-12-04T01:00:01.000Z", kind: "agent", from: "dev2", text: "review: provider errors 0" }),
+        ].join("\n"),
       );
       const output = reviewRun(root);
       expect(output).toContain("provider errors (from messages.jsonl): 1");
@@ -142,6 +145,28 @@ describe("room review", () => {
       expect(output).toContain("spend: skipped");
     } finally {
       rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("counts the real provider-error notice, not prose quoting the phrase (#200)", () => {
+    const root = fixture();
+    const proseOnly = fixture();
+    try {
+      write(
+        root,
+        "room.log",
+        [
+          "05:27:45 [room] · agent dev1: turn ended on a provider error: Connection error.: write EPIPE",
+          "12:00:00 [room] · agent dev2: review: provider errors 0/doubled replies/reminders",
+        ].join("\n"),
+      );
+      expect(reviewRun(root)).toContain("provider errors (from room.log): 1");
+
+      write(proseOnly, "room.log", "12:00:00 [room] · agent dev2: review: provider errors 0/doubled replies/reminders");
+      expect(reviewRun(proseOnly)).toContain("provider errors (from room.log): 0");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+      rmSync(proseOnly, { recursive: true, force: true });
     }
   });
 });

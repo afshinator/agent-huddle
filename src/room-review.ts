@@ -170,7 +170,7 @@ function sectionDoubled(roomLog: string[] | null, runDir: string, out: string[])
 
 function sectionProviderErrors(runDir: string, roomLog: string[] | null, out: string[]): void {
   if (roomLog !== null) {
-    const hits = roomLog.filter((line) => /provider error/i.test(line));
+    const hits = roomLog.filter((line) => /turn ended on a provider error/i.test(line));
     out.push(`provider errors (from room.log): ${hits.length}`);
     for (const hit of hits) out.push(`  ${hit.slice(0, 160)}`);
     return;
@@ -181,7 +181,7 @@ function sectionProviderErrors(runDir: string, roomLog: string[] | null, out: st
     return;
   }
   const hits = messages
-    .filter((message) => /provider error/i.test(String(message.text ?? "")))
+    .filter((message) => /turn ended on a provider error/i.test(String(message.text ?? "")))
     .map((message) => `${String(message.ts ?? "").slice(11, 19)} ${String(message.text ?? "")}`);
   out.push(`provider errors (from messages.jsonl): ${hits.length}`);
   for (const hit of hits) out.push(`  ${hit.slice(0, 160)}`);
