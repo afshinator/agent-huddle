@@ -376,6 +376,24 @@ test("every dev prompt says a gate step's status is the command's own", async ()
   }
 });
 
+/**
+ * Run 005 closed all three tickets ahead of each run's failing verdict (#191). A landing prompt must read
+ * the check run on the pushed commit and close only when it printed success.
+ */
+test("every landing prompt reads the check run before closing the ticket", async () => {
+  for (const template of ["dev-room-4", "dev-room-5"]) {
+    const text = await readFile(join(templatesDir, template, "prompts", "dev1.md"), "utf8");
+    const lines = text.split("\n").filter((line) => line.includes("gh run list --commit"));
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain(
+      `gh run list --commit "$(git rev-parse HEAD)" --limit 1 --json conclusion -q '.[0].conclusion'`,
+    );
+    expect(lines[0]).toContain("close only when it prints `success`");
+    expect(lines[0]).toContain("keeps the ticket open");
+    expect(lines[0]).toContain("closing report names the run");
+  }
+});
+
 test("dev-room-4 owns the serial ticket chain, compact verdicts, quoted evidence and a raised ceiling", async () => {
   const dir = join(templatesDir, "dev-room-4");
   const loaded = await loadConfig(join(dir, "template.yaml"), process.cwd());
