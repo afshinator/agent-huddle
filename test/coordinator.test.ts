@@ -223,6 +223,43 @@ describe("Coordinator chat stream (#63)", () => {
     });
   }, 20_000);
 
+  test("a line typed during boot waits behind the boot chain (#194)", async () => {
+    await harness({ task: "do the work" }, async ({ coordinator, pi }) => {
+      pi.script("lead", [{ hold: true }]);
+      pi.script("dev1", [{ hold: true }, { lastText: "Got it: second line\nDONE" }]);
+      const boot = coordinator.boot();
+      await waitUntil(
+        () => pi.calls.some((call) => call.op === "prompt" && call.agentId === "lead"),
+        2000,
+        "boot's lead prompt",
+      );
+
+      const second = coordinator.submit("@dev1 second line: check the footer");
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(pi.calls.filter((call) => call.op === "prompt" && call.agentId === "dev1")).toHaveLength(0);
+
+      pi.release("lead", "Got it: start\n@dev1 check the footer from boot");
+      await waitUntil(
+        () => pi.calls.filter((call) => call.op === "prompt" && call.agentId === "dev1").length >= 1,
+        2000,
+        "dev1's boot-chain prompt",
+      );
+      expect(pi.release("dev1", "Got it: checked the footer")).toBe(true);
+      await resolvesWithin(boot, "the boot chain to finish");
+
+      await waitUntil(
+        () => pi.calls.filter((call) => call.op === "prompt" && call.agentId === "dev1").length >= 2,
+        2000,
+        "dev1's queued submit prompt",
+      );
+      const prompts = pi.calls.filter((call) => call.op === "prompt" && call.agentId === "dev1");
+      expect((prompts[0]?.payload as { message?: string })?.message).toContain("check the footer from boot");
+      expect((prompts[1]?.payload as { message?: string })?.message).toContain("second line: check the footer");
+      await resolvesWithin(second, "the queued submit chain to finish");
+      await coordinator.shutdown();
+    });
+  }, 20_000);
+
   test("a running turn's prose reaches the room only when it settles (#131)", async () => {
     await harness({ task: "do the work" }, async ({ coordinator, pi, out }) => {
       // The first turn settles and hands off; the second is held open, which is the only shape a live turn has.

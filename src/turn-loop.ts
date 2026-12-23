@@ -521,12 +521,13 @@ export class TurnLoop {
     pinnedTargets?: readonly string[],
   ): Promise<SubmitResult> {
     // A line typed while this runs joins it (#100), so the chain is reachable from `interject`.
-    this.currentChain = chain;
+    // Only the chain that owns the slot may assign or clear it (#194).
+    if (this.currentChain === null) this.currentChain = chain;
     this.ceilingHit = null;
     try {
       return await this.runChainBody(chain, text, kind, pinnedTargets);
     } finally {
-      this.currentChain = null;
+      if (this.currentChain === chain) this.currentChain = null;
       this.timeoutRetries.delete(chain.chainId);
       // Before the queue is dropped: a turn this chain started mid-wave is still the chain's, and the room must
       // not report a chain finished while one of its turns writes (#134).

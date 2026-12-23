@@ -329,22 +329,29 @@ export class Coordinator {
   }
 
   async boot(): Promise<SubmitResult | null> {
-    // Before anything that writes: a refusal must not create room files in the
-    // directory it refuses to write into (abortBoot would, via its state write).
-    await this.checkLaunchDir();
-    try {
-      this.inFlight += 1;
-      // The counter comes back to zero inside the promise the caller awaits: a caller that
-      // asks "is the room quiet" right after boot() must not see a phantom boot (#53, CI).
-      const run = this.bootRoom().finally(() => {
+    this.inFlight += 1;
+    // The boot chain joins the same queue as submit(), so a line typed while the room boots waits
+    // behind it instead of running beside it and overwriting the turn it holds (#194).
+    const run = this.submitQueue
+      .then(async () => {
+        // Before anything that writes: a refusal must not create room files in the
+        // directory it refuses to write into (abortBoot would, via its state write).
+        await this.checkLaunchDir();
+        try {
+          return await this.bootRoom();
+        } catch (e) {
+          await this.abortBoot(e);
+          throw e;
+        }
+      })
+      .finally(() => {
+        // The counter comes back to zero inside the promise the caller awaits: a caller that
+        // asks "is the room quiet" right after boot() must not see a phantom boot (#53, CI).
         this.inFlight -= 1;
       });
-      this.bootRun = run.catch(() => undefined);
-      return await run;
-    } catch (e) {
-      await this.abortBoot(e);
-      throw e;
-    }
+    this.bootRun = run.catch(() => undefined);
+    this.submitQueue = run.catch(() => undefined);
+    return await run;
   }
 
   private async bootRoom(): Promise<SubmitResult | null> {

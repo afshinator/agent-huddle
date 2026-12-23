@@ -2023,3 +2023,26 @@ of the template's ceiling, so a multi-ticket chain reaches the ceiling partway t
 notice, and stops; the loop-level pointer survives, so the human's next line resumes the chain at the next
 ticket. It relies on the ask saying `in this order:` and on the closing report carrying `#<ticket> landed and
 closed`; a reply without that shape leaves the room waiting for the human as before.
+
+## D70 — Boot joins the same queue as submit, so a line typed during boot waits (#194)
+
+**Context.** `boot()` tracked its startup chain in `bootRun` while `submit()` chained only on `submitQueue`,
+so a line typed while the room booted started a second chain beside the boot chain. Both clients keep one
+settle slot per agent and replace it when a non-steer prompt arrives, so the second dispatch orphaned the
+first turn's `waitForSettled` until the configured turn timeout. The queued notice printed from `inFlight`
+claimed the line waited behind a run it did not wait behind (#195), and two chains could also race the one
+`currentChain` slot in the turn loop.
+
+**Decision.** Order boot: `boot()` runs its setup and startup chain inside the same `submitQueue` as
+`submit()`. A line typed during boot queues behind the boot chain, so the notice is true and no agent is
+prompted twice while holding a settle. `currentChain` is assigned only by a chain that finds it null, and
+cleared only by the chain that owns it.
+
+**Rejected.** Serialise per agent: leave the chains concurrent and make a non-steer prompt to an agent with a
+turn in flight wait for that turn. It adds a per-agent queue to both clients and the loop, leaves the two
+chains competing for `currentChain` and context pushes, and still has to special-case the boot chain. Ordering
+both through the existing `submitQueue` is the smaller change and fixes the queue notice at the same time.
+
+**Cost, accepted.** A line typed during boot waits for the whole boot and its startup chain instead of
+running beside it; under a slow provider the human sees their line queued until the startup task finishes.
+A launch refusal still writes nothing, and a queued line runs after a boot that fails.
