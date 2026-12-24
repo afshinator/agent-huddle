@@ -37,10 +37,13 @@ export const NUDGE_CHECK_MS = 15_000;
  * How long a turn may work without printing a word before the room says it is alive.
  *
  * A model that batches its text until the end (run `004-ticket-55`: 20 tool calls, 51 seconds, no delta)
- * leaves a transcript that looks stuck while the agent is working perfectly well. One dim line a minute
- * is the difference between "silent" and "dead" (T19).
+ * leaves a transcript that looks stuck while the agent is working perfectly well. One dim line at 120s,
+ * and at most one more at 240s, is the difference between "silent" and "dead" (T19, #205).
  */
-export const WORK_NOTICE_MS = 60_000;
+export const WORK_NOTICE_MS = 120_000;
+
+/** How many progress notices one turn may emit: the first at 120s and one more at 240s (#205). */
+export const WORK_NOTICE_MAX = 2;
 
 /**
  * The `errorMessage` a turn carries when the room ended it for a stall, not the provider (#119).
@@ -213,6 +216,8 @@ export interface TurnLoopDeps {
   nudgeCheckMs?: number;
   /** How long a turn may work without printing text before the room reports it; defaults to `WORK_NOTICE_MS` (T19). */
   workNoticeMs?: number;
+  /** Wall clock for the progress-tick schedule; defaults to `Date.now` (#205). */
+  nowMs?: () => number;
   /**
    * How long a turn may go without a single event before the room stops waiting on it (#119).
    *
@@ -248,6 +253,7 @@ export class TurnLoop {
   private readonly idleNudgeMs: number;
   private readonly nudgeCheckMs: number;
   private readonly workNoticeMs: number;
+  private readonly nowMs: () => number;
   private readonly stallMs: number;
   /** What each agent's current turn looks like: one record per agent, not four maps (#86). */
   private readonly trace: TurnTrace;
@@ -296,6 +302,7 @@ export class TurnLoop {
     this.idleNudgeMs = deps.idleNudgeMs ?? NUDGE_IDLE_MS;
     this.nudgeCheckMs = deps.nudgeCheckMs ?? NUDGE_CHECK_MS;
     this.workNoticeMs = deps.workNoticeMs ?? WORK_NOTICE_MS;
+    this.nowMs = deps.nowMs ?? Date.now;
     this.stallMs = deps.stallMs ?? 0;
     this.trace = deps.trace ?? new TurnTrace();
     this.now = deps.now ?? (() => new Date().toISOString());
@@ -312,7 +319,7 @@ export class TurnLoop {
       // turn loop can tell a refused tool call from a finished one without the client's help (#81).
       deps.pi.subscribe(agent.id, (event) => {
         const state = this.trace.state(agent.id);
-        state.lastEvent = Date.now();
+        state.lastEvent = this.nowMs();
         switch (event.type) {
           case "stream": {
             state.streamed += event.delta;
@@ -924,8 +931,9 @@ export class TurnLoop {
   private async settleWithNudge(chain: ChainState, agentId: string, hop: number): Promise<SettledResult> {
     // The turn's counters were cleared where it began (`dispatch`); read the same record every loop.
     const state = this.trace.state(agentId);
-    const startedAt = Date.now();
+    const startedAt = this.nowMs();
     let lastNotice = startedAt;
+    let notices = 0;
     const pending = this.pi.waitForSettled(agentId, this.turnTimeoutMs);
     let settledNow = false;
     // Resolved either way, so the race below never waits on an error and the caller still awaits
@@ -943,11 +951,12 @@ export class TurnLoop {
       await Promise.race([settled, new Promise((resolve) => setTimeout(resolve, this.nudgeCheckMs))]);
       if (settledNow) continue;
       // A turn that is working but has printed nothing looks identical to a hung one in the transcript
-      // (run 004: 20 tool calls, 51 seconds, no delta). Say it is alive, once a minute, and stop as soon
-      // as it speaks: after that the pane has the agent's own words to show (T19).
-      if (state.streamed === "" && Date.now() - lastNotice >= this.workNoticeMs) {
-        lastNotice = Date.now();
-        const worked = Math.max(1, Math.round((Date.now() - startedAt) / 1000));
+      // (run 004: 20 tool calls, 51 seconds, no delta). Say it is alive at 120s and at most once more at
+      // 240s, and stop as soon as it speaks: after that the pane has the agent's own words to show (T19).
+      if (state.streamed === "" && notices < WORK_NOTICE_MAX && this.nowMs() - lastNotice >= this.workNoticeMs) {
+        notices += 1;
+        lastNotice = this.nowMs();
+        const worked = Math.max(1, Math.round((this.nowMs() - startedAt) / 1000));
         await this.append(
           chain,
           "notice",
@@ -960,7 +969,7 @@ export class TurnLoop {
       // Nothing to ask while a tool is running: the agent is working, and a steer would only land
       // after that tool anyway.
       if (state.openTools > 0) continue;
-      const silentFor = Date.now() - state.lastEvent;
+      const silentFor = this.nowMs() - state.lastEvent;
       // #119: before asking, decide whether to stop asking. A turn that has sent nothing for the room's
       // stall bound is ended here instead of waited on: `turn_timeout_ms` is a wall clock a human rarely
       // sits out, and a dead stream sends no event that could trip the idle nudge's own timer.

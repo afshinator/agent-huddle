@@ -679,6 +679,10 @@ suppressed while a tool runs.
 be read afterwards; and lowering the nudge instead — asking a healthy agent for status spends a turn and
 changes nothing about what the reader can see.
 
+**Amendment (#205).** The notice now fires at 120s, then at most once more at 240s (`WORK_NOTICE_MAX`), and
+stops when the turn prints: run 008's scorecard and timings show a long turn costing a tick every minute
+(`bun src/room-review.ts _run/008-tickets-198-201`, `bun src/timings.ts _run/008-tickets-198-201`).
+
 ## D30 — A green check is not re-derived, and a gate has a budget (T20)
 
 **Context:** run `007-ticket-52`, gate 1. Both checkers were dispatched with the same instruction, "verify

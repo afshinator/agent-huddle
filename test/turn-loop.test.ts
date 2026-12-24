@@ -71,6 +71,7 @@ async function harness(
     idleNudgeMs?: number;
     nudgeCheckMs?: number;
     workNoticeMs?: number;
+    nowMs?: () => number;
     stallMs?: number;
     /** D67: the worktree HEAD the dispatch label carries; absent leaves the bare stamp. */
     headSha?: () => string | null;
@@ -104,6 +105,7 @@ async function harness(
       ...(opts?.idleNudgeMs !== undefined ? { idleNudgeMs: opts.idleNudgeMs } : {}),
       ...(opts?.nudgeCheckMs !== undefined ? { nudgeCheckMs: opts.nudgeCheckMs } : {}),
       ...(opts?.workNoticeMs !== undefined ? { workNoticeMs: opts.workNoticeMs } : {}),
+      ...(opts?.nowMs !== undefined ? { nowMs: opts.nowMs } : {}),
       ...(opts?.stallMs !== undefined ? { stallMs: opts.stallMs } : {}),
       ...(opts?.headSha !== undefined ? { headSha: opts.headSha } : {}),
       ...(opts?.now !== undefined ? { now: opts.now } : {}),
@@ -1150,6 +1152,32 @@ describe("TurnLoop", () => {
         expect((await running).status).toBe("completed");
       },
       { workNoticeMs: 60, nudgeCheckMs: 10, idleNudgeMs: 100_000 },
+    );
+  }, 20_000);
+
+  test("a 400s turn is announced twice: at 120s and at 240s (#205)", async () => {
+    let now = Date.now();
+    await harness(
+      async ({ loop, pi, msgs }) => {
+        pi.script("lead", [{ hold: true }]);
+        const running = loop.submit("@lead go");
+        await waitUntil(() => pi.calls.some((c) => c.op === "prompt"), 2000);
+        const beatsOf = async (): Promise<string[]> =>
+          (await msgs()).filter((m) => m.kind === "notice" && m.text.includes("working —")).map((m) => m.text);
+
+        for (let elapsed = 0; elapsed < 400_000; elapsed += 10_000) {
+          now += 10_000;
+          await new Promise((r) => setTimeout(r, 10));
+        }
+        const beats = await beatsOf();
+        expect(beats).toHaveLength(2);
+        expect(beats[0]).toMatch(/^agent lead: working — 120s, /);
+        expect(beats[1]).toMatch(/^agent lead: working — 240s, /);
+
+        pi.release("lead", "Got it: done\nDONE");
+        expect((await running).status).toBe("completed");
+      },
+      { nowMs: () => now, nudgeCheckMs: 1, idleNudgeMs: 10_000_000, turnTimeoutMs: 1_000_000 },
     );
   }, 20_000);
 
