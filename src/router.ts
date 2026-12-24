@@ -123,9 +123,15 @@ export function isMentionOnly(text: string): boolean {
   return text.replace(MENTION_RE, "").replace(/[\s\p{P}\p{S}]+/gu, "") === "";
 }
 
-/** True when the text carries a broadcast token (`@all` / `@everyone`), whatever the roster size. */
+/**
+ * True when the text carries a broadcast token in prose (`@all` / `@everyone`), whatever the roster size.
+ *
+ * Prose only, for the same reason resolution is (#206): a token inside a fence, an inline code span or a
+ * quoted string is an example, and a line whose only broadcast is an example owes the acknowledgement a
+ * direct mention owes.
+ */
 export function mentionsBroadcast(text: string): boolean {
-  for (const m of text.matchAll(MENTION_RE)) {
+  for (const m of proseOnly(text).matchAll(MENTION_RE)) {
     if (BROADCAST_TOKENS.has(m[0])) return true;
   }
   return false;

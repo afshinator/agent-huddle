@@ -1,5 +1,5 @@
 import { test, expect, describe } from "bun:test";
-import { resolveMentions, extractMentions, isMentionOnly } from "../src/router";
+import { resolveMentions, extractMentions, isMentionOnly, mentionsBroadcast } from "../src/router";
 import type { LoadedConfig } from "../src/config";
 
 function makeConfig(leadHandle = "@lead"): LoadedConfig {
@@ -158,6 +158,15 @@ describe("extractMentions", () => {
         ['@all the example is `{"text":"@all a line"}`', ["lead", "dev1", "dev2", "reviewer"]],
       ];
       for (const [text, targets] of cases) expect(resolveMentions(text, cfg).targets).toEqual(targets);
+    });
+
+    // The acknowledgement rule asks the same question, so it answers it the same way (#206): a line whose
+    // only broadcast is an example owes the ack a direct mention owes.
+    test("mentionsBroadcast reads prose only (#206)", () => {
+      expect(mentionsBroadcast("@all go")).toBe(true);
+      expect(mentionsBroadcast("```\n@all\n```")).toBe(false);
+      expect(mentionsBroadcast("say `@all` once")).toBe(false);
+      expect(mentionsBroadcast('the line said "@all" verbatim')).toBe(false);
     });
   });
 
