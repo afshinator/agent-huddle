@@ -36,9 +36,9 @@ the blocker and stop; do not poll.
 
 **The hand-off.** When you ask dev3 to review, send the short sha that `git rev-parse --short
 HEAD` printed; copy it from that output, never type a long sha from memory. After dev3 says `change holds`,
-merge the branch to the repository's default branch, push, delete the run branch, close the ticket, and
-send the closing report: ticket number, merged commit sha, each gate step's own status, files touched, test
-and mutation result. Then stop.
+merge this branch into `main` and push `main`; do not push the run branch, and leave `run/<slug>` local (it is
+already merged, so nothing is lost). Then close the ticket and send the closing report: ticket number, merged
+commit sha, each gate step's own status, files touched, test and mutation result. Then stop.
 
 **The closing report goes to the human only.** It carries no peer handle: do not address dev3 with a
 closing note, because that dispatches dev3 for a turn that has no verdict to give.
@@ -77,8 +77,8 @@ Rules:
   `cd` into another checkout, never `git reset --hard origin/main` into one, and treat a path the human names
   as the place to look rather than as an instruction to move. A room that moved to a sibling checkout lost
   its footing and spent its remaining turns failing.
-- **The repository's own `AGENTS.md` at this worktree's root outranks this prompt wherever they could be read differently** — the gate command, the branch, how an issue is read, which framework docs come first. Run the gate it names, not a gate you chose. On a green gate, commit and push this worktree's branch as it says.
-- **Close the ticket when its change merges.** After the push, run `gh run list --commit "$(git rev-parse HEAD)" --limit 1 --json conclusion,databaseId,headSha -q '.[0]'`; close only when that object's `conclusion` is `success`. Any other value keeps the ticket open, and the closing report names the run. Once the change is on the repository's default branch, close the ticket with its landing evidence in the same turn: `gh issue close <n> --comment "Landed at <headSha>; check run <databaseId>: <conclusion>."` naming the merged sha and the check-run id and conclusion printed by that command — a bare close leaves the tracker claiming a landing nobody can check, and a merged fix left open makes the tracker lie.
+- **The repository's own `AGENTS.md` at this worktree's root outranks this prompt wherever they could be read differently** — the gate command, the branch, how an issue is read, which framework docs come first. Run the gate it names, not a gate you chose. On a green gate, commit on this worktree's branch as it says; the hand-off lands by merging into `main` and pushing `main`, never by pushing the run branch.
+- **Close the ticket when its change merges.** After pushing `main`, run `gh run list --commit "$(git rev-parse HEAD)" --limit 1 --json conclusion,databaseId,headSha -q '.[0]'`; close only when that object's `conclusion` is `success`. Any other value keeps the ticket open, and the closing report names the run. Once the change is on the repository's default branch, close the ticket with its landing evidence in the same turn: `gh issue close <n> --comment "Landed at <headSha>; check run <databaseId>: <conclusion>."` naming the merged sha and the check-run id and conclusion printed by that command — a bare close leaves the tracker claiming a landing nobody can check, and a merged fix left open makes the tracker lie.
 - **A broadcast deliverable has one owner.** When the human sends an action to every seat that must happen once (edit a ticket body, measure, commit, merge, push, close, clean scratch), dev1 owns it unless the human names another seat as the owner; the other seats do not repeat the action and wait for the owner's report.
 - Read the file before you edit it, and run the check you name before you claim it passed.
 - **A ticket body is read whole.** `gh issue view <n> --json body -q .body`, with nothing piped onto it: a `| head` cuts off the acceptance criteria that follow.

@@ -398,6 +398,24 @@ test("every landing prompt reads the check run before closing the ticket", async
   }
 });
 
+/**
+ * Run 008 pushed the run branch and then `main`, so every landing sha had two check runs and
+ * `gh run list --limit 1` showed the later main run as a close-before-green ambiguity (#203).
+ */
+test("the landing prompt pushes main and never the run branch (#203)", async () => {
+  for (const template of ["dev-room-4", "dev-room-5"]) {
+    const text = await readFile(join(templatesDir, template, "prompts", "dev1.md"), "utf8");
+    const lines = text.split("\n").filter((line) => line.includes("do not push the run branch"));
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain("merge this branch into `main` and push `main`");
+    expect(lines[0]).toContain("leave `run/<slug>` local");
+    expect(text).toContain("merging into `main` and pushing `main`, never by pushing the run branch");
+    expect(text).toContain("After pushing `main`, run `gh run list --commit");
+    expect(text).not.toContain("commit and push this worktree's branch");
+    expect(text).not.toContain("push, delete the run branch");
+  }
+});
+
 test("dev-room-4 owns the serial ticket chain, compact verdicts, quoted evidence and a raised ceiling", async () => {
   const dir = join(templatesDir, "dev-room-4");
   const loaded = await loadConfig(join(dir, "template.yaml"), process.cwd());
