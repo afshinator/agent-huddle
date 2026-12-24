@@ -456,6 +456,25 @@ test("every dev prompt says which pipeline hides a status and which one is allow
   }
 });
 
+/**
+ * The operator's substitution list lived in AGENTS.md only; the dev prompts named the positive command
+ * without the refused one, and run 008 paid a `find` refusal (`bun src/room-review.ts _run/008-tickets-198-201`).
+ */
+test("every dev prompt names the replacement for each refused tool call (#202)", async () => {
+  for (const template of ["dev-room", "dev-room-2", "dev-room-3", "dev-room-4", "dev-room-free"]) {
+    for (const role of ["dev1", "dev2", "dev3"]) {
+      const text = await readFile(join(templatesDir, template, "prompts", `${role}.md`), "utf8");
+      const lines = text.split("\n").filter((line) => line.includes("never `grep -r`"));
+      expect(lines).toHaveLength(1);
+      expect(lines[0]).toContain("Search with `rg`, never `grep -r`");
+      expect(lines[0]).toContain("list files with `fd`, never `find`");
+      expect(lines[0]).toContain("run one-liners with `bun -e`, not `node -e`");
+      expect(lines[0]).toContain("run scripts with `bun <file>`, never `npx tsx`");
+      expect(lines[0]).toContain("Use the `read` tool for file contents and slices, never `cat`, `head`, `tail` or `sed -n`");
+    }
+  }
+});
+
 test("every dev-room-4 prompt says quoted evidence still dispatches (#177)", async () => {
   for (const role of ["dev1", "dev2", "dev3"]) {
     const text = await readFile(join(templatesDir, "dev-room-4", "prompts", `${role}.md`), "utf8");
