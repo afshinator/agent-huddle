@@ -143,6 +143,22 @@ describe("extractMentions", () => {
     test("an apostrophe is not a quote (#120)", () => {
       expect(resolveMentions("the line's own text names @nobody", cfg).unknownHandles).toEqual(["@nobody"]);
     });
+
+    // #206: the live shape was a supervisor line addressed to one seat whose inline-code example held
+    // `"text":"@all a line"`; every seat was dispatched, the third answered with an empty turn, and
+    // #94 halted a finished chain. A broadcast speaks from prose; a peer handle in code still dispatches.
+    test("a broadcast token in code or a fence dispatches nobody (#206)", () => {
+      const cases: Array<[string, string[]]> = [
+        ["@all stand down", ["lead", "dev1", "dev2", "reviewer"]],
+        ["@dev1 do it; dev2 and dev3 stand down.", ["dev1"]],
+        ['@dev1 do it. Append `{"text":"@all a line"}` to the copy.', ["dev1"]],
+        ['@dev1 do it.\n\n```json\n{"text":"@all a line"}\n```', ["dev1"]],
+        ["@dev1 do it. Quote `@dev2` in the report.", ["dev1", "dev2"]],
+        // A broadcast outside the code span on the same line still counts.
+        ['@all the example is `{"text":"@all a line"}`', ["lead", "dev1", "dev2", "reviewer"]],
+      ];
+      for (const [text, targets] of cases) expect(resolveMentions(text, cfg).targets).toEqual(targets);
+    });
   });
 
   describe("a reply that carries no report (#94)", () => {

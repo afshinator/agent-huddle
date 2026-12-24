@@ -83,6 +83,11 @@ export function resolveMentions(text: string, config: LoadedConfig): MentionReso
     // rather than an agent, and a lookahead here backtracks into `@testing-librar` (9275c44).
     if (text[m.index + token.length] === "/") continue;
     if (BROADCAST_TOKENS.has(token)) {
+      // #206: a broadcast is an instruction to every seat, so it speaks only from prose. The live shape
+      // was a line addressed to one seat whose inline-code example contained `"text":"@all …"`; it
+      // dispatched all three, and an empty turn from the third halted the chain on #94. A peer handle in
+      // code still dispatches (#64, #120); only the broadcast refuses to be quoted.
+      if (!prose.has(m.index)) continue;
       for (const id of allIds) add(id);
       continue;
     }
