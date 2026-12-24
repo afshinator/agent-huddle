@@ -416,6 +416,26 @@ test("the landing prompt pushes main and never the run branch (#203)", async () 
   }
 });
 
+/**
+ * Runs 005 and 008 left no tracked note, and run 007's note was written while the room was still taking
+ * turns so its fences replayed as drift (#204). The note is a closing step with bounded fences.
+ */
+test("the closing prompt writes the run note with bounded fences (#204)", async () => {
+  for (const template of ["dev-room-4", "dev-room-5"]) {
+    const text = await readFile(join(templatesDir, template, "prompts", "dev1.md"), "utf8");
+    const lines = text.split("\n").filter((line) => line.includes("docs/runs/<date>-<run>.md"));
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain("After the room has stopped taking turns");
+    expect(lines[0]).toContain("commit it with the closing job");
+    expect(lines[0]).toContain("quote only output that cannot move");
+    expect(lines[0]).toContain("bounded fences");
+    expect(lines[0]).toContain("`AGENTS.md`");
+    expect(lines[0]).toContain("Live-run evidence");
+    expect(lines[0]).toContain("cutoff in the fence's own command");
+    expect(text).not.toContain("AGENTS.md:17");
+  }
+});
+
 test("dev-room-4 owns the serial ticket chain, compact verdicts, quoted evidence and a raised ceiling", async () => {
   const dir = join(templatesDir, "dev-room-4");
   const loaded = await loadConfig(join(dir, "template.yaml"), process.cwd());
