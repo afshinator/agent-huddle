@@ -1347,6 +1347,11 @@ export class Coordinator {
     this.inputPaneId = null;
     this.inputStatusPath = null;
     this.inputStripPath = null;
+    // The strip is gone, so every field it owned is gone too (#210): no relay path, no ack writer, no input probe.
+    this.inputAckPath = null;
+    this.inputAckCount = 0;
+    this.inputRelayPath = null;
+    this.roomPaneId = null;
     this.restoreEcho?.();
     this.printLine("input: the strip is gone - echo restored, type in this pane");
     this.telemetry.log("warn", "input pane vanished");

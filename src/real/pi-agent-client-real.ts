@@ -290,6 +290,10 @@ export class RealPiAgentClient implements PiAgentClient {
 
   async prompt(agentId: string, req: PromptRequest): Promise<void> {
     const agent = this.requireAgent(agentId);
+    // A child that has exited or is shutting down cannot take a command or settle one (#210).
+    if (agent.exited || agent.shuttingDown) {
+      throw new Error(`pi process for ${agentId} ${agent.exited ? "has exited" : "is shutting down"}`);
+    }
     // A steer feeds the turn already in flight: it must neither replace that turn's settle nor clear
     // the buffers it is still filling, or `waitForSettled` waits on a promise nothing resolves (§T16).
     // The rule itself is shared with the fake (`src/seams/turn.ts`), so the two cannot drift.

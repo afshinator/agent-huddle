@@ -1261,6 +1261,9 @@ export class TurnLoop {
     if (this.currentChain === chain) this.currentChain = null;
     this.timeoutRetries.delete(chain.chainId);
     if (status === "halted") chain.status = "halted";
+    // Orphaned mid-wave turns append before the room reports idle (#210). `currentChain` stays cleared above,
+    // so an interjection during this wait cannot dispatch onto a finishing chain.
+    await this.settleOrphanTurns();
     await this.notifyChainState(status === "halted" ? chain : null);
     const last = [...chain.dispatchedAgentIds].pop();
     return {
