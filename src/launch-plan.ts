@@ -71,6 +71,10 @@ export interface LaunchFacts {
   claimsStatus: number;
   /** This launch created the worktree, so `run/<slug>` is its own to delete. */
   created: boolean;
+  /** This launch created the run directory; a directory that pre-existed is unowned. */
+  runDirCreated: boolean;
+  /** This launch created the `run/<slug>` branch; a pre-existing branch is unowned. */
+  branchCreated: boolean;
   /** `--branch`, now the default: the worktree is on `run/<slug>` unless `--detach` asks for a throwaway one. */
   branch: boolean;
   prepRan: boolean;
@@ -92,7 +96,7 @@ export type Step =
   | { kind: "summary" }
   | { kind: "dryRun" }
   | { kind: "boot" }
-  | { kind: "cleanup"; branch: string | null }
+  | { kind: "cleanup"; branch: string | null; worktree: boolean; runDir: boolean }
   | { kind: "hardStop" }
   | { kind: "proseStop" }
   | { kind: "stop" }
@@ -141,9 +145,16 @@ export function planLaunch(launch: Launch, facts: LaunchFacts | null): Step[] {
       ...(launch.flags.dryRun ? [] : [{ kind: "boot" } as Step]),
     ];
   }
-  // A refused launch must not leave what it just created. The branch is this launch's to delete only
-  // when it created the worktree on it: a reused worktree's branch belongs to the run that made it.
-  const chain: Step[] = [{ kind: "cleanup", branch: facts.created && facts.branch ? `run/${launch.slug}` : null }];
+  // A refused launch must not leave what it just created (#208). Ownership is per launch: a pre-existing
+  // run directory, a reused worktree, or a branch this launch did not create is kept and named for the operator.
+  const chain: Step[] = [
+    {
+      kind: "cleanup",
+      branch: facts.branchCreated && facts.branch ? `run/${launch.slug}` : null,
+      worktree: facts.created,
+      runDir: facts.runDirCreated,
+    },
+  ];
   // The prose policy is checked before claim-check; never send a prose violation through the repair room.
   if (facts.claimsStatus === 3) return [...chain, { kind: "proseStop" }];
   // 2 is the preflight's own exit for a missing tool: no room repairs that, so the launch stops here.
@@ -311,10 +322,13 @@ export function reportMoved(worktree: string, base: string, deps: LaunchDeps): v
 
 /** Perform a plan. Returns the exit status the launcher exits with. */
 export function performLaunch(launch: Launch, deps: LaunchDeps): number {
+  const runDirExisted = existsSync(launch.runDir);
   const facts: Partial<LaunchFacts> = {
     prepRan: launch.flags.prepRan,
     branch: launch.flags.branch,
     templateRequested: launch.flags.template !== null,
+    runDirCreated: !runDirExisted,
+    branchCreated: false,
   };
 
   /**
@@ -426,22 +440,50 @@ export function performLaunch(launch: Launch, deps: LaunchDeps): number {
         forward(result);
         if (result.status !== 0) return result.status;
         const action = result.stdout.trim() as WorktreeAction;
-        facts.worktreeAction = action;
-        facts.created = action === "create" || action === "replace";
-        if (action === "replace") {
-          // The old worktree is behind, clean and its branch is merged: it is this run's to redo.
-          forward(deps.exec("git", ["-C", launch.flags.repo, "worktree", "remove", "--force", launch.worktree], launch.flags.repo));
-          deps.exec("git", ["-C", launch.flags.repo, "worktree", "prune"], launch.flags.repo);
-          const has = deps.exec("git", ["-C", launch.flags.repo, "branch", "--list", `run/${launch.slug}`], launch.flags.repo);
-          if (has.stdout.trim() !== "") {
-            forward(deps.exec("git", ["-C", launch.flags.repo, "branch", "-D", `run/${launch.slug}`], launch.flags.repo));
-          }
-          addWorktree();
-        } else if (action === "create") {
-          addWorktree();
-        } else if (action !== "reuse") {
+        if (action !== "create" && action !== "reuse" && action !== "replace" && action !== "refuse") {
           deps.write(`launch: worktree action '${action}' is not something this script does`);
           return 1;
+        }
+        facts.worktreeAction = action;
+        if (action === "refuse") return 1;
+        if (action === "replace") {
+          // The old worktree is behind, clean and its branch is merged: it is this run's to redo.
+          const removed = deps.exec("git", ["-C", launch.flags.repo, "worktree", "remove", "--force", launch.worktree], launch.flags.repo);
+          forward(removed);
+          if (removed.status !== 0) return removed.status;
+          deps.exec("git", ["-C", launch.flags.repo, "worktree", "prune"], launch.flags.repo);
+          const has = deps.exec("git", ["-C", launch.flags.repo, "branch", "--list", `run/${launch.slug}`], launch.flags.repo);
+          if (has.status !== 0) {
+            forward(has);
+            return has.status;
+          }
+          if (has.stdout.trim() !== "") {
+            const deleted = deps.exec("git", ["-C", launch.flags.repo, "branch", "-D", `run/${launch.slug}`], launch.flags.repo);
+            forward(deleted);
+            if (deleted.status !== 0) return deleted.status;
+          }
+          const failed = addWorktree();
+          if (failed !== null) return failed;
+          facts.created = true;
+          facts.branchCreated = launch.flags.branch;
+        } else if (action === "create") {
+          if (launch.flags.branch) {
+            const has = deps.exec("git", ["-C", launch.flags.repo, "branch", "--list", `run/${launch.slug}`], launch.flags.repo);
+            if (has.status !== 0) {
+              forward(has);
+              return has.status;
+            }
+            if (has.stdout.trim() !== "") {
+              deps.write(
+                `launch: FAIL branch run/${launch.slug} already exists — remove it or use a new --slug`,
+              );
+              return 1;
+            }
+          }
+          const failed = addWorktree();
+          if (failed !== null) return failed;
+          facts.created = true;
+          facts.branchCreated = launch.flags.branch;
         }
         return null;
       }
@@ -454,15 +496,34 @@ export function performLaunch(launch: Launch, deps: LaunchDeps): number {
         return null;
       }
       case "cleanup": {
-        deps.write(`launch: preflight refused — removing ${launch.worktree} and ${launch.runDir}`);
-        deps.exec("git", ["-C", launch.flags.repo, "worktree", "remove", "--force", launch.worktree], launch.flags.repo);
-        deps.exec("git", ["-C", launch.flags.repo, "worktree", "prune"], launch.flags.repo);
-        rmSync(launch.runDir, { recursive: true, force: true });
+        const removed: string[] = [];
+        const kept: string[] = [];
+        if (step.worktree) {
+          forward(deps.exec("git", ["-C", launch.flags.repo, "worktree", "remove", "--force", launch.worktree], launch.flags.repo));
+          forward(deps.exec("git", ["-C", launch.flags.repo, "worktree", "prune"], launch.flags.repo));
+          removed.push(launch.worktree);
+        } else {
+          kept.push(launch.worktree);
+        }
+        if (step.runDir) {
+          rmSync(launch.runDir, { recursive: true, force: true });
+          removed.push(launch.runDir);
+        } else {
+          kept.push(launch.runDir);
+        }
         // The worktree is gone but its branch is not: `worktree add -b` created it, and a branch left behind
         // makes the next attempt of the same slug die at `add -b`. Only a branch this launch created is
         // removed, which is what `step.branch` is null for.
         if (step.branch !== null) {
-          deps.exec("git", ["-C", launch.flags.repo, "branch", "-D", step.branch], launch.flags.repo);
+          forward(deps.exec("git", ["-C", launch.flags.repo, "branch", "-D", step.branch], launch.flags.repo));
+          removed.push(step.branch);
+        } else if (launch.flags.branch) {
+          const existing = deps.exec("git", ["-C", launch.flags.repo, "branch", "--list", `run/${launch.slug}`], launch.flags.repo);
+          if (existing.status === 0 && existing.stdout.trim() !== "") kept.push(`run/${launch.slug}`);
+        }
+        if (removed.length > 0) deps.write(`launch: preflight refused — removing ${removed.join(" and ")}`);
+        if (kept.length > 0) {
+          deps.write(`launch: kept ${kept.join(" and ")} — not created by this launch; remove manually after verifying (see RUNBOOK §5)`);
         }
         return null;
       }
@@ -537,12 +598,14 @@ export function performLaunch(launch: Launch, deps: LaunchDeps): number {
     }
   };
 
-  const addWorktree = (): void => {
+  const addWorktree = (): number | null => {
     const args = launch.flags.branch
       ? ["-C", launch.flags.repo, "worktree", "add", "-b", `run/${launch.slug}`, launch.worktree]
       : // No branch: this run produces nothing to check in, so nothing should be mergeable.
         ["-C", launch.flags.repo, "worktree", "add", "--detach", launch.worktree];
-    forward(deps.exec("git", args, launch.flags.repo));
+    const result = deps.exec("git", args, launch.flags.repo);
+    forward(result);
+    return result.status === 0 ? null : result.status;
   };
 
   // The repo path is the one argument that is typed by hand and points outside this checkout, and every step runs a

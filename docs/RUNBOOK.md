@@ -132,6 +132,8 @@ say what each turn cost.
 | Symptom | Cause | What to do |
 |---|---|---|
 | `launch: worktree refuse — … not merged` | the run's worktree is behind the base and its branch has unmerged work | merge or delete that branch yourself, or use a new `--slug` |
+| `launch: worktree refuse — … HEAD … could not be read` / `status could not be read` / `run branch does not exist` | git could not answer one of the replacement checks, so the launcher refused rather than replace | check the worktree and branch yourself; remove them manually only after verifying what they hold, or use a new `--slug` |
+| `launch: kept <path> — not created by this launch; remove manually after verifying (see RUNBOOK §5)` | a refused launch left a pre-existing run directory, reused worktree or branch that it did not create | prove the branch is contained (`git -C <repo> merge-base --is-ancestor run/<slug> HEAD`), then remove it with the commands in section 5 (`git worktree remove`, `git branch -d`, `rm -rf` of the runtime files); `--reuse-live` does not authorize deletion |
 | the summary line names a branch whose old worktree was behind and merged | the worktree was replaced from the base; that is the normal redo, and it is quiet because nothing is wrong | nothing |
 | `launch: FAIL git working tree` | wrong `--repo`, or not a repo | pass the repo root |
 | `launch: FAIL git working tree — <path>: does not exist`, or `: is not a directory` | the `--repo` path cannot be a working directory, so nothing was spawned or created | pass the path of a checkout that exists |
