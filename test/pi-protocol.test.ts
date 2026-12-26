@@ -42,6 +42,41 @@ createInterface({ input: process.stdin }).on("line", (line: string) => {
 const dev1: AgentSpec = { id: "dev1", handle: "@dev1", role: "dev" };
 
 describe("RealPiAgentClient (stub pi, protocol level)", () => {
+  // #210: a prompt after the child has exited must reject before creating a settle or writing a command.
+  test("a prompt after the child exits is rejected and writes no prompt command (#210)", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "ah-stub-exited-"));
+    const stub = join(dir, "fake-pi");
+    const log = join(dir, "commands.jsonl");
+    await writeFile(
+      stub,
+      `#!/usr/bin/env bun
+import { appendFileSync } from "node:fs";
+import { createInterface } from "node:readline";
+const log = ${JSON.stringify(log)};
+createInterface({ input: process.stdin }).on("line", (line) => appendFileSync(log, line + "\\n"));
+setTimeout(() => process.exit(0), 50);
+`,
+      "utf8",
+    );
+    await chmod(stub, 0o755);
+    const client = new RealPiAgentClient({ roomDir: dir, piBin: stub, stderr: { write: () => {} } });
+    let sawExit = false;
+    try {
+      await client.spawn(dev1, { cwd: dir });
+      client.subscribe("dev1", (e) => {
+        if (e.type === "error" && /exited unexpectedly/.test(e.error.message)) sawExit = true;
+      });
+      await waitUntil(() => sawExit, 2000);
+
+      await expect(client.prompt("dev1", { message: "go" })).rejects.toThrow(/has exited/);
+      const written = await readFile(log, "utf8").catch(() => "");
+      expect(written).not.toContain('"type":"prompt"');
+    } finally {
+      await client.shutdown("dev1").catch(() => undefined);
+      await rm(dir, { recursive: true, force: true });
+    }
+  }, 10_000);
+
   test("a tool_execution_start record becomes one tool event, and the turn still settles", async () => {
     const dir = await mkdtemp(join(tmpdir(), "ah-stub-"));
     const stub = join(dir, "fake-pi");

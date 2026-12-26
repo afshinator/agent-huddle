@@ -2506,6 +2506,32 @@ describe("the input strip (#108)", () => {
     }
   });
 
+  // #210: once the strip is gone, its relay path, ack file and probe are gone with it.
+  test("a gone strip leaves no relay path, ack writer or input probe (#210)", async () => {
+    const saved = process.env.HERDR_PANE_ID;
+    process.env.HERDR_PANE_ID = "w1:p1";
+    try {
+      await harness({ leadless: true }, async ({ coordinator, panes, dir, out }) => {
+        await coordinator.boot();
+        await panes.close("input");
+        await waitUntil(() => out.join("").includes("type in this pane"), 2000);
+
+        expect(coordinator.inputRelay()).toBeNull();
+        const before = await readFile(join(dir, "input-ack"), "utf8");
+        coordinator.noteHumanLine();
+        await Bun.sleep(20);
+        expect(await readFile(join(dir, "input-ack"), "utf8")).toBe(before);
+
+        const printed = out.join("");
+        await coordinator.proveInput();
+        expect(out.join("")).toBe(printed);
+      });
+    } finally {
+      if (saved === undefined) delete process.env.HERDR_PANE_ID;
+      else process.env.HERDR_PANE_ID = saved;
+    }
+  });
+
   // #138: the watch asked whether the strip's *pane* existed, so a strip that died inside a live pane was silent —
   // the pane kept its place in the tab, a shell took the typing, and no fallback line was ever printed. All four
   // shapes below go through the same `watchInputPane`; the pane-only case above is the unchanged fifth.

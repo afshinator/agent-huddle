@@ -12,6 +12,7 @@ import { RecordingTelemetry } from "./recording-telemetry";
 import { FakePiAgentClient } from "../src/seams/pi-agent-client";
 import { waitUntil } from "./helpers";
 import type { AgentSpec, LoadedConfig } from "../src/config";
+import type { ChainState } from "../src/state";
 
 const lead: AgentSpec = { id: "lead", handle: "@lead", role: "lead" };
 const dev1: AgentSpec = { id: "dev1", handle: "@dev1", role: "dev" };
@@ -77,6 +78,7 @@ async function harness(
     headSha?: () => string | null;
     /** Fixed clock for tests that need the room labels to change between waves (#182). */
     now?: () => string;
+    onChainState?: (state: ChainState | null) => Promise<void> | void;
   },
 ): Promise<void> {
   const dir = await mkdtemp(join(tmpdir(), "ah-loop-"));
@@ -109,6 +111,7 @@ async function harness(
       ...(opts?.stallMs !== undefined ? { stallMs: opts.stallMs } : {}),
       ...(opts?.headSha !== undefined ? { headSha: opts.headSha } : {}),
       ...(opts?.now !== undefined ? { now: opts.now } : {}),
+      ...(opts?.onChainState !== undefined ? { onChainState: opts.onChainState } : {}),
     });
 
     for (const a of config.allAgents) await pi.spawn(a, { cwd: dir });
@@ -2154,6 +2157,47 @@ describe("a human line joins the wave already running (#100)", () => {
         expect(said).toEqual(["my finding stands"]);
       },
       { agents: [dev1, dev2, reviewer], interject: true },
+    );
+  });
+
+  // #210: chain state must not report idle while an orphaned mid-wave turn is still settling.
+  test("the room reports idle only after an orphaned mid-wave turn settles (#210)", async () => {
+    let storeRef: RoomStore | undefined;
+    const idleAt: number[] = [];
+    await harness(
+      async ({ loop, pi, msgs, store }) => {
+        storeRef = store;
+        pi.script("lead", [{ lastText: "closing it out", hold: true }]);
+        pi.script("reviewer", [{ lastText: "my finding stands", hold: true }]);
+
+        const chain = loop.submit("@lead wrap up");
+        await waitUntil(() => pi.calls.some((c) => c.op === "prompt"), 2000);
+        expect(await loop.interject("@reviewer anything to add?")).toBe(true);
+        await waitUntil(() => pi.calls.some((c) => c.op === "prompt" && c.agentId === "reviewer"), 2000);
+
+        pi.release("lead", "DONE");
+        await new Promise((r) => setTimeout(r, 50));
+        expect(idleAt).toEqual([]);
+        expect(await loop.interject("@reviewer one more")).toBe(false);
+
+        pi.release("reviewer", "my finding stands");
+        const result = await chain;
+        expect(result.status).toBe("completed");
+        expect(idleAt).toHaveLength(1);
+        const messages = await msgs();
+        const orphan = messages.findIndex(
+          (m) => m.kind === "agent" && m.from === "reviewer" && m.text === "my finding stands",
+        );
+        expect(orphan).toBeGreaterThanOrEqual(0);
+        expect(orphan).toBeLessThan(idleAt[0]!);
+      },
+      {
+        agents: [dev1, dev2, reviewer],
+        interject: true,
+        onChainState: async (state) => {
+          if (state === null && storeRef !== undefined) idleAt.push((await storeRef.readMessages()).messages.length);
+        },
+      },
     );
   });
 
