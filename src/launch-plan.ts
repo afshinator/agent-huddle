@@ -353,11 +353,18 @@ export function performLaunch(launch: Launch, deps: LaunchDeps): number {
   const perform = (step: Step): number | null => {
     switch (step.kind) {
       case "room": {
-        const verdict = liveRoom(readRoomState(launch.runDir));
+        const reading = readRoomState(launch.runDir);
+        const verdict =
+          reading.kind === "absent"
+            ? { live: false, detail: "" }
+            : reading.kind === "invalid"
+              ? { live: true, detail: reading.problem, damaged: true }
+              : liveRoom(reading.state);
         if (!verdict.live) return null;
-        deps.write(
-          `launch: refused — ${launch.runDir} belongs to a room that has not finished (${verdict.detail}); pass --reuse-live to launch into it anyway`,
-        );
+        const why = verdict.damaged
+          ? `has damaged or invalid state.json (${verdict.detail})`
+          : `belongs to a room that has not finished (${verdict.detail})`;
+        deps.write(`launch: refused — ${launch.runDir} ${why}; pass --reuse-live to launch into it anyway`);
         return 1;
       }
       case "check": {
