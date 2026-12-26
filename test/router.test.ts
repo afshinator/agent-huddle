@@ -1,5 +1,5 @@
 import { test, expect, describe } from "bun:test";
-import { resolveMentions, extractMentions, isMentionOnly, mentionsBroadcast } from "../src/router";
+import { resolveMentions, extractMentions, isMentionOnly, maskedBroadcastTokens, mentionsBroadcast } from "../src/router";
 import type { LoadedConfig } from "../src/config";
 
 function makeConfig(leadHandle = "@lead"): LoadedConfig {
@@ -167,6 +167,18 @@ describe("extractMentions", () => {
       expect(mentionsBroadcast("```\n@all\n```")).toBe(false);
       expect(mentionsBroadcast("say `@all` once")).toBe(false);
       expect(mentionsBroadcast('the line said "@all" verbatim')).toBe(false);
+    });
+
+    // #207: masked broadcast tokens are the ones resolution skipped, and only they earn the notice.
+    test("maskedBroadcastTokens names only broadcasts outside prose", () => {
+      expect(maskedBroadcastTokens("`@all` go")).toEqual(["@all"]);
+      expect(maskedBroadcastTokens("```\n@everyone\n```")).toEqual(["@everyone"]);
+      expect(maskedBroadcastTokens('the line said "@all" verbatim')).toEqual(["@all"]);
+      expect(maskedBroadcastTokens("@all go")).toEqual([]);
+      expect(maskedBroadcastTokens("`@all` and @everyone go")).toEqual(["@all"]);
+      expect(maskedBroadcastTokens("`@dev1` go")).toEqual([]);
+      expect(maskedBroadcastTokens("`@all/pkg` go")).toEqual([]);
+      expect(maskedBroadcastTokens("just a status update")).toEqual([]);
     });
   });
 
