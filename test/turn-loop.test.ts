@@ -146,6 +146,26 @@ describe("hasDoneSignal", () => {
 });
 
 describe("TurnLoop", () => {
+  // #207: a broadcast token in code or a quote dispatches nobody, and the notice is what says so; a
+  // line with no dispatch token at all stays silent.
+  test("a masked broadcast appends one notice and an unaddressed line appends none (#207)", async () => {
+    await harness(async ({ loop, msgs }) => {
+      const masked = await loop.submit("`@all` go");
+      expect(masked.status).toBe("completed");
+      expect(masked.hopCount).toBe(0);
+
+      const afterMasked = (await msgs()).filter((m) => m.kind === "notice");
+      expect(afterMasked).toHaveLength(1);
+      expect(afterMasked[0]!.from).toBe("room");
+      expect(afterMasked[0]!.text).toContain("@all");
+      expect(afterMasked[0]!.text).toContain("addressed nobody");
+
+      const plain = await loop.submit("just a status update");
+      expect(plain.status).toBe("completed");
+      expect((await msgs()).filter((m) => m.kind === "notice")).toHaveLength(1);
+    });
+  });
+
   test("no mention activates nobody; every agent gets the text as context, and nothing is appended after it (#129)", async () => {
     await harness(async ({ loop, pi, msgs }) => {
       const result = await loop.submit("just a status update");
@@ -1605,6 +1625,30 @@ describe("a human line joins the wave already running (#100)", () => {
         // An interjection is not a turn: the hop count is the one dispatch it took to ask dev1.
         expect(result.hopCount).toBe(1);
         expect(result.status).toBe("completed");
+      },
+      { agents: devs, leadless: true, interject: true },
+    );
+  });
+
+  // #207: a masked broadcast resolves to nobody even while a turn runs, and a successful steer does not hide it.
+  test("a masked broadcast interjected mid-turn appends one notice, and a plain line appends none (#207)", async () => {
+    await harness(
+      async ({ loop, pi, msgs }) => {
+        pi.script("dev1", [{ lastText: "working", hold: true }]);
+        const chain = loop.submit("@dev1 sketch it");
+        await waitUntil(() => pi.calls.some((c) => c.op === "prompt"), 2000);
+
+        expect(await loop.interject("`@all` go")).toBe(true);
+        const masked = (await msgs()).filter((m) => m.kind === "notice" && m.text.includes("@all"));
+        expect(masked).toHaveLength(1);
+        expect(masked[0]!.from).toBe("room");
+        expect(masked[0]!.text).toContain("addressed nobody");
+
+        expect(await loop.interject("just a note for everyone")).toBe(true);
+        expect((await msgs()).filter((m) => m.kind === "notice" && m.text.includes("just a note"))).toEqual([]);
+
+        pi.release("dev1", "done");
+        await chain;
       },
       { agents: devs, leadless: true, interject: true },
     );

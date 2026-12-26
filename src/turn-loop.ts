@@ -4,7 +4,7 @@ import { leadIdOrNull, type LoadedConfig } from "./config";
 import type { MessageKind, RoomMessage } from "./messages";
 import type { ChainState } from "./state";
 import type { RoomStore } from "./store";
-import { extractMentions, isMentionOnly, mentionsBroadcast, resolveMentions } from "./router";
+import { extractMentions, isMentionOnly, maskedBroadcastTokens, mentionsBroadcast, resolveMentions } from "./router";
 import { errorMessage } from "./errors";
 import type { PiAgentClient, SettledResult } from "./seams/pi-agent-client";
 import type { Telemetry } from "./telemetry";
@@ -121,6 +121,16 @@ import { stampNow, stampOf } from "./stamp";
 function lineNotDispatched(handles: readonly string[], lines: readonly string[]): string {
   const quoted = lines.map((text) => `"${text}"`).join(" and ");
   return `line not dispatched: the chain ended before ${handles.join(", ")} had a turn — ${quoted}`;
+}
+
+/**
+ * The notice a line earns when its only broadcast token was masked by code or a quote (#207): the line
+ * resolved to nobody, and silence cannot be told from a deliberate no-op.
+ */
+function maskedBroadcastNotice(text: string): string | null {
+  const tokens = maskedBroadcastTokens(text);
+  if (tokens.length === 0) return null;
+  return `broadcast mention ${tokens.join(", ")} is inside code or a quote and addressed nobody`;
 }
 
 /** The ordered ticket numbers a supervisor or startup ask names, or null when it names no chain (#197). */
@@ -448,6 +458,11 @@ export class TurnLoop {
       await this.append(chain, "notice", "room", lineNotDispatched(handles, [text]), chain.hopCount);
       return true;
     }
+    // A masked broadcast resolves to nobody even while a turn is running, the steer above does not hide it (#207).
+    if (resolved.length === 0) {
+      const masked = maskedBroadcastNotice(text);
+      if (masked !== null) await this.append(chain, "notice", "room", masked, chain.hopCount);
+    }
     let budget = this.faulted ? 0 : this.budget(chain);
     for (const agentId of resolved) {
       if (this.active.has(agentId)) continue;
@@ -622,7 +637,12 @@ export class TurnLoop {
 
     if (pending.length === 0) {
       // A line that named nobody ends the chain here with no notice (#129): the record above and the pushes above
-      // are the whole of what the notice described, and it said nothing the transcript did not.
+      // are the whole of what the notice described, and it said nothing the transcript did not. A masked broadcast
+      // is the exception (#207): the human typed a dispatch token and the notice tells them why nobody ran.
+      if (kind === "user") {
+        const masked = maskedBroadcastNotice(text);
+        if (masked !== null) await this.append(chain, "notice", "room", masked, 0);
+      }
       return this.finish(chain, "completed");
     }
 

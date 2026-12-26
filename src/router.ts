@@ -137,6 +137,22 @@ export function mentionsBroadcast(text: string): boolean {
   return false;
 }
 
+/**
+ * Broadcast tokens that sit only in code or a quote (#207): present in the raw text, absent from
+ * `proseOnly`, so resolution skipped them. A line whose only broadcast is one of these resolved to nobody.
+ */
+export function maskedBroadcastTokens(text: string): string[] {
+  const prose = new Set([...proseOnly(text).matchAll(MENTION_RE)].map((m) => m.index));
+  const tokens: string[] = [];
+  for (const m of text.matchAll(MENTION_RE)) {
+    const token = m[0];
+    if (text[m.index + token.length] === "/") continue;
+    if (!BROADCAST_TOKENS.has(token) || prose.has(m.index)) continue;
+    if (!tokens.includes(token)) tokens.push(token);
+  }
+  return tokens;
+}
+
 /** Routing entry point: explicit mentions, else nothing (§6.1/§6.4, D6). */
 export function extractMentions(text: string, config: LoadedConfig): string[] {
   return resolveMentions(text, config).targets;
