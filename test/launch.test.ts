@@ -1,7 +1,7 @@
 import { test, expect, describe } from "bun:test";
 import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import {
@@ -237,7 +237,15 @@ describe("warm: the effects, driven through parameters (#90)", () => {
 });
 
 describe("worktree: reuse, replace, or refuse", () => {
-  const base = { headMatchesBase: true, dirty: false, branchMerged: true };
+  const base = {
+    headReadable: true,
+    headMatchesBase: true,
+    statusReadable: true,
+    dirty: false,
+    branchExists: true,
+    branchMerged: true,
+  };
+  const stale = { ...base, headMatchesBase: false };
 
   test("no worktree: create one", () => {
     expect(worktreeAction({ ...base, exists: false }).action).toBe("create");
@@ -249,21 +257,34 @@ describe("worktree: reuse, replace, or refuse", () => {
 
   test("an old worktree whose branch is merged: replace it", () => {
     // The silent failure: a run quietly cut from a commit nobody looks at again.
-    expect(
-      worktreeAction({ exists: true, headMatchesBase: false, dirty: false, branchMerged: true }).action,
-    ).toBe("replace");
+    expect(worktreeAction({ ...stale, exists: true }).action).toBe("replace");
   });
 
   test("an old worktree with unmerged work: refuse, and say why", () => {
-    const decision = worktreeAction({ exists: true, headMatchesBase: false, dirty: false, branchMerged: false });
+    const decision = worktreeAction({ ...stale, exists: true, branchMerged: false });
     expect(decision.action).toBe("refuse");
     expect(decision.reason).toContain("not merged");
   });
 
   test("an old dirty worktree: refuse, never remove uncommitted work", () => {
-    const decision = worktreeAction({ exists: true, headMatchesBase: false, dirty: true, branchMerged: true });
+    const decision = worktreeAction({ ...stale, exists: true, dirty: true });
     expect(decision.action).toBe("refuse");
     expect(decision.reason).toContain("uncommitted");
+  });
+
+  test("an unreadable HEAD or status refuses instead of replacing (#208)", () => {
+    const head = worktreeAction({ ...stale, exists: true, headReadable: false });
+    expect(head.action).toBe("refuse");
+    expect(head.reason).toContain("HEAD");
+    const status = worktreeAction({ ...stale, exists: true, statusReadable: false });
+    expect(status.action).toBe("refuse");
+    expect(status.reason).toContain("status could not be read");
+  });
+
+  test("a missing run branch refuses instead of replacing (#208)", () => {
+    const decision = worktreeAction({ ...stale, exists: true, branchExists: false });
+    expect(decision.action).toBe("refuse");
+    expect(decision.reason).toContain("run branch does not exist");
   });
 });
 
@@ -782,6 +803,8 @@ describe("the launch as a value (#78)", () => {
     worktreeAction: "create",
     claimsStatus: 1,
     created: true,
+    runDirCreated: true,
+    branchCreated: true,
     branch: true,
     prepRan: false,
     templateRequested: false,
@@ -849,6 +872,8 @@ describe("the launch as a value (#78)", () => {
     /** #121: commits the room makes while it "runs". */
     bootCommits?: number;
     bootStatus?: number;
+    /** #208: what `git branch --list` answers for the run branch. */
+    branchList?: string;
   }) {
     const calls: string[] = [];
     const writes: string[] = [];
@@ -861,6 +886,9 @@ describe("the launch as a value (#78)", () => {
         if (cmd === "git" && answer.realGit !== undefined) {
           const p = spawnSync("git", ["-C", answer.realGit, ...args.slice(2)], { encoding: "utf8" });
           return { status: p.status ?? 1, stdout: p.stdout ?? "", stderr: p.stderr ?? "" };
+        }
+        if (cmd === "git" && args.includes("branch") && args.includes("--list")) {
+          return { status: 0, stdout: `${answer.branchList ?? ""}\n`, stderr: "" };
         }
         if (cmd === "git" && answer.git !== undefined) {
           if (args.includes("--count")) return { status: 0, stdout: `${answer.git.count}\n`, stderr: "" };
@@ -1199,11 +1227,18 @@ describe("the launch as a value (#78)", () => {
   });
 
   test("the cleanup removes the branch only when this launch created it", () => {
-    expect(planLaunch(launch(), facts({ created: true, branch: true }))[0]).toEqual({
+    expect(planLaunch(launch(), facts({ created: true, runDirCreated: true, branchCreated: true, branch: true }))[0]).toEqual({
       kind: "cleanup",
       branch: "run/004-ticket-75",
+      worktree: true,
+      runDir: true,
     });
-    expect(planLaunch(launch(), facts({ created: false, branch: true }))[0]).toEqual({ kind: "cleanup", branch: null });
+    expect(planLaunch(launch(), facts({ created: false, runDirCreated: false, branchCreated: false, branch: true }))[0]).toEqual({
+      kind: "cleanup",
+      branch: null,
+      worktree: false,
+      runDir: false,
+    });
   });
 
   test("launch execution cleans up and stops when the claims preflight reports a prose violation", async () => {
@@ -1240,6 +1275,208 @@ describe("the launch as a value (#78)", () => {
       const created = fakeDeps({ worktree: "create", claims: 1, config });
       await performLaunch(l, created.deps);
       expect(created.calls.some((c) => c.includes("branch -D run/004-ticket-75"))).toBe(true);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("a refusing preflight keeps a run directory this launch did not create (#208)", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "ah-owned-"));
+    try {
+      const runDir = join(dir, "_run", "004-ticket-75");
+      await mkdir(runDir, { recursive: true });
+      const runFile = join(runDir, "run.yaml");
+      const config = join(runDir, "run.resolved.yaml");
+      await writeFile(runFile, "template: x\n");
+      await writeFile(config, "name: room\n");
+      const l: Launch = {
+        ...launch({ repo: dir, runFile, prepRan: true }),
+        runDir,
+        runFile,
+        worktree: join(dir, "repo-004-ticket-75"),
+      };
+      const f = fakeDeps({ worktree: "reuse", claims: 1, config, branchList: "run/004-ticket-75" });
+      expect(performLaunch(l, f.deps)).toBe(1);
+      expect(existsSync(runDir)).toBe(true);
+      expect(f.calls.some((call) => call.includes("worktree remove"))).toBe(false);
+      expect(f.calls.some((call) => call.includes("branch -D"))).toBe(false);
+      const kept = f.writes.find((line) => line.includes("kept"));
+      expect(kept).toContain(runDir);
+      expect(kept).toContain("run/004-ticket-75");
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("--reuse-live never authorizes deleting a pre-existing run directory (#208)", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "ah-owned-live-"));
+    try {
+      const runDir = join(dir, "_run", "004-ticket-75");
+      await mkdir(runDir, { recursive: true });
+      const runFile = join(runDir, "run.yaml");
+      const config = join(runDir, "run.resolved.yaml");
+      await writeFile(runFile, "template: x\n");
+      await writeFile(config, "name: room\n");
+      const l: Launch = {
+        ...launch({ repo: dir, runFile, reuseLive: true, prepRan: true }),
+        runDir,
+        runFile,
+        worktree: join(dir, "repo-004-ticket-75"),
+      };
+      const f = fakeDeps({ worktree: "reuse", claims: 1, config });
+      expect(performLaunch(l, f.deps)).toBe(1);
+      expect(existsSync(runDir)).toBe(true);
+      expect(f.calls.some((call) => call.includes("worktree remove"))).toBe(false);
+      expect(f.calls.some((call) => call.includes("branch -D"))).toBe(false);
+      const kept = f.writes.find((line) => line.includes("kept"));
+      expect(kept).toContain(runDir);
+      expect(kept).not.toMatch(/ and run\/004-ticket-75/);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("action create with an existing run branch refuses without deleting it (#208)", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "ah-branch-exists-"));
+    try {
+      const runFile = join(dir, "run.yaml");
+      const config = join(dir, "run.resolved.yaml");
+      await writeFile(runFile, "template: x\n");
+      await writeFile(config, "name: room\n");
+      const l = launch({ repo: dir, runFile });
+      const f = fakeDeps({ worktree: "create", claims: 1, config, branchList: "run/004-ticket-75" });
+      expect(performLaunch(l, f.deps)).toBe(1);
+      expect(f.calls.some((call) => call.includes("branch -D run/004-ticket-75"))).toBe(false);
+      expect(f.writes.some((line) => line.includes("run/004-ticket-75") && line.includes("exists"))).toBe(true);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("cmdWorktree refuses when git cannot read the worktree's HEAD or status (#208)", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "ah-wt-unreadable-"));
+    try {
+      const repo = join(dir, "repo");
+      await mkdir(repo);
+      spawnSync("git", ["init", "-q", "-b", "main"], { cwd: repo });
+      await writeFile(join(repo, "a.txt"), "a\n");
+      spawnSync("git", ["-C", repo, "add", "a.txt"]);
+      spawnSync("git", ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@e.com", "commit", "-qm", "base"]);
+      expect(spawnSync("git", ["-C", repo, "rev-parse", "HEAD"], { encoding: "utf8" }).status).toBe(0);
+      spawnSync("git", ["-C", repo, "branch", "run/probe"]);
+      expect(spawnSync("git", ["-C", repo, "branch", "--list", "run/probe"], { encoding: "utf8" }).stdout.trim()).toBe("run/probe");
+      const worktree = join(dir, "repo-probe");
+      await mkdir(worktree);
+      // A repository with an unborn HEAD: `status --porcelain` answers clean, but HEAD does not resolve.
+      spawnSync("git", ["init", "-q", "-b", "other"], { cwd: worktree });
+      const r = spawnSync(
+        Bun.which("bun") ?? "bun",
+        [join(import.meta.dir, "..", "src", "launch.ts"), "worktree", "--repo", repo, "--slug", "probe"],
+        { encoding: "utf8" },
+      );
+      expect(r.status).toBe(1);
+      expect(r.stdout.trim()).toBe("refuse");
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("cmdWorktree still replaces a behind, clean, merged worktree (#208)", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "ah-wt-replace-"));
+    try {
+      const repo = join(dir, "repo");
+      await mkdir(repo);
+      const git = (args: string[], cwd = repo) =>
+        spawnSync("git", ["-C", cwd, ...args], { encoding: "utf8" });
+      git(["init", "-q", "-b", "main"]);
+      await writeFile(join(repo, "a.txt"), "a\n");
+      git(["add", "a.txt"]);
+      git(["-c", "user.name=t", "-c", "user.email=t@e.com", "commit", "-qm", "one"]);
+      git(["branch", "run/probe"]);
+      git(["worktree", "add", "-q", join(dir, "repo-probe"), "run/probe"]);
+      await writeFile(join(repo, "b.txt"), "b\n");
+      git(["add", "b.txt"]);
+      git(["-c", "user.name=t", "-c", "user.email=t@e.com", "commit", "-qm", "two"]);
+      const r = spawnSync(
+        Bun.which("bun") ?? "bun",
+        [join(import.meta.dir, "..", "src", "launch.ts"), "worktree", "--repo", repo, "--slug", "probe"],
+        { encoding: "utf8" },
+      );
+      expect(r.status).toBe(0);
+      expect(r.stdout.trim()).toBe("replace");
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("action replace still removes the old worktree and branch and creates the new one (#208)", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "ah-replace-"));
+    try {
+      const runDir = join(dir, "_run", "004-ticket-75");
+      await mkdir(runDir, { recursive: true });
+      const runFile = join(runDir, "run.yaml");
+      const config = join(runDir, "run.resolved.yaml");
+      await writeFile(runFile, "template: x\n");
+      await writeFile(config, "name: room\n");
+      const l: Launch = { ...launch({ repo: dir, runFile }), runDir, runFile, worktree: join(dir, "repo-004-ticket-75") };
+      const f = fakeDeps({ worktree: "replace", claims: 0, config, branchList: "run/004-ticket-75" });
+      expect(performLaunch(l, f.deps)).toBe(0);
+      expect(f.calls.some((call) => call.includes("worktree remove --force"))).toBe(true);
+      expect(f.calls.some((call) => call.includes("branch -D run/004-ticket-75"))).toBe(true);
+      expect(f.calls.some((call) => call.includes("worktree add -b run/004-ticket-75"))).toBe(true);
+      expect(f.boots()).toBe(1);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("cleanup removes run dir, worktree and branch when this launch created them (#208)", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "ah-owned-create-"));
+    try {
+      const runDir = join(dir, "_run", "004-ticket-75");
+      const runFile = join(runDir, "run.yaml");
+      const config = join(runDir, "run.resolved.yaml");
+      const calls: string[] = [];
+      const writes: string[] = [];
+      const l: Launch = {
+        ...launch({ repo: dir, runFile: null, prepRan: true }),
+        runDir,
+        runFile,
+        worktree: join(dir, "repo-004-ticket-75"),
+      };
+      const deps: LaunchDeps = {
+        exec: (cmd, args) => {
+          calls.push(`${cmd} ${args.join(" ")}`);
+          if (cmd === "bun" && args[0].endsWith("launch.ts") && args[1] === "issue") {
+            const out = args[args.indexOf("--out") + 1]!;
+            mkdirSync(dirname(out), { recursive: true });
+            writeFileSync(out, "template: x\n");
+            return { status: 0, stdout: "", stderr: "" };
+          }
+          if (cmd === "bun" && args[0].endsWith("room-run.ts")) {
+            mkdirSync(runDir, { recursive: true });
+            writeFileSync(config, "name: room\n");
+            return { status: 0, stdout: `${config}\n`, stderr: "" };
+          }
+          if (cmd === "bun" && args[0].endsWith("launch.ts") && args[1] === "worktree") {
+            return { status: 0, stdout: "create\n", stderr: "" };
+          }
+          if (cmd === "bun" && args[0].endsWith("launch.ts") && args[1] === "claims") {
+            return { status: 1, stdout: "", stderr: "launch: FAIL claims before phase\n" };
+          }
+          if (cmd === "bun" && args[0].endsWith("launch.ts") && args[1] === "check") {
+            return { status: 0, stdout: "", stderr: "" };
+          }
+          return { status: 0, stdout: "", stderr: "" };
+        },
+        boot: () => 0,
+        write: (line) => void writes.push(line),
+      };
+      expect(performLaunch(l, deps)).toBe(1);
+      expect(existsSync(runDir)).toBe(false);
+      expect(calls.some((call) => call.includes("worktree remove"))).toBe(true);
+      expect(calls.some((call) => call.includes("branch -D run/004-ticket-75"))).toBe(true);
+      expect(writes.some((line) => line.includes("kept"))).toBe(false);
     } finally {
       await rm(dir, { recursive: true, force: true });
     }

@@ -126,11 +126,35 @@ export type WorktreeAction = "create" | "reuse" | "replace" | "refuse";
 
 export interface WorktreeInput {
   exists: boolean;
+  /** Both the worktree HEAD and the repo HEAD resolved with git. */
+  headReadable: boolean;
   /** The worktree's HEAD is the repo's current base commit. */
   headMatchesBase: boolean;
+  /** `git status --porcelain` exited 0. */
+  statusReadable: boolean;
   dirty: boolean;
+  /** A branch `run/<slug>` exists. */
+  branchExists: boolean;
   /** `run/<slug>` is already merged into the base branch. */
   branchMerged: boolean;
+}
+
+/**
+ * Whether an existing worktree may be removed and recreated (#208).
+ *
+ * Kept separate from ownership: this says the removal is safe, not that this launch created the worktree.
+ * Every git question must have been answered; an unanswered check refuses rather than passes.
+ */
+export function safeToReplace(input: WorktreeInput): boolean {
+  return (
+    input.exists &&
+    input.headReadable &&
+    !input.headMatchesBase &&
+    input.statusReadable &&
+    !input.dirty &&
+    input.branchExists &&
+    input.branchMerged
+  );
 }
 
 export interface WorktreeDecision {
@@ -146,15 +170,27 @@ export interface WorktreeDecision {
  */
 export function worktreeAction(input: WorktreeInput): WorktreeDecision {
   if (!input.exists) return { action: "create", reason: "no worktree for this run yet" };
+  if (!input.headReadable) {
+    return { action: "refuse", reason: "the worktree's HEAD or the repository's HEAD could not be read; nothing was removed" };
+  }
   if (input.headMatchesBase) return { action: "reuse", reason: "the worktree is at the base commit" };
+  if (!input.statusReadable) {
+    return { action: "refuse", reason: "the worktree's status could not be read; nothing was removed" };
+  }
   if (input.dirty) {
     return { action: "refuse", reason: "the worktree is behind and has uncommitted work; nothing was removed" };
+  }
+  if (!input.branchExists) {
+    return { action: "refuse", reason: "the run branch does not exist; merge or remove the worktree yourself" };
   }
   if (!input.branchMerged) {
     return {
       action: "refuse",
       reason: "the worktree is behind and its branch is not merged; merge or remove it yourself",
     };
+  }
+  if (!safeToReplace(input)) {
+    return { action: "refuse", reason: "the worktree cannot be replaced safely; nothing was removed" };
   }
   return { action: "replace", reason: "the worktree is behind, clean, and its branch is already merged" };
 }
@@ -469,18 +505,25 @@ function cmdWorktree(argv: string[]): number {
   const slug = args.get("slug")!;
   const worktree = join(repo, "..", `${repo.split("/").pop()}-${slug}`);
   const exists = existsSync(worktree);
+  let headReadable = true;
   let headMatchesBase = true;
+  let statusReadable = true;
   let dirty = false;
+  let branchExists = false;
   let branchMerged = false;
   if (exists) {
     const base = trySh("git", ["-C", repo, "rev-parse", "HEAD"]);
     const head = trySh("git", ["-C", worktree, "rev-parse", "HEAD"]);
-    headMatchesBase = base !== null && head !== null && base === head;
-    dirty = (trySh("git", ["-C", worktree, "status", "--porcelain"]) ?? "").length > 0;
-    const merged = trySh("git", ["-C", repo, "branch", "--merged", "HEAD", "--list", `run/${slug}`]) ?? "";
-    branchMerged = merged.trim() !== "";
+    headReadable = base !== null && head !== null;
+    headMatchesBase = headReadable && base === head;
+    const status = trySh("git", ["-C", worktree, "status", "--porcelain"]);
+    statusReadable = status !== null;
+    dirty = status !== null && status.length > 0;
+    branchExists = trySh("git", ["-C", repo, "rev-parse", "--verify", "--quiet", `refs/heads/run/${slug}`]) !== null;
+    branchMerged =
+      branchExists && trySh("git", ["-C", repo, "merge-base", "--is-ancestor", `run/${slug}`, "HEAD"]) !== null;
   }
-  const decision = worktreeAction({ exists, headMatchesBase, dirty, branchMerged });
+  const decision = worktreeAction({ exists, headReadable, headMatchesBase, statusReadable, dirty, branchExists, branchMerged });
   process.stderr.write(`launch: worktree ${decision.action} — ${decision.reason}\n`);
   process.stdout.write(`${decision.action}\n`);
   return decision.action === "refuse" ? 1 : 0;

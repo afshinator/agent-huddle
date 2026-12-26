@@ -82,7 +82,7 @@ describe("docs point at things that exist", () => {
       ["the shell only starts the plan", "rooms/launch.sh", 'exec bun "$HUDDLE_ROOT/src/launch-plan.ts"'],
       ["the plan names the cleanup step", "src/launch-plan.ts", '{ kind: "cleanup"'],
       ["a refusal removes the run dir", "src/launch-plan.ts", "rmSync(launch.runDir, { recursive: true, force: true })"],
-      ["the branch is removed only when this launch created it", "src/launch-plan.ts", "facts.created && facts.branch"],
+      ["the branch is removed only when this launch created it", "src/launch-plan.ts", "facts.branchCreated && facts.branch"],
       ["the prep pass is a flag, not an environment variable", "src/launch-plan.ts", '"--prep-ran"'],
       ["the template line has one owner", "src/launch.ts", "export function templateFromRunFile"],
       ["the dry run stops in the plan", "src/launch-plan.ts", "dry run, not booting"],
