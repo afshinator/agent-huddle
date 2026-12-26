@@ -1719,24 +1719,102 @@ describe("the launch as a value (#78)", () => {
   });
 
   test("only agents that did not report exiting count as live", () => {
-    expect(liveRoom(null)).toEqual({ live: false, detail: "" });
-    expect(liveRoom({})).toEqual({ live: false, detail: "" });
+    expect(liveRoom(live({}))).toEqual({ live: false, detail: "" });
     expect(liveRoom({ agents: {} })).toEqual({ live: false, detail: "" });
     expect(liveRoom(live({ lead: "exited", dev1: "exited" }))).toEqual({ live: false, detail: "" });
     expect(liveRoom(live({ lead: "exited", dev1: "busy" }))).toEqual({ live: true, detail: "dev1 busy" });
     expect(liveRoom(live({ lead: "idle", dev1: "busy" })).detail).toBe("lead idle, dev1 busy");
     // A killed room leaves the statuses it had: no process list is consulted, so this still reads live.
     expect(liveRoom(live({ lead: "starting" })).live).toBe(true);
+    expect(liveRoom(live({ lead: "error" })).live).toBe(true);
   });
 
-  test("a missing or damaged state file is no room, not a crash", async () => {
+  // #209: a corrupt or schema-invalid state is unknown, not a dead room: the launch refuses instead of
+  // writing into a directory it cannot read.
+  test("damaged or invalid state reads as live and names the problem (#209)", () => {
+    const cases: Array<[unknown, RegExp]> = [
+      [null, /state is not an object/],
+      [42, /state is not an object/],
+      ["text", /state is not an object/],
+      [[], /state is not an object/],
+      [{}, /agents is missing or not an object/],
+      [{ agents: null }, /agents is missing or not an object/],
+      [{ agents: [] }, /agents is missing or not an object/],
+      [{ agents: { dev1: null } }, /agent dev1 is not an object/],
+      [{ agents: { dev1: "busy" } }, /agent dev1 is not an object/],
+      [{ agents: { dev1: {} } }, /agent dev1 has no status/],
+      [{ agents: { dev1: { status: 7 } } }, /agent dev1 has unknown status 7/],
+      [{ agents: { dev1: { status: "weird" } } }, /agent dev1 has unknown status "weird"/],
+    ];
+    for (const [state, problem] of cases) {
+      const verdict = liveRoom(state);
+      expect(verdict.live).toBe(true);
+      expect(verdict.damaged).toBe(true);
+      expect(verdict.detail).toMatch(problem);
+    }
+  });
+
+  test("a missing state file is absent; damaged, unreadable and valid files are distinguished (#209)", async () => {
     const dir = await mkdtemp(join(tmpdir(), "ah-room-"));
     try {
-      expect(readRoomState(dir)).toBeNull();
+      expect(readRoomState(dir)).toEqual({ kind: "absent" });
       await writeFile(join(dir, "state.json"), "{ not json");
-      expect(readRoomState(dir)).toBeNull();
+      expect(readRoomState(dir)).toEqual({ kind: "invalid", problem: "not valid JSON" });
+      await writeFile(join(dir, "state.json"), '{"agents":');
+      expect(readRoomState(dir)).toEqual({ kind: "invalid", problem: "not valid JSON" });
       await writeFile(join(dir, "state.json"), JSON.stringify(live({ dev1: "busy" })));
-      expect(readRoomState(dir)).toEqual(live({ dev1: "busy" }));
+      expect(readRoomState(dir)).toEqual({ kind: "present", state: live({ dev1: "busy" }) });
+      await rm(join(dir, "state.json"));
+      await mkdir(join(dir, "state.json"));
+      expect(readRoomState(dir).kind).toBe("invalid");
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("damaged or invalid state refuses before anything runs, and --reuse-live starts it (#209)", async () => {
+    const states = [
+      "{ not json",
+      '{"agents": {"dev1":',
+      "42",
+      "[]",
+      "{}",
+      '{"agents":[]}',
+      '{"agents":{"dev1":null}}',
+      '{"agents":{"dev1":{}}}',
+      '{"agents":{"dev1":{"status":"weird"}}}',
+    ];
+    const dir = await mkdtemp(join(tmpdir(), "ah-damaged-"));
+    try {
+      await writeFile(join(dir, "run.resolved.yaml"), "name: room\n");
+      const held = { ...launch(), runDir: dir };
+      for (const body of states) {
+        await writeFile(join(dir, "state.json"), body);
+        const refused = fakeDeps({ worktree: "create", claims: 0, config: join(dir, "run.resolved.yaml") });
+        expect(performLaunch(held, refused.deps)).toBe(1);
+        expect(refused.calls).toEqual([]);
+        expect(refused.boots()).toBe(0);
+        const refusal = refused.writes.find((w) => w.includes("damaged or invalid state"));
+        expect(refusal).toBeDefined();
+        expect(refusal).toContain(`launch: refused — ${dir} has damaged or invalid state.json (`);
+
+        const allowed = fakeDeps({ worktree: "create", claims: 0, config: join(dir, "run.resolved.yaml") });
+        expect(performLaunch({ ...held, flags: { ...held.flags, reuseLive: true } }, allowed.deps)).toBe(0);
+        expect(allowed.boots()).toBe(1);
+      }
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("a missing state file is not live and the launch proceeds (#209)", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "ah-empty-"));
+    try {
+      await writeFile(join(dir, "run.resolved.yaml"), "name: room\n");
+      const held = { ...launch(), runDir: dir };
+      const allowed = fakeDeps({ worktree: "create", claims: 0, config: join(dir, "run.resolved.yaml") });
+      expect(performLaunch(held, allowed.deps)).toBe(0);
+      expect(allowed.boots()).toBe(1);
     } finally {
       await rm(dir, { recursive: true, force: true });
     }

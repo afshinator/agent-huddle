@@ -10,6 +10,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { checkMeasurements, type MeasurementDiagnostic } from "./prose-measurements";
+import { errorMessage } from "./errors";
 
 // ---------------------------------------------------------------- lockfiles
 
@@ -81,9 +82,16 @@ export function warmPlan(input: WarmInput): WarmDecision {
 
 export interface RoomVerdict {
   live: boolean;
-  /** The agents that did not report exiting, as `id status`, in config order. */
+  /** The agents that did not report exiting, as `id status`, in config order; or the state problem. */
   detail: string;
+  /** True when the file is unreadable, corrupt or fails the launch's schema question (#209). */
+  damaged?: boolean;
 }
+
+const AGENT_STATUSES: ReadonlySet<string> = new Set(["starting", "idle", "busy", "exited", "error"]);
+
+const isPlainRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
 
 /**
  * Did the room that wrote this state finish?
@@ -92,33 +100,49 @@ export interface RoomVerdict {
  * at `starting`, so any other status means a room wrote that file and did not finish shutting down. Nothing
  * here reads a process: a room killed with `kill -9` leaves the statuses it had, which is why the launcher
  * treats the verdict as a refusal a human can overrule (`--reuse-live`) rather than as proof of life (#80).
+ *
+ * A state that does not have the launch's expected shape is damaged, not finished (#209): reading a corrupt
+ * file as a dead room let the launcher write into it. Unknown or malformed statuses and runtimes are refused
+ * the same way; unrelated extra or missing fields are tolerated for legacy states.
  */
 export function liveRoom(state: unknown): RoomVerdict {
-  const none: RoomVerdict = { live: false, detail: "" };
-  if (typeof state !== "object" || state === null) return none;
-  const agents = (state as { agents?: unknown }).agents;
-  if (typeof agents !== "object" || agents === null) return none;
+  const damaged = (problem: string): RoomVerdict => ({ live: true, detail: problem, damaged: true });
+  if (!isPlainRecord(state)) return damaged("state is not an object");
+  if (!isPlainRecord(state.agents)) return damaged("agents is missing or not an object");
   const open: string[] = [];
-  for (const [id, runtime] of Object.entries(agents as Record<string, unknown>)) {
-    const status = (runtime as { status?: unknown } | null)?.status;
-    if (typeof status === "string" && status !== "exited") open.push(`${id} ${status}`);
+  for (const [id, runtime] of Object.entries(state.agents)) {
+    if (!isPlainRecord(runtime)) return damaged(`agent ${id} is not an object`);
+    const status = runtime.status;
+    if (typeof status !== "string" || !AGENT_STATUSES.has(status)) {
+      return damaged(`agent ${id} has ${status === undefined ? "no status" : `unknown status ${JSON.stringify(status)}`}`);
+    }
+    if (status !== "exited") open.push(`${id} ${status}`);
   }
-  return open.length === 0 ? none : { live: true, detail: open.join(", ") };
+  return open.length === 0 ? { live: false, detail: "" } : { live: true, detail: open.join(", ") };
 }
 
-/** The run directory's own `state.json`, or `null` when it is absent or damaged (the store's reading). */
-export function readRoomState(runDir: string): unknown | null {
+export type RoomStateReading =
+  | { kind: "absent" }
+  | { kind: "invalid"; problem: string }
+  | { kind: "present"; state: unknown };
+
+/**
+ * The run directory's own `state.json` at the launch boundary (#209): a missing file is no room, while an
+ * unreadable or unparseable one is a problem the launcher refuses on rather than mistaking for absent.
+ */
+export function readRoomState(runDir: string): RoomStateReading {
   let text: string;
   try {
     text = readFileSync(join(runDir, "state.json"), "utf8");
-  } catch {
-    return null;
+  } catch (e) {
+    const code = (e as NodeJS.ErrnoException).code;
+    if (code === "ENOENT") return { kind: "absent" };
+    return { kind: "invalid", problem: `could not be read: ${errorMessage(e)}` };
   }
   try {
-    return JSON.parse(text) as unknown;
+    return { kind: "present", state: JSON.parse(text) as unknown };
   } catch {
-    // A room's state is a cache it rebuilds on boot: a run directory without a readable one has no room.
-    return null;
+    return { kind: "invalid", problem: "not valid JSON" };
   }
 }
 
