@@ -195,14 +195,21 @@ describe("room review", () => {
           { kind: "agent", from: "dev1", text: "#12 landed and closed.", hop: 16 },
           { kind: "notice", from: "room", text: "agent dev1: working — 60s, 3 tool calls, no text yet", hop: 16 },
           { kind: "notice", from: "room", text: "35 turns since you last spoke (unattended_turns=35) — waiting for you", hop: 16 },
-          { kind: "hop_limit_reached", from: "room", text: "Hop limit reached (max_hops=50)", hop: 17 },
+          { kind: "hop_limit_reached", from: "room", text: "Hop limit reached (max_hops=50) without the lead signalling DONE.", hop: 17 },
+          {
+            kind: "hop_limit_reached",
+            from: "room",
+            text: "No report from @dev3. The chain cannot be signed off: a turn with no report in it is not a report, whether it was empty or only mentions. Automatic routing has stopped; waiting for human input.",
+            hop: 18,
+          },
         ]
           .map((record) => JSON.stringify(record))
           .join("\n"),
       );
       const output = reviewRun(root);
-      expect(output).toContain("chain: ask names 2 ticket(s) (#11,#12); highest hop 17, 8.5 hops a ticket; closing reports seen for #11,#12");
-      expect(output).toContain("brakes: ceiling 1 (hops 16), hop cap 1 (hops 17), highest hop 17");
+      expect(output).toContain("chain: ask names 2 ticket(s) (#11,#12); highest hop 18, 9 hops a ticket; closing reports seen for #11,#12");
+      // #94 reuses the hop_limit_reached kind for its halt; the scorecard must not bill it as the cap.
+      expect(output).toContain("brakes: ceiling 1 (hops 16), hop cap 1 (hops 17), unreported 1 (hops 18), highest hop 18");
       expect(output).toContain("notices: 2, of which progress ticks 1");
     } finally {
       rmSync(root, { recursive: true, force: true });

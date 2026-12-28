@@ -204,11 +204,16 @@ function sectionBrakes(runDir: string, out: string[]): void {
   const ceiling = messages.filter(
     (message) => message.kind === "notice" && /^\d+ turns since you last spoke/.test(String(message.text ?? "")),
   );
-  const hopCap = messages.filter((message) => message.kind === "hop_limit_reached");
+  // #94 reuses the hop_limit_reached kind for a halt on an unreported agent. It is a different stop: the
+  // cap means the room spent its budget, this one means a seat's turn came back with nothing in it.
+  const stopped = messages.filter((message) => message.kind === "hop_limit_reached");
+  const unreported = stopped.filter((message) => /^No report from /.test(String(message.text ?? "")));
+  const hopCap = stopped.filter((message) => !/^No report from /.test(String(message.text ?? "")));
   const hops = messages.map((message) => Number(message.hop ?? 0)).filter((hop) => Number.isFinite(hop));
+  const at = (list: Json[]): string => list.map((m) => String(m.hop ?? "?")).join(",") || "-";
   out.push(
-    `brakes: ceiling ${ceiling.length} (hops ${ceiling.map((m) => String(m.hop ?? "?")).join(",") || "-"}),` +
-      ` hop cap ${hopCap.length} (hops ${hopCap.map((m) => String(m.hop ?? "?")).join(",") || "-"}),` +
+    `brakes: ceiling ${ceiling.length} (hops ${at(ceiling)}), hop cap ${hopCap.length} (hops ${at(hopCap)}),` +
+      ` unreported ${unreported.length} (hops ${at(unreported)}),` +
       ` highest hop ${hops.length === 0 ? "-" : Math.max(...hops)}`,
   );
 }
