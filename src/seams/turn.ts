@@ -61,6 +61,11 @@ export function childExitedMessage(agentId: string): string {
   return `pi process for ${agentId} exited before settling`;
 }
 
+/** What a waiter sees when the room aborts a turn in flight (`abortTurn`). */
+export function abortedTurnMessage(agentId: string): string {
+  return `turn aborted for ${agentId}`;
+}
+
 /**
  * The result of a settled turn.
  *

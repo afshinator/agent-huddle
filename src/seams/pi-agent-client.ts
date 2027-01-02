@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import type { AgentSpec } from "../config";
-import { awaitSettle, childExitedMessage, continuedReply, settledResult, steersInFlight } from "./turn";
+import { abortedTurnMessage, awaitSettle, childExitedMessage, continuedReply, settledResult, steersInFlight } from "./turn";
 
 export interface SpawnOptions {
   cwd: string;
@@ -33,6 +33,8 @@ export interface PiAgentClient {
   prompt(agentId: string, req: PromptRequest): Promise<void>;      // accepted, not settled
   pushContext(agentId: string, text: string): Promise<void>;       // D8/Q3 (§6.6)
   waitForSettled(agentId: string, timeoutMs: number): Promise<SettledResult>;
+  /** Stop the turn in flight so it cannot reach a later one. Never rejects. */
+  abortTurn(agentId: string): Promise<void>;
   shutdown(agentId: string): Promise<void>;
   /**
    * Every event this agent's process produced, in order, as one union.
@@ -61,7 +63,7 @@ export interface ScriptedTurn {
 }
 
 export interface RecordedCall {
-  op: "spawn" | "prompt" | "pushContext" | "waitForSettled" | "shutdown";
+  op: "spawn" | "prompt" | "pushContext" | "waitForSettled" | "abortTurn" | "shutdown";
   agentId: string;
   payload: unknown;
 }
@@ -415,6 +417,16 @@ export class FakePiAgentClient implements PiAgentClient {
       });
     }
     return await awaitSettle(a.settle.promise, timeoutMs);
+  }
+
+  async abortTurn(agentId: string): Promise<void> {
+    const a = this.agents.get(agentId);
+    if (!a) return;
+    this.record("abortTurn", agentId, undefined);
+    const settle = a.settle;
+    a.settle = null;
+    // Release any waiter on the dropped settle, the way the real client does.
+    settle?.reject(new Error(abortedTurnMessage(agentId)));
   }
 
   async shutdown(agentId: string): Promise<void> {

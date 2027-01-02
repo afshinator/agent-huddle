@@ -1458,7 +1458,11 @@ printed liveness notices while the human decided whether the room was broken, up
   reads as a turn with no report. The bound is on silence, not on wall clock, and an open tool call keeps it
   away: a long command is work, and ending it would be the bound firing on a healthy turn. Absent means the
   room waits, which is every room that predates the key (D51). A turn the room ended for a stall is not
-  retried.
+  retried. The bound aborts the turn through `abortTurn` (§9.1): the room drops the pending settle, sends
+  `abort`, and waits for `pi` to answer, because `pi` queues a prompt sent during a live run behind it, so
+  otherwise the seat hangs or the stalled turn's late answer joins the front of the next reply and is
+  routed. Dropping the settle releases it, so the abandoned `waitForSettled` timer cannot stay armed until
+  `turn_timeout_ms` and later abort a healthy turn.
 
 **Rejected:** a retry policy (attempts, backoff, per-provider tables). One retry answers the only thing the
 evidence supports — a provider hiccup is not a fact about the work — and a knob nobody can tune without live
@@ -1471,7 +1475,9 @@ would be a number nobody chose.
 its own `turn ended on a provider error` line for the attempt it spoiled — the room's retry cannot unsay a
 record the harness already wrote, and the transcript therefore shows one error line followed by a successful
 report. The bound's value is a judgement bounded by the open-tool rule: an agent that thinks for a long time
-with no tool and no text is indistinguishable from a dead stream.
+with no tool and no text is indistinguishable from a dead stream. Aborting the turn is bounded by the
+command's existing 5s limit: a `pi` that ignores `abort` leaves the turn queued, which is the pre-abort
+behaviour for that process.
 
 The retry is not opt-in, which is where it departs from D51's letter. A room cannot opt out of a provider
 cutting a stream, and the alternative on offer was to keep charging the human a typed line for a transport

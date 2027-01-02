@@ -15,7 +15,7 @@ import type {
   SpawnOptions,
 } from "../seams/pi-agent-client";
 import { AgentListeners, requireAgentEntry } from "../seams/pi-agent-client";
-import { awaitSettle, childExitedMessage, continuedReply, settledResult, steersInFlight } from "../seams/turn";
+import { abortedTurnMessage, awaitSettle, childExitedMessage, continuedReply, settledResult, steersInFlight } from "../seams/turn";
 import { agentEnv, providerEnvNames } from "../agent-env";
 import { linkOperatorTools } from "../tool-availability";
 import { roomHandlesFromConfig } from "../room-guard";
@@ -385,13 +385,24 @@ export class RealPiAgentClient implements PiAgentClient {
     try {
       return await awaitSettle(settle.promise, timeoutMs);
     } catch (e) {
-      agent.pendingSettle = null;
-      try {
-        await this.command(agent, { type: "abort" }, 5_000);
-      } catch {
-        // abort already in progress or process gone
-      }
+      // Only abort the settle this call was watching: a turn already aborted elsewhere released this
+      // promise, and aborting again would stop whatever turn is in flight now.
+      if (agent.pendingSettle === settle) await this.abortTurn(agentId);
       throw e;
+    }
+  }
+
+  async abortTurn(agentId: string): Promise<void> {
+    const agent = this.agents.get(agentId);
+    if (!agent) return;
+    const settle = agent.pendingSettle;
+    agent.pendingSettle = null;
+    // Release the dropped settle so its waiter's timeout timer is cleared here, not at `turn_timeout_ms`.
+    settle?.reject(new Error(abortedTurnMessage(agentId)));
+    try {
+      await this.command(agent, { type: "abort" }, 5_000);
+    } catch {
+      // abort already in progress or process gone
     }
   }
 

@@ -994,8 +994,9 @@ export class TurnLoop {
       // stall bound is ended here instead of waited on: `turn_timeout_ms` is a wall clock a human rarely
       // sits out, and a dead stream sends no event that could trip the idle nudge's own timer.
       if (this.stallMs > 0 && silentFor >= this.stallMs) {
-        // Nothing resolves this promise now, and it must not read as a rejected turn later.
+        // Stop pi so the abandoned turn cannot hold the seat or join the next turn's reply (#211).
         pending.catch(() => {});
+        await this.pi.abortTurn(agentId);
         const quiet = Math.max(1, Math.round(silentFor / 1000));
         await this.append(
           chain,

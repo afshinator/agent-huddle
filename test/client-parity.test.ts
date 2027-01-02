@@ -27,6 +27,38 @@ createInterface({ input: process.stdin }).on("line", (line: string) => {
 });
 `;
 
+const ABORTABLE_HOLD_STUB = `#!/usr/bin/env bun
+import { createInterface } from "node:readline";
+const out = (o: unknown): void => { process.stdout.write(JSON.stringify(o) + "\\n"); };
+let turns = 0;
+let running = false;
+createInterface({ input: process.stdin }).on("line", (line: string) => {
+  if (line.trim() === "") return;
+  const cmd = JSON.parse(line) as { id?: string; type?: string };
+  const ok = (data: unknown = {}): void => { if (cmd.id) out({ id: cmd.id, type: "response", success: true, data }); };
+  if (cmd.type === "prompt") {
+    turns += 1;
+    running = true;
+    out({ type: "agent_start" });
+    // The first turn is held until aborted; the second settles normally.
+    if (turns === 1) { ok(); return; }
+    out({ type: "message_update", assistantMessageEvent: { type: "text_delta", delta: "NEW" } });
+    out({ type: "agent_settled", aborted: false });
+    running = false;
+    ok();
+    return;
+  }
+  if (cmd.type === "abort") {
+    // pi emits agent_settled before it answers the abort.
+    if (running) { running = false; out({ type: "agent_settled", aborted: true }); }
+    ok();
+    return;
+  }
+  if (cmd.type === "get_last_assistant_text") { ok({ text: "NEW" }); return; }
+  ok();
+});
+`;
+
 const STEER_STUB = `#!/usr/bin/env bun
 import { createInterface } from "node:readline";
 const out = (o: unknown): void => { process.stdout.write(JSON.stringify(o) + "\\n"); };
@@ -321,6 +353,54 @@ describe("PiAgentClient parity", () => {
 
       expect(realTimeout).toBe("rejected: settle timeout after 0.25s");
       expect(fakeTimeout).toBe(realTimeout);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  }, 20_000);
+
+  /**
+   * #211: abortTurn drops the pending settle and stops the turn in flight, so a waiter is released and a
+   * prompt sent afterwards starts a clean turn instead of queueing behind the old one.
+   */
+  test("abortTurn releases the pending settle and the next prompt starts clean through either implementation", async () => {
+    const abortThenPrompt = async (client: PiAgentClient, agentId: string): Promise<unknown> => {
+      await client.prompt(agentId, { message: "held turn" });
+      const pending = client.waitForSettled(agentId, 5_000).then(
+        (r) => `resolved: ${r.lastText}`,
+        (e: Error) => `rejected: ${e.message}`,
+      );
+      const started = Date.now();
+      await client.abortTurn(agentId);
+      const waiter = await pending;
+      const waitedMs = Date.now() - started;
+      await client.prompt(agentId, { message: "next turn" });
+      const next = await client.waitForSettled(agentId, 5_000);
+      let secondAbort = "ok";
+      try {
+        await client.abortTurn(agentId);
+      } catch (e) {
+        secondAbort = `threw: ${(e as Error).message}`;
+      }
+      return { waiter, releasedFast: waitedMs < 1_000, next: next.lastText ?? "", secondAbort };
+    };
+
+    const { client: real, dir } = await realClient(ABORTABLE_HOLD_STUB);
+    try {
+      await real.spawn(dev1, { cwd: dir });
+      const realObserved = await abortThenPrompt(real, dev1.id);
+
+      const fake = new FakePiAgentClient();
+      await fake.spawn(dev1, { cwd: "/fake" });
+      fake.script(dev1.id, [{ hold: true }, { lastText: "NEW" }]);
+      const fakeObserved = await abortThenPrompt(fake, dev1.id);
+
+      expect(realObserved).toEqual({
+        waiter: "rejected: turn aborted for dev1",
+        releasedFast: true,
+        next: "NEW",
+        secondAbort: "ok",
+      });
+      expect(fakeObserved).toEqual(realObserved);
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
