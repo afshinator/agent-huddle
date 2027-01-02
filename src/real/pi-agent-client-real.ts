@@ -606,6 +606,9 @@ export class RealPiAgentClient implements PiAgentClient {
 
       void this.settleText(agent).then(
         (lastText) => {
+          // A later abort or prompt may have replaced this turn's settle while the text RPC was in
+          // flight: its answer must not clear or overwrite the turn now in flight (#211).
+          if (agent.pendingSettle !== settle) return;
           const result = settledResult({
             aborted: !!rec.aborted,
             lastText,
@@ -618,6 +621,7 @@ export class RealPiAgentClient implements PiAgentClient {
           settle.resolve(result);
         },
         (error: unknown) => {
+          if (agent.pendingSettle !== settle) return;
           const err = asError(error);
           agent.pendingSettle = null;
           this.bus.emit(agentId, { type: "error", error: err });

@@ -1,4 +1,5 @@
 import { test, expect, describe } from "bun:test";
+import { existsSync } from "node:fs";
 import { chmod, mkdtemp, readFile, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -368,6 +369,71 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       expect(settled.lastText ?? "").not.toContain("OK");
     } finally {
       await client.shutdown("dev2").catch(() => undefined);
+      await rm(dir, { recursive: true, force: true });
+    }
+  }, 20_000);
+
+  // #211: aborting a turn whose `agent_settled` text fallback is still in flight must not let that old
+  // answer clear the settle a later turn already installed.
+  test("an old settle-text fallback does not clear the next turn's pending settle (#211)", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "ah-old-settle-"));
+    const stub = join(dir, "fake-pi");
+    const heldMarker = join(dir, "text-in-flight");
+    await writeFile(
+      stub,
+      `#!/usr/bin/env bun
+import { writeFileSync } from "node:fs";
+import { createInterface } from "node:readline";
+const out = (o: unknown): void => { process.stdout.write(JSON.stringify(o) + "\\n"); };
+let turns = 0;
+let heldTextId: string | null = null;
+createInterface({ input: process.stdin }).on("line", (line: string) => {
+  if (line.trim() === "") return;
+  const cmd = JSON.parse(line) as { id?: string; type?: string };
+  const ok = (data: unknown = {}): void => { if (cmd.id) out({ id: cmd.id, type: "response", success: true, data }); };
+  if (cmd.type === "prompt") {
+    turns += 1;
+    ok();
+    if (turns === 1) {
+      out({ type: "agent_start" });
+      out({ type: "agent_settled", aborted: false });
+      return;
+    }
+    // The first turn's text read was held: release it now that a new turn is live, then settle late.
+    if (heldTextId !== null) { out({ id: heldTextId, type: "response", success: true, data: { text: "OLD" } }); heldTextId = null; }
+    out({ type: "agent_start" });
+    setTimeout(() => {
+      out({ type: "message_update", assistantMessageEvent: { type: "text_delta", delta: "NEW" } });
+      out({ type: "agent_settled", aborted: false });
+    }, 100);
+    return;
+  }
+  if (cmd.type === "get_last_assistant_text") {
+    if (turns === 1 && heldTextId === null) {
+      heldTextId = cmd.id ?? null;
+      writeFileSync(${JSON.stringify(heldMarker)}, "held");
+      return;
+    }
+    ok({ text: "NEW" });
+    return;
+  }
+  ok();
+});
+`,
+      "utf8",
+    );
+    await chmod(stub, 0o755);
+    const client = new RealPiAgentClient({ roomDir: dir, piBin: stub, stderr: { write: () => {} } });
+    try {
+      await client.spawn(dev1, { cwd: dir });
+      await client.prompt(dev1.id, { message: "first" });
+      await waitUntil(() => existsSync(heldMarker), 2000, "the first turn's text read");
+      await client.abortTurn(dev1.id);
+      await client.prompt(dev1.id, { message: "second" });
+      const settled = await client.waitForSettled(dev1.id, 2_000);
+      expect(settled.lastText).toBe("NEW");
+    } finally {
+      await client.shutdown(dev1.id).catch(() => undefined);
       await rm(dir, { recursive: true, force: true });
     }
   }, 20_000);
