@@ -285,6 +285,8 @@ export interface RoomState {
 
 Atomic write: write to `state.json.tmp`, `fsync`, `rename` over `state.json`. The room log is the durable truth; `state.json` is a recoverable cache (on boot it can be rebuilt from `messages.jsonl` + config).
 
+**Agent status rules:** an agent moves `idle` → `busy` only when it is dispatched (waves, mid-wave interjections and retries all go through the dispatch hook), and at no other time. `error` stays `error` until that agent settles a turn; being dispatched does not clear it. The end of a chain turns every `busy` agent to `idle`, because a turn that timed out or stalled emits no `settled` event. Shutdown leaves every agent `exited`.
+
 ---
 
 ## 5. System prompts (D4/D8 social contract)

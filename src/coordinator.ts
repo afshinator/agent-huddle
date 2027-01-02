@@ -296,6 +296,10 @@ export class Coordinator {
       headSha: () => this.headSha(),
       // A turn's timing starts at its dispatch, not at boot (#76).
       onDispatch: (agentId) => {
+        // Only the dispatched agent is busy, and only an idle agent becomes busy: an errored agent keeps
+        // reporting error until its own turn settles (#212).
+        const runtime = this.roomState?.agents[agentId];
+        if (runtime?.status === "idle") runtime.status = "busy";
         // The chat pane's last row names the agents still writing; the room itself waits for the settled
         // message (#133).
         this.stdout.composing(agentId);
@@ -645,7 +649,6 @@ export class Coordinator {
         }
       }
       this.roomStatus = "active"; // the submit's own turn starts now, before any chain event lands (not a mapping)
-      for (const agent of Object.values(this.roomState?.agents ?? {})) agent.status = "busy";
       await this.persistState();
 
       const result = await this.loop.submit(text, "user", targets);
